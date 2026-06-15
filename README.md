@@ -1,0 +1,255 @@
+# seeFactory Backend
+
+seeFactory 后端服务，基于 Express + MySQL 实现。它为官网、Dashboard、Admin、Taro H5/小程序提供统一 API，负责用户体系、钱包账单、模型调度、workflow、创意工坊、任务记录、资产和后台管理。
+
+## 功能范围
+
+- 用户注册、登录、JWT 鉴权和资料维护。
+- 管理员 bootstrap 和后台权限控制。
+- 钱包余额、充值订单、流水和模型扣费。
+- 模型能力管理和模型测试调用。
+- 组件定义和 workflow graph 校验。
+- Workflow 草稿保存、校验、运行、发布和单文件导出。
+- 创意工坊样例浏览、运行和克隆。
+- 任务记录、任务事件和任务取消。
+- 资产库和外部 URL 资产登记。
+- Admin 概览、用户管理、模型管理、订单确认、系统设置和资源列表分页。
+
+## 技术栈
+
+- Node.js 20
+- Express 4
+- MySQL 8
+- mysql2
+- zod
+- bcryptjs
+- jsonwebtoken
+- sharp
+- adm-zip
+
+## 目录结构
+
+```text
+.
+├── src/
+│   └── server.js
+├── tests/
+├── package.json
+└── .gitignore
+```
+
+## 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PORT` | `18080` | API 监听端口。平台部署通常映射为外部 `18280`。 |
+| `JWT_SECRET` | `dev-only-change-me` | JWT 签名密钥，生产环境必须覆盖。 |
+| `STORAGE_ROOT` | `../storage` | 资产、导出文件等本地存储根目录。 |
+| `MYSQL_HOST` | `127.0.0.1` | MySQL 主机。 |
+| `MYSQL_PORT` | `3306` | MySQL 端口。 |
+| `MYSQL_DATABASE` | `seefactory` | 数据库名。 |
+| `MYSQL_USER` | `seefactory` | 数据库用户名。 |
+| `MYSQL_PASSWORD` | `seeFactoryPass!` | 数据库密码，生产环境必须覆盖。 |
+| `BOOTSTRAP_ADMIN_EMAIL` | 空 | 启动时自动创建/更新管理员账号。 |
+| `BOOTSTRAP_ADMIN_PASSWORD` | 空 | 管理员初始密码。 |
+| `BOOTSTRAP_ADMIN_NAME` | `seeFactory Admin` | 管理员显示名。 |
+
+## 安装
+
+```bash
+npm install
+```
+
+## 本地启动
+
+```bash
+npm run dev
+```
+
+或：
+
+```bash
+npm start
+```
+
+默认监听：
+
+```text
+http://localhost:18080
+```
+
+平台部署时通常暴露为：
+
+```text
+http://<server-ip>:18280
+```
+
+## 数据库初始化
+
+服务启动时会自动确保核心表结构存在，并初始化必要的模型能力、组件定义和系统配置。首次运行前需要先创建 MySQL 数据库和账号。
+
+示例：
+
+```sql
+CREATE DATABASE seefactory CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'seefactory'@'%' IDENTIFIED BY 'seeFactoryPass!';
+GRANT ALL PRIVILEGES ON seefactory.* TO 'seefactory'@'%';
+FLUSH PRIVILEGES;
+```
+
+生产环境请替换默认密码。
+
+## 管理员初始化
+
+设置以下变量后启动服务，会自动创建或更新超级管理员：
+
+```bash
+BOOTSTRAP_ADMIN_EMAIL=admin@seefactory.local
+BOOTSTRAP_ADMIN_PASSWORD=change-this-password
+BOOTSTRAP_ADMIN_NAME="seeFactory Admin"
+```
+
+管理员角色为：
+
+```text
+super_admin
+```
+
+## 健康检查
+
+```bash
+curl http://localhost:18080/health
+```
+
+正常响应：
+
+```json
+{
+  "ok": true,
+  "service": "seeFactory-api"
+}
+```
+
+## API 分组
+
+### 认证与用户
+
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `GET /api/users/me`
+- `PATCH /api/users/me`
+- `PATCH /api/users/me/password`
+- `GET /api/users/me/summary`
+- `PATCH /api/users/me/preferences`
+
+### 钱包与账单
+
+- `GET /api/wallet/balance`
+- `GET /api/wallet/ledgers`
+- `GET /api/payments/recharge-orders`
+- `POST /api/payments/recharge-orders`
+- `POST /api/admin/payments/:id/confirm`
+
+### 模型与组件
+
+- `GET /api/models/capabilities`
+- `POST /api/models/test`
+- `GET /api/components`
+
+### Workflow
+
+- `GET /api/workflows`
+- `POST /api/workflows`
+- `GET /api/workflows/:id`
+- `PUT /api/workflows/:id/draft`
+- `POST /api/workflows/:id/validate`
+- `POST /api/workflows/:id/run`
+- `POST /api/workflows/:id/test-run`
+- `POST /api/workflows/:id/publish`
+- `GET /api/workflows/:id/export`
+
+### 创意工坊
+
+- `GET /api/workshop/items`
+- `GET /api/workshop/items/:id`
+- `POST /api/workshop/items/:id/run`
+- `POST /api/workshop/items/:id/clone`
+
+### 任务与资产
+
+- `GET /api/tasks`
+- `GET /api/tasks/:id`
+- `GET /api/tasks/:id/events`
+- `POST /api/tasks/:id/cancel`
+- `GET /api/assets`
+- `POST /api/assets/upload`
+
+### Admin
+
+- `GET /api/admin/overview`
+- `GET /api/admin/users`
+- `POST /api/admin/users`
+- `PATCH /api/admin/users/:id`
+- `POST /api/admin/users/:id/balance`
+- `PATCH /api/admin/models/:id`
+- `PATCH /api/admin/settings/:key`
+- `GET /api/admin/<resource>`
+
+## Workflow graph 要求
+
+Workflow graph 必须包含：
+
+- `schemaVersion`
+- `kind`
+- `nodes`
+- `edges`
+- `runtime`
+
+节点必须包含合法 `type`，且 `type` 需要存在于组件定义中。推荐同时保留：
+
+- `type`
+- `componentKey`
+- `component`
+- `label`
+- `config`
+
+## 部署建议
+
+- 使用 Node.js 20 运行。
+- 使用 MySQL 8。
+- 生产环境必须设置 `JWT_SECRET` 和真实 MySQL 密码。
+- 推荐使用容器或进程管理器守护服务。
+- 不建议直接使用 80/443 作为 API 服务端口；平台约定外部端口为 `18280`。
+
+## 常见问题
+
+### 登录后提示未授权
+
+确认请求头包含：
+
+```text
+Authorization: Bearer <token>
+```
+
+### Admin 无法进入
+
+确认当前用户角色为：
+
+```text
+admin
+super_admin
+```
+
+如果没有管理员账号，请使用 bootstrap 环境变量创建。
+
+### workflow 保存失败
+
+检查 graph 节点是否包含合法 `type`，并确认 `/api/components` 返回的组件定义中存在该类型。
+
+## 代码提交
+
+当前仓库远端：
+
+```text
+git@github.com:seeFactory/backend.git
+```
