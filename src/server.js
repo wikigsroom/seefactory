@@ -1,0 +1,1815 @@
+import bcrypt from 'bcryptjs';
+import cors from 'cors';
+import express from 'express';
+import fs from 'node:fs/promises';
+import jwt from 'jsonwebtoken';
+import mysql from 'mysql2/promise';
+import path from 'node:path';
+import sharp from 'sharp';
+import { fileURLToPath } from 'node:url';
+import { nanoid } from 'nanoid';
+import { z } from 'zod';
+
+const app = express();
+const port = Number(process.env.PORT || 18080);
+const jwtSecret = process.env.JWT_SECRET || 'dev-only-change-me';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const storageRoot = process.env.STORAGE_ROOT || path.resolve(__dirname, '../storage');
+const assetRoot = path.join(storageRoot, 'assets');
+
+app.use(cors({ origin: true, credentials: true }));
+app.use(express.json({ limit: '25mb' }));
+app.use('/storage', express.static(storageRoot));
+
+let pool;
+
+const systemModels = [
+  {
+    modelKey: 'local-poster-renderer',
+    name: 'Local Poster Renderer',
+    modality: 'image',
+    provider: 'local-runtime',
+    priceCents: 0,
+    latencyMs: 300,
+    status: 'online',
+    schema: {
+      input: { prompt: 'string', title: 'string?', palette: 'sage|graphite|clay' },
+      output: { image: 'asset_ref', mimeType: 'image/png' }
+    }
+  },
+  {
+    modelKey: 'local-image-resize',
+    name: 'Local Image Resize',
+    modality: 'utility',
+    provider: 'local-runtime',
+    priceCents: 0,
+    latencyMs: 120,
+    status: 'online',
+    schema: {
+      input: { asset: 'asset_ref', width: 'number', height: 'number' },
+      output: { image: 'asset_ref', mimeType: 'image/png' }
+    }
+  }
+];
+
+const systemComponents = [
+  {
+    componentKey: 'input.text',
+    label: '文本输入',
+    category: 'input',
+    description: '从运行表单读取真实文本参数，作为下游组件输入。',
+    modelKey: null,
+    inputSchema: { prompt: { type: 'string', required: true } },
+    outputSchema: { text: { type: 'string' } },
+    uiSchema: {
+      color: '#f4efe4',
+      fields: [
+        { key: 'fallbackText', label: '默认文本', type: 'textarea', required: false }
+      ]
+    }
+  },
+  {
+    componentKey: 'input.asset',
+    label: '图片资产输入',
+    category: 'input',
+    description: '读取用户上传或登记的真实图片资产。',
+    modelKey: null,
+    inputSchema: { assetId: { type: 'number', required: true } },
+    outputSchema: { asset: { type: 'asset_ref' } },
+    uiSchema: {
+      color: '#e5edf4',
+      fields: [
+        { key: 'assetId', label: '资产 ID', type: 'number', required: false }
+      ]
+    }
+  },
+  {
+    componentKey: 'image.poster.render',
+    label: '海报图片渲染',
+    category: 'image',
+    description: '使用本地渲染引擎把文本真实生成 PNG 图片并写入资产库。',
+    modelKey: 'local-poster-renderer',
+    inputSchema: { text: { type: 'string', required: true } },
+    outputSchema: { asset: { type: 'asset_ref' } },
+    uiSchema: {
+      color: '#dcebdc',
+      fields: [
+        { key: 'title', label: '海报标题', type: 'text', required: false },
+        { key: 'palette', label: '色调', type: 'select', options: ['sage', 'graphite', 'clay'], required: false },
+        { key: 'width', label: '宽度', type: 'number', required: false },
+        { key: 'height', label: '高度', type: 'number', required: false }
+      ]
+    }
+  },
+  {
+    componentKey: 'image.resize',
+    label: '图片尺寸调整',
+    category: 'image',
+    description: '使用 sharp 对真实图片资产进行缩放处理。',
+    modelKey: 'local-image-resize',
+    inputSchema: { asset: { type: 'asset_ref', required: true } },
+    outputSchema: { asset: { type: 'asset_ref' } },
+    uiSchema: {
+      color: '#d9e5f2',
+      fields: [
+        { key: 'width', label: '宽度', type: 'number', required: true },
+        { key: 'height', label: '高度', type: 'number', required: true }
+      ]
+    }
+  },
+  {
+    componentKey: 'asset.output',
+    label: '资产输出',
+    category: 'output',
+    description: '把上游真实运行结果作为任务最终输出。',
+    modelKey: null,
+    inputSchema: { value: { type: 'asset_ref|string', required: true } },
+    outputSchema: { output: { type: 'asset_ref|string' } },
+    uiSchema: {
+      color: '#f2e5dc',
+      fields: [
+        { key: 'label', label: '输出名称', type: 'text', required: false }
+      ]
+    }
+  }
+];
+
+const json = (value, fallback = null) => {
+  if (value == null) return fallback;
+  if (typeof value === 'string') {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return fallback;
+    }
+  }
+  return value;
+};
+
+const toJson = (value) => JSON.stringify(value ?? null);
+
+const cents = (value) => Number(value || 0);
+
+function publicUser(user) {
+  return {
+    id: user.id,
+    email: user.email,
+    displayName: user.display_name,
+    role: user.role,
+    status: user.status,
+    balanceCents: user.balance_cents,
+    preferences: json(user.preferences_json, {})
+  };
+}
+
+function sign(user) {
+  return jwt.sign({ sub: String(user.id), role: user.role }, jwtSecret, { expiresIn: '7d' });
+}
+
+function escapeXml(value = '') {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function wrapText(value, maxChars = 28, maxLines = 8) {
+  const words = String(value || '').replace(/\s+/g, ' ').trim().split(' ');
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if (next.length > maxChars && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+    if (lines.length >= maxLines) break;
+  }
+  if (line && lines.length < maxLines) lines.push(line);
+  return lines.length ? lines : [''];
+}
+
+async function connectWithRetry() {
+  const config = {
+    host: process.env.MYSQL_HOST || '127.0.0.1',
+    port: Number(process.env.MYSQL_PORT || 3306),
+    database: process.env.MYSQL_DATABASE || 'seefactory',
+    user: process.env.MYSQL_USER || 'seefactory',
+    password: process.env.MYSQL_PASSWORD || 'seeFactoryPass!',
+    waitForConnections: true,
+    connectionLimit: 10,
+    namedPlaceholders: true
+  };
+
+  for (let attempt = 1; attempt <= 40; attempt += 1) {
+    try {
+      pool = mysql.createPool(config);
+      await pool.query('SELECT 1');
+      return;
+    } catch (error) {
+      if (attempt === 40) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+  }
+}
+
+async function query(sql, params = {}) {
+  const [rows] = await pool.execute(sql, params);
+  return rows;
+}
+
+function pageParams(req) {
+  const page = Math.max(1, Number(req.query.page || req.query.p || 1) || 1);
+  const rawSize = req.query.pageSize || req.query.page_size || req.query.size || 20;
+  const pageSize = Math.max(1, Math.min(Number(rawSize) || 20, 100));
+  return { page, pageSize, offset: (page - 1) * pageSize };
+}
+
+function pagePayload({ rows, total, page, pageSize }) {
+  return {
+    items: rows,
+    page,
+    pageSize,
+    page_size: pageSize,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / pageSize))
+  };
+}
+
+function wantsPage(req) {
+  return ['page', 'p', 'pageSize', 'page_size', 'size', 'q', 'keyword', 'status', 'direction', 'assetType'].some((key) => req.query[key] !== undefined);
+}
+
+async function migrate() {
+  await fs.mkdir(assetRoot, { recursive: true });
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      email VARCHAR(190) NOT NULL UNIQUE,
+      password_hash VARCHAR(255) NOT NULL,
+      display_name VARCHAR(80) NOT NULL,
+      role ENUM('creator','operator','admin','super_admin') NOT NULL DEFAULT 'creator',
+      status ENUM('active','disabled') NOT NULL DEFAULT 'active',
+      balance_cents INT NOT NULL DEFAULT 0,
+      preferences_json JSON NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS model_capabilities (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      model_key VARCHAR(80) NOT NULL UNIQUE,
+      name VARCHAR(120) NOT NULL,
+      modality ENUM('image','video','audio','text','utility') NOT NULL,
+      provider VARCHAR(80) NOT NULL,
+      price_cents INT NOT NULL,
+      latency_ms INT NOT NULL,
+      status ENUM('online','testing','offline') NOT NULL DEFAULT 'online',
+      schema_json JSON NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS component_definitions (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      component_key VARCHAR(80) NOT NULL UNIQUE,
+      label VARCHAR(120) NOT NULL,
+      category VARCHAR(80) NOT NULL,
+      description VARCHAR(255) NOT NULL,
+      model_key VARCHAR(80) NULL,
+      input_schema_json JSON NOT NULL,
+      output_schema_json JSON NOT NULL,
+      ui_schema_json JSON NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS workflows (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      user_id BIGINT UNSIGNED NOT NULL,
+      title VARCHAR(160) NOT NULL,
+      description VARCHAR(500) NOT NULL,
+      visibility ENUM('private','workshop_open','workshop_closed') NOT NULL DEFAULT 'private',
+      graph_json JSON NOT NULL,
+      latest_version INT NOT NULL DEFAULT 1,
+      status ENUM('draft','published','archived') NOT NULL DEFAULT 'draft',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_workflows_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS workshop_items (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      workflow_id BIGINT UNSIGNED NOT NULL,
+      user_id BIGINT UNSIGNED NOT NULL,
+      title VARCHAR(160) NOT NULL,
+      summary VARCHAR(500) NOT NULL,
+      license_mode ENUM('open','closed') NOT NULL DEFAULT 'open',
+      tags_json JSON NOT NULL,
+      cover_url VARCHAR(500) NULL,
+      run_count INT NOT NULL DEFAULT 0,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uniq_workshop_workflow (workflow_id),
+      INDEX idx_workshop_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS tasks (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      user_id BIGINT UNSIGNED NOT NULL,
+      workflow_id BIGINT UNSIGNED NULL,
+      workshop_item_id BIGINT UNSIGNED NULL,
+      status ENUM('queued','running','succeeded','failed','cancelled') NOT NULL DEFAULT 'queued',
+      cost_cents INT NOT NULL DEFAULT 0,
+      input_json JSON NOT NULL,
+      output_json JSON NULL,
+      error_message VARCHAR(500) NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_tasks_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS task_events (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      task_id BIGINT UNSIGNED NOT NULL,
+      event_type VARCHAR(80) NOT NULL,
+      message VARCHAR(500) NOT NULL,
+      payload_json JSON NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_task_events_task (task_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS wallet_ledgers (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      user_id BIGINT UNSIGNED NOT NULL,
+      amount_cents INT NOT NULL,
+      reason VARCHAR(120) NOT NULL,
+      ref_type VARCHAR(80) NULL,
+      ref_id BIGINT UNSIGNED NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_wallet_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS payment_orders (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      user_id BIGINT UNSIGNED NOT NULL,
+      amount_cents INT NOT NULL,
+      status ENUM('pending','paid','failed','cancelled') NOT NULL DEFAULT 'pending',
+      channel VARCHAR(80) NOT NULL DEFAULT 'manual',
+      external_no VARCHAR(120) NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+  await pool.query(`ALTER TABLE payment_orders MODIFY channel VARCHAR(80) NOT NULL DEFAULT 'manual'`);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS assets (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      user_id BIGINT UNSIGNED NOT NULL,
+      asset_type ENUM('image','video','file','poster','banner') NOT NULL,
+      title VARCHAR(160) NOT NULL,
+      url VARCHAR(500) NOT NULL,
+      metadata_json JSON NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_assets_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS moderation_records (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      target_type VARCHAR(80) NOT NULL,
+      target_id BIGINT UNSIGNED NOT NULL,
+      status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+      reason VARCHAR(300) NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS platform_settings (
+      setting_key VARCHAR(120) PRIMARY KEY,
+      setting_value JSON NOT NULL,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      actor_id BIGINT UNSIGNED NULL,
+      action VARCHAR(120) NOT NULL,
+      detail_json JSON NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_audit_actor (actor_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+}
+
+async function cleanupPreviousMockData() {
+  const demoUsers = await query('SELECT id FROM users WHERE email IN ("demo@seefactory.local")');
+  for (const user of demoUsers) {
+    await query('DELETE FROM task_events WHERE task_id IN (SELECT id FROM tasks WHERE user_id = :userId)', { userId: user.id });
+    await query('DELETE FROM tasks WHERE user_id = :userId', { userId: user.id });
+    await query('DELETE FROM assets WHERE user_id = :userId', { userId: user.id });
+    await query('DELETE FROM wallet_ledgers WHERE user_id = :userId', { userId: user.id });
+    await query('DELETE FROM payment_orders WHERE user_id = :userId', { userId: user.id });
+    await query('DELETE FROM workshop_items WHERE user_id = :userId OR workflow_id IN (SELECT id FROM workflows WHERE user_id = :userId)', { userId: user.id });
+    await query('DELETE FROM workflows WHERE user_id = :userId', { userId: user.id });
+    await query('DELETE FROM users WHERE id = :userId', { userId: user.id });
+  }
+
+  await query(`
+    DELETE FROM component_definitions
+    WHERE component_key IN ('prompt-input','image-generate','image-upscale','video-generate','review-output')
+  `);
+  await query(`
+    DELETE FROM model_capabilities
+    WHERE model_key IN ('sf-image-fast','sf-image-pro','sf-video-lite','sf-upscale')
+  `);
+  await query(`DELETE FROM payment_orders WHERE channel = 'mock' OR external_no LIKE 'mock_%'`);
+  await query(`DELETE FROM wallet_ledgers WHERE reason = 'mock_recharge'`);
+}
+
+async function bootstrapCatalog() {
+  for (const model of systemModels) {
+    await query(
+      `INSERT INTO model_capabilities (model_key, name, modality, provider, price_cents, latency_ms, status, schema_json)
+       VALUES (:modelKey, :name, :modality, :provider, :priceCents, :latencyMs, :status, :schema)
+       ON DUPLICATE KEY UPDATE
+        name=VALUES(name), modality=VALUES(modality), provider=VALUES(provider),
+        price_cents=VALUES(price_cents), latency_ms=VALUES(latency_ms),
+        status=VALUES(status), schema_json=VALUES(schema_json)`,
+      { ...model, schema: toJson(model.schema) }
+    );
+  }
+
+  for (const component of systemComponents) {
+    await query(
+      `INSERT INTO component_definitions
+       (component_key, label, category, description, model_key, input_schema_json, output_schema_json, ui_schema_json)
+       VALUES (:componentKey, :label, :category, :description, :modelKey, :inputSchema, :outputSchema, :uiSchema)
+       ON DUPLICATE KEY UPDATE
+        label=VALUES(label), category=VALUES(category), description=VALUES(description),
+        model_key=VALUES(model_key), input_schema_json=VALUES(input_schema_json),
+        output_schema_json=VALUES(output_schema_json), ui_schema_json=VALUES(ui_schema_json)`,
+      {
+        ...component,
+        inputSchema: toJson(component.inputSchema),
+        outputSchema: toJson(component.outputSchema),
+        uiSchema: toJson(component.uiSchema)
+      }
+    );
+  }
+
+  await query(
+    `INSERT INTO platform_settings (setting_key, setting_value)
+     VALUES ('runtime', :value)
+     ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)`,
+    { value: toJson({ mode: 'local-real-runtime', fakeDataAllowed: false, externalAiProvidersConfigured: false }) }
+  );
+}
+
+async function bootstrapAdmin() {
+  const email = process.env.BOOTSTRAP_ADMIN_EMAIL;
+  const password = process.env.BOOTSTRAP_ADMIN_PASSWORD;
+  if (!email || !password) return;
+  const passwordHash = await bcrypt.hash(password, 10);
+  await query(
+    `INSERT INTO users (email, password_hash, display_name, role, status, balance_cents, preferences_json)
+     VALUES (:email, :passwordHash, :displayName, 'super_admin', 'active', 0, :preferences)
+     ON DUPLICATE KEY UPDATE
+      role='super_admin',
+      status='active',
+      display_name=VALUES(display_name),
+      password_hash=VALUES(password_hash)`,
+    {
+      email,
+      passwordHash,
+      displayName: process.env.BOOTSTRAP_ADMIN_NAME || 'seeFactory Admin',
+      preferences: toJson({ theme: 'light', locale: 'zh-CN' })
+    }
+  );
+}
+
+async function auth(req, res, next) {
+  try {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+    if (!token) return res.status(401).json({ message: '未登录' });
+    const payload = jwt.verify(token, jwtSecret);
+    const rows = await query('SELECT * FROM users WHERE id = :id AND status = "active"', { id: payload.sub });
+    if (!rows.length) return res.status(401).json({ message: '账号不可用' });
+    req.user = rows[0];
+    next();
+  } catch {
+    res.status(401).json({ message: '登录已失效' });
+  }
+}
+
+function adminOnly(req, res, next) {
+  if (!['admin', 'super_admin'].includes(req.user.role)) {
+    return res.status(403).json({ message: '需要管理员权限' });
+  }
+  next();
+}
+
+function wrap(handler) {
+  return async (req, res, next) => {
+    try {
+      await handler(req, res, next);
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+function componentDto(row) {
+  return {
+    ...row,
+    inputSchema: json(row.input_schema_json, {}),
+    outputSchema: json(row.output_schema_json, {}),
+    uiSchema: json(row.ui_schema_json, {})
+  };
+}
+
+function modelDto(row) {
+  return { ...row, schema: json(row.schema_json, {}) };
+}
+
+function workflowDto(row, includeGraph = true) {
+  const copy = { ...row };
+  if (includeGraph) copy.graph = json(row.graph_json, {});
+  delete copy.graph_json;
+  return copy;
+}
+
+function normalizeGraph(graph) {
+  return {
+    schemaVersion: graph?.schemaVersion || '1.0',
+    nodes: Array.isArray(graph?.nodes) ? graph.nodes.map((node, index) => ({
+      id: String(node.id || `node_${index}`),
+      type: String(node.type || node.componentKey || ''),
+      label: String(node.label || node.data?.label || node.type || '节点'),
+      x: Number(node.x ?? node.position?.x ?? 80 + index * 220),
+      y: Number(node.y ?? node.position?.y ?? 120),
+      config: node.config || node.data?.config || {}
+    })) : [],
+    edges: Array.isArray(graph?.edges) ? graph.edges.map((edge, index) => ({
+      id: String(edge.id || `edge_${index}`),
+      source: String(edge.source),
+      target: String(edge.target),
+      sourceHandle: edge.sourceHandle || null,
+      targetHandle: edge.targetHandle || null
+    })) : []
+  };
+}
+
+async function validateGraph(graph) {
+  const normalized = normalizeGraph(graph);
+  const components = await query('SELECT component_key FROM component_definitions');
+  const available = new Set(components.map((item) => item.component_key));
+  const nodeIds = new Set(normalized.nodes.map((node) => node.id));
+  const warnings = [];
+  const errors = [];
+
+  if (!normalized.nodes.length) errors.push('工作流至少需要一个节点');
+
+  for (const node of normalized.nodes) {
+    if (!node.type) errors.push(`节点 ${node.id} 缺少组件类型`);
+    if (node.type && !available.has(node.type)) errors.push(`节点 ${node.label} 使用了不可用组件 ${node.type}`);
+  }
+
+  for (const edge of normalized.edges) {
+    if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) {
+      errors.push(`连线 ${edge.id} 的起点或终点不存在`);
+    }
+    if (edge.source === edge.target) warnings.push(`连线 ${edge.id} 指向了同一个节点`);
+  }
+
+  try {
+    topologicalOrder(normalized);
+  } catch (error) {
+    errors.push(error.message);
+  }
+
+  return { valid: errors.length === 0, errors, warnings, graph: normalized };
+}
+
+function topologicalOrder(graph) {
+  const incoming = new Map(graph.nodes.map((node) => [node.id, 0]));
+  const outgoing = new Map(graph.nodes.map((node) => [node.id, []]));
+  for (const edge of graph.edges) {
+    if (!incoming.has(edge.target) || !outgoing.has(edge.source)) continue;
+    incoming.set(edge.target, incoming.get(edge.target) + 1);
+    outgoing.get(edge.source).push(edge.target);
+  }
+  const queue = [...incoming.entries()].filter(([, count]) => count === 0).map(([id]) => id);
+  const result = [];
+  while (queue.length) {
+    const id = queue.shift();
+    result.push(graph.nodes.find((node) => node.id === id));
+    for (const target of outgoing.get(id) || []) {
+      incoming.set(target, incoming.get(target) - 1);
+      if (incoming.get(target) === 0) queue.push(target);
+    }
+  }
+  if (result.length !== graph.nodes.length) throw new Error('工作流存在循环，当前运行器只支持 DAG');
+  return result;
+}
+
+async function estimateWorkflowCost(graph) {
+  const normalized = normalizeGraph(graph);
+  const rows = await query('SELECT component_key, model_key FROM component_definitions');
+  const modelByComponent = Object.fromEntries(rows.map((item) => [item.component_key, item.model_key]));
+  const modelKeys = [...new Set(normalized.nodes.map((node) => modelByComponent[node.type]).filter(Boolean))];
+  if (!modelKeys.length) return 0;
+  const clauses = modelKeys.map((_, index) => `:m${index}`).join(',');
+  const params = Object.fromEntries(modelKeys.map((key, index) => [`m${index}`, key]));
+  const totals = await query(`SELECT SUM(price_cents) total FROM model_capabilities WHERE model_key IN (${clauses}) AND status='online'`, params);
+  return cents(totals[0]?.total);
+}
+
+async function appendTaskEvent(taskId, eventType, message, payload = null) {
+  await query(
+    `INSERT INTO task_events (task_id, event_type, message, payload_json)
+     VALUES (:taskId, :eventType, :message, :payload)`,
+    { taskId, eventType, message, payload: toJson(payload) }
+  );
+}
+
+function palette(name = 'sage') {
+  const palettes = {
+    sage: { bg: '#f7f5f0', ink: '#171814', accent: '#3b6f68', soft: '#dcebdc' },
+    graphite: { bg: '#efede6', ink: '#161a1d', accent: '#345d8c', soft: '#d9e5f2' },
+    clay: { bg: '#f5eee8', ink: '#1f1915', accent: '#b15d45', soft: '#f2e5dc' }
+  };
+  return palettes[name] || palettes.sage;
+}
+
+async function saveAssetFile(userId, { assetType = 'image', title, buffer, extension = 'png', mimeType = 'image/png', metadata = {} }) {
+  const userDir = path.join(assetRoot, String(userId));
+  await fs.mkdir(userDir, { recursive: true });
+  const fileName = `${Date.now()}_${nanoid(10)}.${extension}`;
+  const filePath = path.join(userDir, fileName);
+  await fs.writeFile(filePath, buffer);
+  const url = `/storage/assets/${userId}/${fileName}`;
+  const result = await query(
+    `INSERT INTO assets (user_id, asset_type, title, url, metadata_json)
+     VALUES (:userId, :assetType, :title, :url, :metadata)`,
+    { userId, assetType, title, url, metadata: toJson({ ...metadata, mimeType, storagePath: filePath }) }
+  );
+  return { id: result.insertId, assetType, title, url, mimeType, storagePath: filePath, metadata };
+}
+
+async function getAssetForUser(userId, assetId) {
+  const rows = await query('SELECT * FROM assets WHERE id = :assetId AND user_id = :userId', { assetId, userId });
+  if (!rows.length) {
+    const error = new Error(`资产 ${assetId} 不存在或无权限`);
+    error.status = 404;
+    throw error;
+  }
+  const metadata = json(rows[0].metadata_json, {});
+  return { ...rows[0], metadata, storagePath: metadata.storagePath };
+}
+
+async function renderPosterAsset(userId, { title, body, paletteName, width, height, nodeId }) {
+  const p = palette(paletteName);
+  const w = Math.max(480, Math.min(Number(width || 1200), 2400));
+  const h = Math.max(320, Math.min(Number(height || 720), 1600));
+  const bodyLines = wrapText(body, 30, 8);
+  const titleLines = wrapText(title || 'seeFactory', 18, 2);
+  const bodySvg = bodyLines.map((line, index) => (
+    `<text x="80" y="${310 + index * 48}" font-size="30" fill="${p.ink}" opacity="0.82">${escapeXml(line)}</text>`
+  )).join('');
+  const titleSvg = titleLines.map((line, index) => (
+    `<text x="80" y="${150 + index * 70}" font-size="58" font-weight="800" fill="${p.ink}">${escapeXml(line)}</text>`
+  )).join('');
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+      <rect width="${w}" height="${h}" fill="${p.bg}"/>
+      <path d="M0 ${h - 115} C ${w * 0.28} ${h - 220}, ${w * 0.64} ${h - 40}, ${w} ${h - 154}" fill="none" stroke="${p.soft}" stroke-width="44"/>
+      <circle cx="${w - 160}" cy="140" r="72" fill="${p.soft}"/>
+      <rect x="60" y="60" width="${w - 120}" height="${h - 120}" rx="18" fill="none" stroke="${p.accent}" stroke-width="3"/>
+      <text x="80" y="98" font-size="18" font-weight="700" fill="${p.accent}" letter-spacing="4">SEEFACTORY OUTPUT</text>
+      ${titleSvg}
+      ${bodySvg}
+      <text x="80" y="${h - 90}" font-size="20" fill="${p.accent}">node: ${escapeXml(nodeId)}</text>
+    </svg>
+  `;
+  const buffer = await sharp(Buffer.from(svg)).png().toBuffer();
+  return saveAssetFile(userId, {
+    assetType: 'poster',
+    title: `${title || 'poster'}-${nodeId}.png`,
+    buffer,
+    extension: 'png',
+    mimeType: 'image/png',
+    metadata: { width: w, height: h, generatedBy: 'local-poster-renderer', nodeId }
+  });
+}
+
+async function resizeAsset(userId, source, { width, height, nodeId }) {
+  if (!source?.storagePath) {
+    const error = new Error('图片尺寸调整需要平台存储中的真实图片资产');
+    error.status = 422;
+    throw error;
+  }
+  const w = Math.max(64, Math.min(Number(width || 1024), 4096));
+  const h = Math.max(64, Math.min(Number(height || 1024), 4096));
+  const buffer = await sharp(source.storagePath).resize(w, h, { fit: 'inside', withoutEnlargement: false }).png().toBuffer();
+  return saveAssetFile(userId, {
+    assetType: 'image',
+    title: `resized-${source.id}-${nodeId}.png`,
+    buffer,
+    extension: 'png',
+    mimeType: 'image/png',
+    metadata: { width: w, height: h, sourceAssetId: source.id, generatedBy: 'local-image-resize', nodeId }
+  });
+}
+
+function nodeInput(runInputs, node) {
+  return runInputs?.nodes?.[node.id] || runInputs?.[node.id] || {};
+}
+
+function firstIncomingValue(graph, outputs, nodeId) {
+  const incoming = graph.edges.filter((edge) => edge.target === nodeId).map((edge) => outputs[edge.source]).filter(Boolean);
+  if (!incoming.length) return null;
+  return incoming[incoming.length - 1];
+}
+
+function resolveTextFromValue(value) {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  if (value.text) return value.text;
+  if (value.output && typeof value.output === 'string') return value.output;
+  if (value.asset?.title) return value.asset.title;
+  return '';
+}
+
+function resolveAssetFromValue(value) {
+  if (!value) return null;
+  if (value.asset) return value.asset;
+  if (value.output?.asset) return value.output.asset;
+  return null;
+}
+
+async function executeNode({ userId, taskId, graph, node, outputs, runInputs }) {
+  const runtimeInput = nodeInput(runInputs, node);
+  const incoming = firstIncomingValue(graph, outputs, node.id);
+  await appendTaskEvent(taskId, 'component.started', `开始执行：${node.label}`, { nodeId: node.id, type: node.type });
+
+  let output;
+  if (node.type === 'input.text') {
+    const text = runtimeInput.prompt || runtimeInput.text || runInputs.prompt || node.config.fallbackText;
+    if (!text || !String(text).trim()) {
+      const error = new Error(`文本输入节点 ${node.label} 缺少运行文本`);
+      error.status = 422;
+      throw error;
+    }
+    output = { text: String(text).trim() };
+  } else if (node.type === 'input.asset') {
+    const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
+    if (!assetId) {
+      const error = new Error(`图片资产输入节点 ${node.label} 缺少 assetId`);
+      error.status = 422;
+      throw error;
+    }
+    output = { asset: await getAssetForUser(userId, Number(assetId)) };
+  } else if (node.type === 'image.poster.render') {
+    const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming);
+    if (!text || !String(text).trim()) {
+      const error = new Error(`海报渲染节点 ${node.label} 没有收到文本输入`);
+      error.status = 422;
+      throw error;
+    }
+    const asset = await renderPosterAsset(userId, {
+      title: runtimeInput.title || node.config.title || 'seeFactory Poster',
+      body: text,
+      paletteName: runtimeInput.palette || node.config.palette || 'sage',
+      width: runtimeInput.width || node.config.width,
+      height: runtimeInput.height || node.config.height,
+      nodeId: node.id
+    });
+    output = { asset };
+  } else if (node.type === 'image.resize') {
+    const asset = resolveAssetFromValue(incoming);
+    if (!asset) {
+      const error = new Error(`图片尺寸调整节点 ${node.label} 没有收到图片资产`);
+      error.status = 422;
+      throw error;
+    }
+    output = {
+      asset: await resizeAsset(userId, asset, {
+        width: runtimeInput.width || node.config.width,
+        height: runtimeInput.height || node.config.height,
+        nodeId: node.id
+      })
+    };
+  } else if (node.type === 'asset.output') {
+    if (!incoming) {
+      const error = new Error(`输出节点 ${node.label} 没有上游结果`);
+      error.status = 422;
+      throw error;
+    }
+    output = { output: incoming.asset ? { asset: incoming.asset } : incoming.text || incoming };
+  } else {
+    const error = new Error(`组件 ${node.type} 没有真实运行器`);
+    error.status = 501;
+    throw error;
+  }
+
+  await appendTaskEvent(taskId, 'component.succeeded', `完成执行：${node.label}`, { nodeId: node.id, output });
+  return output;
+}
+
+async function executeWorkflow({ userId, workflowId = null, workshopItemId = null, graph, input = {} }) {
+  const validation = await validateGraph(graph);
+  if (!validation.valid) {
+    const error = new Error(validation.errors.join('；'));
+    error.status = 422;
+    throw error;
+  }
+  const normalized = validation.graph;
+  const cost = await estimateWorkflowCost(normalized);
+  const balanceRows = await query('SELECT balance_cents FROM users WHERE id = :userId', { userId });
+  if (cost > 0 && cents(balanceRows[0]?.balance_cents) < cost) {
+    const error = new Error('余额不足，请先完成真实充值或联系管理员入账');
+    error.status = 402;
+    throw error;
+  }
+
+  const taskResult = await query(
+    `INSERT INTO tasks (user_id, workflow_id, workshop_item_id, status, cost_cents, input_json)
+     VALUES (:userId, :workflowId, :workshopItemId, 'running', :cost, :input)`,
+    { userId, workflowId, workshopItemId, cost, input: toJson(input) }
+  );
+  const taskId = taskResult.insertId;
+
+  if (cost > 0) {
+    await query('UPDATE users SET balance_cents = balance_cents - :cost WHERE id = :userId', { cost, userId });
+    await query(
+      `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+       VALUES (:userId, :amount, 'workflow_run', 'task', :taskId)`,
+      { userId, amount: -cost, taskId }
+    );
+  }
+
+  try {
+    await appendTaskEvent(taskId, 'task.started', '工作流开始真实执行', { workflowId, nodes: normalized.nodes.length, costCents: cost });
+    const outputs = {};
+    for (const node of topologicalOrder(normalized)) {
+      outputs[node.id] = await executeNode({ userId, taskId, graph: normalized, node, outputs, runInputs: input });
+    }
+    const finalNode = [...normalized.nodes].reverse().find((node) => node.type === 'asset.output') || normalized.nodes.at(-1);
+    const finalOutput = outputs[finalNode.id];
+    await query(`UPDATE tasks SET status='succeeded', output_json=:output WHERE id=:taskId`, {
+      taskId,
+      output: toJson({ finalNodeId: finalNode.id, result: finalOutput, outputs })
+    });
+    await appendTaskEvent(taskId, 'task.succeeded', '工作流真实执行完成', { finalNodeId: finalNode.id, result: finalOutput });
+    return taskId;
+  } catch (error) {
+    await query(`UPDATE tasks SET status='failed', error_message=:message WHERE id=:taskId`, {
+      taskId,
+      message: error.message.slice(0, 500)
+    });
+    await appendTaskEvent(taskId, 'task.failed', error.message, { stack: error.stack?.split('\n').slice(0, 4) });
+    throw error;
+  }
+}
+
+const workflowSchema = z.object({
+  title: z.string().min(1).max(160),
+  description: z.string().max(500).default(''),
+  graph: z.any().transform(normalizeGraph)
+});
+
+app.get('/health', wrap(async (req, res) => {
+  await query('SELECT 1');
+  res.json({
+    ok: true,
+    service: 'seeFactory-api',
+    runtime: 'local-real-runtime',
+    fakeDataAllowed: false,
+    time: new Date().toISOString()
+  });
+}));
+
+app.post('/api/auth/register', wrap(async (req, res) => {
+  const body = z.object({
+    email: z.string().email(),
+    password: z.string().min(8),
+    displayName: z.string().min(1).max(80)
+  }).parse(req.body);
+  const passwordHash = await bcrypt.hash(body.password, 10);
+  const result = await query(
+    `INSERT INTO users (email, password_hash, display_name, balance_cents, preferences_json)
+     VALUES (:email, :passwordHash, :displayName, 0, :preferences)`,
+    { ...body, passwordHash, preferences: toJson({ theme: 'light' }) }
+  );
+  const user = (await query('SELECT * FROM users WHERE id = :id', { id: result.insertId }))[0];
+  res.status(201).json({ token: sign(user), user: publicUser(user) });
+}));
+
+app.post('/api/auth/login', wrap(async (req, res) => {
+  const body = z.object({ email: z.string().email(), password: z.string().min(1) }).parse(req.body);
+  const rows = await query('SELECT * FROM users WHERE email = :email', { email: body.email });
+  const user = rows[0];
+  if (!user || !(await bcrypt.compare(body.password, user.password_hash))) {
+    return res.status(401).json({ message: '邮箱或密码不正确' });
+  }
+  if (user.status !== 'active') return res.status(403).json({ message: '账号已禁用' });
+  res.json({ token: sign(user), user: publicUser(user) });
+}));
+
+app.get('/api/users/me', auth, wrap(async (req, res) => {
+  res.json(publicUser(req.user));
+}));
+
+app.patch('/api/users/me', auth, wrap(async (req, res) => {
+  const body = z.object({
+    email: z.string().email().optional(),
+    displayName: z.string().min(1).max(80).optional(),
+    preferences: z.record(z.any()).optional()
+  }).parse(req.body || {});
+  if (body.email && body.email !== req.user.email) {
+    const exists = await query('SELECT id FROM users WHERE email = :email AND id <> :id', { email: body.email, id: req.user.id });
+    if (exists.length) return res.status(409).json({ message: '邮箱已被占用' });
+  }
+  const preferences = { ...json(req.user.preferences_json, {}), ...(body.preferences || {}) };
+  await query(
+    `UPDATE users SET
+      email = COALESCE(:email, email),
+      display_name = COALESCE(:displayName, display_name),
+      preferences_json = :preferences
+     WHERE id = :id`,
+    {
+      id: req.user.id,
+      email: body.email || null,
+      displayName: body.displayName || null,
+      preferences: toJson(preferences)
+    }
+  );
+  const rows = await query('SELECT * FROM users WHERE id = :id', { id: req.user.id });
+  res.json(publicUser(rows[0]));
+}));
+
+app.patch('/api/users/me/password', auth, wrap(async (req, res) => {
+  const body = z.object({
+    currentPassword: z.string().min(1),
+    newPassword: z.string().min(8)
+  }).parse(req.body || {});
+  const ok = await bcrypt.compare(body.currentPassword, req.user.password_hash);
+  if (!ok) return res.status(403).json({ message: '当前密码不正确' });
+  const passwordHash = await bcrypt.hash(body.newPassword, 10);
+  await query('UPDATE users SET password_hash = :passwordHash WHERE id = :id', { passwordHash, id: req.user.id });
+  res.json({ ok: true });
+}));
+
+app.get('/api/users/me/summary', auth, wrap(async (req, res) => {
+  const userId = req.user.id;
+  const [[taskStats], [workflowStats], [assetStats], [orderStats], [ledgerStats], recentTasks, recentOrders] = await Promise.all([
+    query(
+      `SELECT COUNT(*) total,
+        COALESCE(SUM(cost_cents), 0) cost,
+        SUM(status = 'succeeded') succeeded,
+        SUM(status = 'failed') failed
+       FROM tasks WHERE user_id = :userId`,
+      { userId }
+    ),
+    query(`SELECT COUNT(*) total, SUM(status = 'published') published FROM workflows WHERE user_id = :userId`, { userId }),
+    query('SELECT COUNT(*) total FROM assets WHERE user_id = :userId', { userId }),
+    query(
+      `SELECT COUNT(*) total,
+        SUM(status = 'pending') pending,
+        SUM(status = 'paid') paid,
+        COALESCE(SUM(CASE WHEN status = 'paid' THEN amount_cents ELSE 0 END), 0) paid_amount
+       FROM payment_orders WHERE user_id = :userId`,
+      { userId }
+    ),
+    query(
+      `SELECT
+        COALESCE(SUM(CASE WHEN amount_cents > 0 THEN amount_cents ELSE 0 END), 0) income,
+        COALESCE(SUM(CASE WHEN amount_cents < 0 THEN -amount_cents ELSE 0 END), 0) expense
+       FROM wallet_ledgers WHERE user_id = :userId`,
+      { userId }
+    ),
+    query(
+      `SELECT t.id, t.status, t.cost_cents, t.created_at, w.title workflow_title
+       FROM tasks t LEFT JOIN workflows w ON t.workflow_id = w.id
+       WHERE t.user_id = :userId ORDER BY t.id DESC LIMIT 6`,
+      { userId }
+    ),
+    query(
+      `SELECT id, amount_cents, status, channel, external_no, created_at
+       FROM payment_orders WHERE user_id = :userId ORDER BY id DESC LIMIT 6`,
+      { userId }
+    )
+  ]);
+  res.json({
+    balanceCents: cents(req.user.balance_cents),
+    tasks: {
+      total: Number(taskStats.total || 0),
+      succeeded: Number(taskStats.succeeded || 0),
+      failed: Number(taskStats.failed || 0),
+      costCents: cents(taskStats.cost)
+    },
+    workflows: {
+      total: Number(workflowStats.total || 0),
+      published: Number(workflowStats.published || 0)
+    },
+    assets: { total: Number(assetStats.total || 0) },
+    orders: {
+      total: Number(orderStats.total || 0),
+      pending: Number(orderStats.pending || 0),
+      paid: Number(orderStats.paid || 0),
+      paidAmountCents: cents(orderStats.paid_amount)
+    },
+    ledgers: {
+      incomeCents: cents(ledgerStats.income),
+      expenseCents: cents(ledgerStats.expense)
+    },
+    recentTasks,
+    recentOrders
+  });
+}));
+
+app.patch('/api/users/me/preferences', auth, wrap(async (req, res) => {
+  const preferences = { ...json(req.user.preferences_json, {}), ...req.body };
+  await query('UPDATE users SET preferences_json = :preferences WHERE id = :id', { id: req.user.id, preferences: toJson(preferences) });
+  res.json({ preferences });
+}));
+
+app.get('/api/wallet/balance', auth, wrap(async (req, res) => {
+  const rows = await query('SELECT balance_cents FROM users WHERE id = :id', { id: req.user.id });
+  res.json({ balanceCents: cents(rows[0]?.balance_cents) });
+}));
+
+app.get('/api/wallet/ledgers', auth, wrap(async (req, res) => {
+  if (!wantsPage(req)) {
+    return res.json(await query('SELECT * FROM wallet_ledgers WHERE user_id = :userId ORDER BY id DESC LIMIT 80', { userId: req.user.id }));
+  }
+  const { page, pageSize, offset } = pageParams(req);
+  const params = { userId: req.user.id };
+  const where = ['user_id = :userId'];
+  const keyword = String(req.query.q || req.query.keyword || '').trim();
+  pushSearchWhere(where, params, keyword, ['id', 'reason', 'ref_type', 'ref_id']);
+  if (req.query.direction === 'income') where.push('amount_cents > 0');
+  if (req.query.direction === 'expense') where.push('amount_cents < 0');
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  const countRows = await query(`SELECT COUNT(*) total FROM wallet_ledgers ${whereSql}`, params);
+  const rows = await query(`SELECT * FROM wallet_ledgers ${whereSql} ORDER BY id DESC LIMIT ${pageSize} OFFSET ${offset}`, params);
+  res.json(pagePayload({ rows, total: Number(countRows[0]?.total || 0), page, pageSize }));
+}));
+
+app.get('/api/payments/recharge-orders', auth, wrap(async (req, res) => {
+  const { page, pageSize, offset } = pageParams(req);
+  const params = { userId: req.user.id };
+  const where = ['user_id = :userId'];
+  const keyword = String(req.query.q || req.query.keyword || '').trim();
+  pushSearchWhere(where, params, keyword, ['id', 'external_no', 'channel', 'status']);
+  if (req.query.status && req.query.status !== 'all') {
+    where.push('status = :status');
+    params.status = req.query.status;
+  }
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  if (!wantsPage(req)) {
+    return res.json(await query(`SELECT * FROM payment_orders ${whereSql} ORDER BY id DESC LIMIT 80`, params));
+  }
+  const countRows = await query(`SELECT COUNT(*) total FROM payment_orders ${whereSql}`, params);
+  const rows = await query(`SELECT * FROM payment_orders ${whereSql} ORDER BY id DESC LIMIT ${pageSize} OFFSET ${offset}`, params);
+  res.json(pagePayload({ rows, total: Number(countRows[0]?.total || 0), page, pageSize }));
+}));
+
+app.post('/api/payments/recharge-orders', auth, wrap(async (req, res) => {
+  const body = z.object({ amountCents: z.number().int().min(100) }).parse(req.body);
+  const externalNo = `manual_${Date.now()}_${nanoid(8)}`;
+  const result = await query(
+    `INSERT INTO payment_orders (user_id, amount_cents, status, channel, external_no)
+     VALUES (:userId, :amount, 'pending', 'manual', :externalNo)`,
+    { userId: req.user.id, amount: body.amountCents, externalNo }
+  );
+  res.status(201).json({
+    id: result.insertId,
+    status: 'pending',
+    channel: 'manual',
+    amountCents: body.amountCents,
+    externalNo,
+    message: '已创建真实待支付订单；余额不会在未确认收款前增加。'
+  });
+}));
+
+app.post('/api/admin/payments/:id/confirm', auth, adminOnly, wrap(async (req, res) => {
+  const orders = await query('SELECT * FROM payment_orders WHERE id = :id AND status = "pending"', { id: req.params.id });
+  if (!orders.length) return res.status(404).json({ message: '待确认订单不存在' });
+  const order = orders[0];
+  await query('UPDATE payment_orders SET status="paid" WHERE id=:id', { id: order.id });
+  await query('UPDATE users SET balance_cents = balance_cents + :amount WHERE id = :userId', { amount: order.amount_cents, userId: order.user_id });
+  await query(
+    `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+     VALUES (:userId, :amount, 'manual_payment_confirmed', 'payment_order', :orderId)`,
+    { userId: order.user_id, amount: order.amount_cents, orderId: order.id }
+  );
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "payment_confirmed", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ orderId: order.id, userId: order.user_id, amountCents: order.amount_cents })
+  });
+  res.json({ ok: true });
+}));
+
+app.get('/api/models/capabilities', auth, wrap(async (req, res) => {
+  const rows = await query('SELECT * FROM model_capabilities WHERE status = "online" ORDER BY modality, price_cents');
+  res.json(rows.map(modelDto));
+}));
+
+app.post('/api/models/test', auth, wrap(async (req, res) => {
+  const body = z.object({
+    modelKey: z.string(),
+    prompt: z.string().min(1),
+    title: z.string().optional(),
+    palette: z.string().optional()
+  }).parse(req.body);
+  const rows = await query('SELECT * FROM model_capabilities WHERE model_key = :modelKey AND status = "online"', { modelKey: body.modelKey });
+  if (!rows.length) return res.status(404).json({ message: '模型不存在或不可用' });
+  if (body.modelKey !== 'local-poster-renderer') {
+    return res.status(501).json({ message: '该模型没有配置真实运行器，已被禁止模拟成功' });
+  }
+  const asset = await renderPosterAsset(req.user.id, {
+    title: body.title || 'Model Test',
+    body: body.prompt,
+    paletteName: body.palette || 'sage',
+    nodeId: `model_${nanoid(6)}`
+  });
+  res.json({ modelKey: body.modelKey, status: 'succeeded', costCents: rows[0].price_cents, asset });
+}));
+
+app.get('/api/components', auth, wrap(async (req, res) => {
+  const rows = await query('SELECT * FROM component_definitions ORDER BY category, id');
+  res.json(rows.map(componentDto));
+}));
+
+app.get('/api/workflows', auth, wrap(async (req, res) => {
+  if (!wantsPage(req)) {
+    const rows = await query('SELECT * FROM workflows WHERE user_id = :userId ORDER BY updated_at DESC', { userId: req.user.id });
+    return res.json(rows.map((row) => workflowDto(row)));
+  }
+  const { page, pageSize, offset } = pageParams(req);
+  const params = { userId: req.user.id };
+  const where = ['user_id = :userId'];
+  pushSearchWhere(where, params, String(req.query.q || req.query.keyword || '').trim(), ['id', 'title', 'description', 'status', 'visibility']);
+  if (req.query.status && req.query.status !== 'all') {
+    where.push('status = :status');
+    params.status = req.query.status;
+  }
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  const countRows = await query(`SELECT COUNT(*) total FROM workflows ${whereSql}`, params);
+  const rows = await query(`SELECT * FROM workflows ${whereSql} ORDER BY updated_at DESC LIMIT ${pageSize} OFFSET ${offset}`, params);
+  res.json(pagePayload({ rows: rows.map((row) => workflowDto(row)), total: Number(countRows[0]?.total || 0), page, pageSize }));
+}));
+
+app.post('/api/workflows', auth, wrap(async (req, res) => {
+  const body = workflowSchema.parse(req.body);
+  const validation = await validateGraph(body.graph);
+  if (!validation.valid) return res.status(422).json(validation);
+  const result = await query(
+    `INSERT INTO workflows (user_id, title, description, graph_json)
+     VALUES (:userId, :title, :description, :graph)`,
+    { userId: req.user.id, title: body.title, description: body.description, graph: toJson(validation.graph) }
+  );
+  const workflow = (await query('SELECT * FROM workflows WHERE id = :id', { id: result.insertId }))[0];
+  res.status(201).json(workflowDto(workflow));
+}));
+
+app.get('/api/workflows/:id', auth, wrap(async (req, res) => {
+  const rows = await query('SELECT * FROM workflows WHERE id = :id AND user_id = :userId', { id: req.params.id, userId: req.user.id });
+  if (!rows.length) return res.status(404).json({ message: '工作流不存在' });
+  res.json(workflowDto(rows[0]));
+}));
+
+app.put('/api/workflows/:id/draft', auth, wrap(async (req, res) => {
+  const rows = await query('SELECT * FROM workflows WHERE id = :id AND user_id = :userId', { id: req.params.id, userId: req.user.id });
+  if (!rows.length) return res.status(404).json({ message: '工作流不存在' });
+  const body = workflowSchema.partial().parse(req.body);
+  const graph = body.graph ? normalizeGraph(body.graph) : null;
+  if (graph) {
+    const validation = await validateGraph(graph);
+    if (!validation.valid) return res.status(422).json(validation);
+  }
+  await query(
+    `UPDATE workflows SET
+      title = COALESCE(:title, title),
+      description = COALESCE(:description, description),
+      graph_json = COALESCE(:graph, graph_json),
+      latest_version = latest_version + 1,
+      status='draft'
+     WHERE id = :id`,
+    {
+      id: req.params.id,
+      title: body.title ?? null,
+      description: body.description ?? null,
+      graph: graph ? toJson(graph) : null
+    }
+  );
+  res.json({ ok: true });
+}));
+
+app.post('/api/workflows/:id/validate', auth, wrap(async (req, res) => {
+  const rows = await query('SELECT graph_json FROM workflows WHERE id = :id AND user_id = :userId', { id: req.params.id, userId: req.user.id });
+  if (!rows.length) return res.status(404).json({ message: '工作流不存在' });
+  res.json(await validateGraph(json(rows[0].graph_json, {})));
+}));
+
+async function runOwnedWorkflow(req, res) {
+  const rows = await query('SELECT * FROM workflows WHERE id = :id AND user_id = :userId', { id: req.params.id, userId: req.user.id });
+  if (!rows.length) return res.status(404).json({ message: '工作流不存在' });
+  const taskId = await executeWorkflow({
+    userId: req.user.id,
+    workflowId: rows[0].id,
+    input: req.body || {},
+    graph: json(rows[0].graph_json, {})
+  });
+  res.status(201).json({ taskId });
+}
+
+app.post('/api/workflows/:id/run', auth, wrap(runOwnedWorkflow));
+app.post('/api/workflows/:id/test-run', auth, wrap(runOwnedWorkflow));
+
+app.post('/api/workflows/:id/publish', auth, wrap(async (req, res) => {
+  const body = z.object({
+    licenseMode: z.enum(['open', 'closed']).default('open'),
+    tags: z.array(z.string()).default([]),
+    summary: z.string().max(500).default('')
+  }).parse(req.body || {});
+  const rows = await query('SELECT * FROM workflows WHERE id = :id AND user_id = :userId', { id: req.params.id, userId: req.user.id });
+  if (!rows.length) return res.status(404).json({ message: '工作流不存在' });
+  const workflow = rows[0];
+  const validation = await validateGraph(json(workflow.graph_json, {}));
+  if (!validation.valid) return res.status(422).json(validation);
+  await query(
+    `UPDATE workflows SET visibility=:visibility, status='published' WHERE id=:id`,
+    { id: workflow.id, visibility: body.licenseMode === 'open' ? 'workshop_open' : 'workshop_closed' }
+  );
+  await query(
+    `INSERT INTO workshop_items (workflow_id, user_id, title, summary, license_mode, tags_json, cover_url)
+     VALUES (:workflowId, :userId, :title, :summary, :licenseMode, :tags, NULL)
+     ON DUPLICATE KEY UPDATE summary=VALUES(summary), license_mode=VALUES(license_mode), tags_json=VALUES(tags_json), updated_at=CURRENT_TIMESTAMP`,
+    {
+      workflowId: workflow.id,
+      userId: req.user.id,
+      title: workflow.title,
+      summary: body.summary || workflow.description,
+      licenseMode: body.licenseMode,
+      tags: toJson(body.tags)
+    }
+  );
+  res.json({ ok: true });
+}));
+
+app.get('/api/workflows/:id/export', auth, wrap(async (req, res) => {
+  const rows = await query('SELECT * FROM workflows WHERE id = :id AND user_id = :userId', { id: req.params.id, userId: req.user.id });
+  if (!rows.length) return res.status(404).json({ message: '工作流不存在' });
+  const workflow = rows[0];
+  const manifest = {
+    format: 'seefactory.workflow',
+    version: '2.0',
+    exportedAt: new Date().toISOString(),
+    fakeDataAllowed: false,
+    workflow: {
+      id: workflow.id,
+      title: workflow.title,
+      description: workflow.description,
+      visibility: workflow.visibility,
+      graph: json(workflow.graph_json, {})
+    }
+  };
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="seefactory-workflow-${workflow.id}.json"`);
+  res.send(JSON.stringify(manifest, null, 2));
+}));
+
+app.post('/api/billing/estimate', auth, wrap(async (req, res) => {
+  res.json({ estimatedCostCents: await estimateWorkflowCost(req.body.graph || { nodes: [], edges: [] }) });
+}));
+
+app.get('/api/workshop/items', auth, wrap(async (req, res) => {
+  if (wantsPage(req)) {
+    const { page, pageSize, offset } = pageParams(req);
+    const params = {};
+    const where = [];
+    pushSearchWhere(where, params, String(req.query.q || req.query.keyword || '').trim(), ['wi.id', 'wi.title', 'wi.summary', 'wi.license_mode', 'u.display_name']);
+    if (req.query.licenseMode && req.query.licenseMode !== 'all') {
+      where.push('wi.license_mode = :licenseMode');
+      params.licenseMode = req.query.licenseMode;
+    }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const countRows = await query(`SELECT COUNT(*) total FROM workshop_items wi JOIN users u ON wi.user_id = u.id ${whereSql}`, params);
+    const rows = await query(
+      `SELECT wi.*, u.display_name author_name
+       FROM workshop_items wi JOIN users u ON wi.user_id = u.id
+       ${whereSql} ORDER BY wi.updated_at DESC LIMIT ${pageSize} OFFSET ${offset}`,
+      params
+    );
+    return res.json(pagePayload({
+      rows: rows.map((row) => ({ ...row, tags: json(row.tags_json, []) })),
+      total: Number(countRows[0]?.total || 0),
+      page,
+      pageSize
+    }));
+  }
+  const rows = await query(
+    `SELECT wi.*, u.display_name author_name
+     FROM workshop_items wi JOIN users u ON wi.user_id = u.id
+     ORDER BY wi.updated_at DESC LIMIT 100`
+  );
+  res.json(rows.map((row) => ({ ...row, tags: json(row.tags_json, []) })));
+}));
+
+app.get('/api/workshop/items/:id', auth, wrap(async (req, res) => {
+  const rows = await query(
+    `SELECT wi.*, w.graph_json, w.description, u.display_name author_name
+     FROM workshop_items wi JOIN workflows w ON wi.workflow_id = w.id JOIN users u ON wi.user_id = u.id
+     WHERE wi.id = :id`,
+    { id: req.params.id }
+  );
+  if (!rows.length) return res.status(404).json({ message: '作品不存在' });
+  const row = rows[0];
+  const includeGraph = row.license_mode === 'open' || row.user_id === req.user.id;
+  res.json({ ...row, tags: json(row.tags_json, []), graph: includeGraph ? json(row.graph_json, {}) : null });
+}));
+
+app.post('/api/workshop/items/:id/run', auth, wrap(async (req, res) => {
+  const rows = await query(
+    `SELECT wi.*, w.graph_json FROM workshop_items wi JOIN workflows w ON wi.workflow_id = w.id WHERE wi.id = :id`,
+    { id: req.params.id }
+  );
+  if (!rows.length) return res.status(404).json({ message: '作品不存在' });
+  const taskId = await executeWorkflow({
+    userId: req.user.id,
+    workflowId: rows[0].workflow_id,
+    workshopItemId: rows[0].id,
+    input: req.body || {},
+    graph: json(rows[0].graph_json, {})
+  });
+  await query('UPDATE workshop_items SET run_count = run_count + 1 WHERE id = :id', { id: req.params.id });
+  res.status(201).json({ taskId });
+}));
+
+app.post('/api/workshop/items/:id/clone', auth, wrap(async (req, res) => {
+  const rows = await query(
+    `SELECT wi.*, w.graph_json, w.description FROM workshop_items wi JOIN workflows w ON wi.workflow_id = w.id WHERE wi.id = :id AND wi.license_mode='open'`,
+    { id: req.params.id }
+  );
+  if (!rows.length) return res.status(404).json({ message: '可克隆的开源作品不存在' });
+  const item = rows[0];
+  const result = await query(
+    `INSERT INTO workflows (user_id, title, description, graph_json)
+     VALUES (:userId, :title, :description, :graph)`,
+    { userId: req.user.id, title: `${item.title} 副本`, description: item.description || item.summary, graph: toJson(json(item.graph_json, {})) }
+  );
+  res.status(201).json({ workflowId: result.insertId });
+}));
+
+app.get('/api/tasks', auth, wrap(async (req, res) => {
+  const taskDto = (row) => ({ ...row, input: json(row.input_json, {}), output: json(row.output_json, null) });
+  if (!wantsPage(req)) {
+    const rows = await query('SELECT * FROM tasks WHERE user_id = :userId ORDER BY id DESC LIMIT 100', { userId: req.user.id });
+    return res.json(rows.map(taskDto));
+  }
+  const { page, pageSize, offset } = pageParams(req);
+  const params = { userId: req.user.id };
+  const where = ['t.user_id = :userId'];
+  const keyword = String(req.query.q || req.query.keyword || '').trim();
+  if (keyword) {
+    params.taskSearch = `%${keyword}%`;
+    where.push(`(CAST(t.id AS CHAR) LIKE :taskSearch OR t.status LIKE :taskSearch OR t.error_message LIKE :taskSearch OR w.title LIKE :taskSearch OR wi.title LIKE :taskSearch)`);
+  }
+  if (req.query.status && req.query.status !== 'all') {
+    where.push('t.status = :status');
+    params.status = req.query.status;
+  }
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  const joinSql = 'FROM tasks t LEFT JOIN workflows w ON t.workflow_id = w.id LEFT JOIN workshop_items wi ON t.workshop_item_id = wi.id';
+  const countRows = await query(`SELECT COUNT(*) total ${joinSql} ${whereSql}`, params);
+  const rows = await query(
+    `SELECT t.*, w.title workflow_title, wi.title workshop_title
+     ${joinSql} ${whereSql}
+     ORDER BY t.id DESC LIMIT ${pageSize} OFFSET ${offset}`,
+    params
+  );
+  res.json(pagePayload({ rows: rows.map(taskDto), total: Number(countRows[0]?.total || 0), page, pageSize }));
+}));
+
+app.get('/api/tasks/:id', auth, wrap(async (req, res) => {
+  const rows = await query('SELECT * FROM tasks WHERE id = :id AND user_id = :userId', { id: req.params.id, userId: req.user.id });
+  if (!rows.length) return res.status(404).json({ message: '任务不存在' });
+  const row = rows[0];
+  res.json({ ...row, input: json(row.input_json, {}), output: json(row.output_json, null) });
+}));
+
+app.get('/api/tasks/:id/events', auth, wrap(async (req, res) => {
+  const task = await query('SELECT id FROM tasks WHERE id = :id AND user_id = :userId', { id: req.params.id, userId: req.user.id });
+  if (!task.length) return res.status(404).json({ message: '任务不存在' });
+  const rows = await query('SELECT * FROM task_events WHERE task_id = :taskId ORDER BY id ASC', { taskId: req.params.id });
+  res.json(rows.map((row) => ({ ...row, payload: json(row.payload_json, null) })));
+}));
+
+app.post('/api/tasks/:id/cancel', auth, wrap(async (req, res) => {
+  await query(`UPDATE tasks SET status='cancelled' WHERE id=:id AND user_id=:userId AND status IN ('queued','running')`, { id: req.params.id, userId: req.user.id });
+  res.json({ ok: true });
+}));
+
+app.get('/api/assets', auth, wrap(async (req, res) => {
+  const assetDto = (row) => ({ ...row, metadata: json(row.metadata_json, {}) });
+  if (!wantsPage(req)) {
+    const rows = await query('SELECT * FROM assets WHERE user_id = :userId ORDER BY id DESC LIMIT 100', { userId: req.user.id });
+    return res.json(rows.map(assetDto));
+  }
+  const { page, pageSize, offset } = pageParams(req);
+  const params = { userId: req.user.id };
+  const where = ['user_id = :userId'];
+  pushSearchWhere(where, params, String(req.query.q || req.query.keyword || '').trim(), ['id', 'title', 'asset_type', 'url']);
+  if (req.query.assetType && req.query.assetType !== 'all') {
+    where.push('asset_type = :assetType');
+    params.assetType = req.query.assetType;
+  }
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  const countRows = await query(`SELECT COUNT(*) total FROM assets ${whereSql}`, params);
+  const rows = await query(`SELECT * FROM assets ${whereSql} ORDER BY id DESC LIMIT ${pageSize} OFFSET ${offset}`, params);
+  res.json(pagePayload({ rows: rows.map(assetDto), total: Number(countRows[0]?.total || 0), page, pageSize }));
+}));
+
+app.post('/api/assets/upload', auth, wrap(async (req, res) => {
+  const body = z.object({
+    assetType: z.enum(['image', 'video', 'file', 'poster', 'banner']).default('image'),
+    title: z.string().min(1),
+    dataUrl: z.string().optional(),
+    url: z.string().optional(),
+    metadata: z.record(z.any()).default({})
+  }).parse(req.body);
+  if (body.dataUrl) {
+    const match = body.dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+    if (!match) return res.status(400).json({ message: 'dataUrl 格式不正确' });
+    const mimeType = match[1];
+    const raw = Buffer.from(match[2], 'base64');
+    const shouldNormalizeImage = ['image', 'poster', 'banner'].includes(body.assetType);
+    const normalized = shouldNormalizeImage ? await sharp(raw).png().toBuffer() : raw;
+    const asset = await saveAssetFile(req.user.id, {
+      assetType: body.assetType,
+      title: body.title,
+      buffer: normalized,
+      extension: shouldNormalizeImage ? 'png' : 'bin',
+      mimeType: shouldNormalizeImage ? 'image/png' : mimeType,
+      metadata: { ...body.metadata, uploaded: true }
+    });
+    return res.status(201).json(asset);
+  }
+  if (!body.url) return res.status(400).json({ message: '必须提供 dataUrl 或 url' });
+  const result = await query(
+    `INSERT INTO assets (user_id, asset_type, title, url, metadata_json)
+     VALUES (:userId, :assetType, :title, :url, :metadata)`,
+    { userId: req.user.id, assetType: body.assetType, title: body.title, url: body.url, metadata: toJson({ ...body.metadata, external: true }) }
+  );
+  res.status(201).json({ id: result.insertId, assetType: body.assetType, title: body.title, url: body.url });
+}));
+
+app.get('/api/admin/overview', auth, adminOnly, wrap(async (req, res) => {
+  const [[users], [workflows], [tasks], [orders], [assets], recentTasks, recentOrders] = await Promise.all([
+    query('SELECT COUNT(*) count, SUM(balance_cents) balance FROM users'),
+    query('SELECT COUNT(*) count FROM workflows'),
+    query('SELECT COUNT(*) count, SUM(cost_cents) cost FROM tasks'),
+    query('SELECT COUNT(*) count, SUM(amount_cents) amount FROM payment_orders WHERE status = "paid"'),
+    query('SELECT COUNT(*) count FROM assets'),
+    query('SELECT id, user_id, status, cost_cents, created_at FROM tasks ORDER BY id DESC LIMIT 8'),
+    query('SELECT id, user_id, amount_cents, status, channel, created_at FROM payment_orders ORDER BY id DESC LIMIT 8')
+  ]);
+  res.json({ users, workflows, tasks, orders, assets, recentTasks, recentOrders });
+}));
+
+function adminPageParams(req) {
+  const page = Math.max(1, Number(req.query.page || req.query.p || 1) || 1);
+  const pageSize = Math.max(5, Math.min(Number(req.query.pageSize || req.query.page_size || 20) || 20, 100));
+  return { page, pageSize, offset: (page - 1) * pageSize };
+}
+
+function adminPageResult({ rows, total, page, pageSize }) {
+  return {
+    items: rows,
+    page,
+    pageSize,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / pageSize))
+  };
+}
+
+function adminJsonDto(row) {
+  const copy = { ...row };
+  for (const key of Object.keys(copy)) {
+    if (key.endsWith('_json')) {
+      copy[key.replace('_json', '')] = json(copy[key], null);
+    }
+  }
+  return copy;
+}
+
+function pushSearchWhere(where, params, keyword, fields) {
+  if (!keyword) return;
+  const parts = [];
+  for (const field of fields) {
+    if (field.endsWith('_id') || field === 'id' || field === 'user_id' || field === 'workflow_id' || field === 'task_id') {
+      parts.push(`CAST(${field} AS CHAR) LIKE :keyword`);
+    } else {
+      parts.push(`${field} LIKE :keyword`);
+    }
+  }
+  params.keyword = `%${keyword}%`;
+  where.push(`(${parts.join(' OR ')})`);
+}
+
+async function adminPaginatedSelect({ req, table, select = '*', searchFields = [], statusField = null, orderBy = 'id DESC', extraWhere = [] }) {
+  const { page, pageSize, offset } = adminPageParams(req);
+  const params = {};
+  const where = [...extraWhere];
+  pushSearchWhere(where, params, String(req.query.q || req.query.keyword || '').trim(), searchFields);
+  if (statusField && req.query.status && req.query.status !== 'all') {
+    where.push(`${statusField} = :status`);
+    params.status = req.query.status;
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const countRows = await query(`SELECT COUNT(*) total FROM ${table} ${whereSql}`, params);
+  const rows = await query(
+    `SELECT ${select} FROM ${table} ${whereSql} ORDER BY ${orderBy} LIMIT ${pageSize} OFFSET ${offset}`,
+    params
+  );
+  return adminPageResult({
+    rows: rows.map(adminJsonDto),
+    total: Number(countRows[0]?.total || 0),
+    page,
+    pageSize
+  });
+}
+
+app.get('/api/admin/users', auth, adminOnly, wrap(async (req, res) => {
+  const { page, pageSize, offset } = adminPageParams(req);
+  const params = {};
+  const where = [];
+  pushSearchWhere(where, params, String(req.query.q || req.query.keyword || '').trim(), ['id', 'email', 'display_name', 'role', 'status']);
+  if (req.query.role && req.query.role !== 'all') {
+    where.push('role = :role');
+    params.role = req.query.role;
+  }
+  if (req.query.status && req.query.status !== 'all') {
+    where.push('status = :status');
+    params.status = req.query.status;
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const countRows = await query(`SELECT COUNT(*) total FROM users ${whereSql}`, params);
+  const rows = await query(
+    `SELECT id, email, display_name, role, status, balance_cents, created_at, updated_at
+     FROM users ${whereSql}
+     ORDER BY id DESC LIMIT ${pageSize} OFFSET ${offset}`,
+    params
+  );
+  res.json(adminPageResult({ rows, total: Number(countRows[0]?.total || 0), page, pageSize }));
+}));
+
+app.post('/api/admin/users', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    email: z.string().email(),
+    password: z.string().min(8),
+    displayName: z.string().min(1).max(80),
+    role: z.enum(['creator', 'operator', 'admin', 'super_admin']).default('creator'),
+    status: z.enum(['active', 'disabled']).default('active'),
+    balanceCents: z.number().int().min(0).default(0)
+  }).parse(req.body);
+  if (req.user.role !== 'super_admin' && ['admin', 'super_admin'].includes(body.role)) {
+    return res.status(403).json({ message: '只有 super_admin 可以创建管理员账号' });
+  }
+  const passwordHash = await bcrypt.hash(body.password, 10);
+  const result = await query(
+    `INSERT INTO users (email, password_hash, display_name, role, status, balance_cents, preferences_json)
+     VALUES (:email, :passwordHash, :displayName, :role, :status, :balanceCents, :preferences)`,
+    {
+      email: body.email,
+      passwordHash,
+      displayName: body.displayName,
+      role: body.role,
+      status: body.status,
+      balanceCents: body.balanceCents,
+      preferences: toJson({ theme: 'light' })
+    }
+  );
+  if (body.balanceCents > 0) {
+    await query(
+      `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+       VALUES (:userId, :amount, 'admin_initial_balance', 'user', :userId)`,
+      { userId: result.insertId, amount: body.balanceCents }
+    );
+  }
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_user_create", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ targetUserId: result.insertId, email: body.email, role: body.role, balanceCents: body.balanceCents })
+  });
+  res.status(201).json({ id: result.insertId });
+}));
+
+app.patch('/api/admin/users/:id', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    status: z.enum(['active', 'disabled']).optional(),
+    role: z.enum(['creator', 'operator', 'admin', 'super_admin']).optional(),
+    displayName: z.string().min(1).max(80).optional(),
+    password: z.string().min(8).optional()
+  }).parse(req.body);
+  if (req.user.role !== 'super_admin' && body.role && ['admin', 'super_admin'].includes(body.role)) {
+    return res.status(403).json({ message: '只有 super_admin 可以授予管理员角色' });
+  }
+  const passwordHash = body.password ? await bcrypt.hash(body.password, 10) : null;
+  await query(
+    `UPDATE users SET
+      status = COALESCE(:status, status),
+      role = COALESCE(:role, role),
+      display_name = COALESCE(:displayName, display_name),
+      password_hash = COALESCE(:passwordHash, password_hash)
+     WHERE id = :id`,
+    {
+      id: req.params.id,
+      status: body.status || null,
+      role: body.role || null,
+      displayName: body.displayName || null,
+      passwordHash
+    }
+  );
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_user_update", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ targetUserId: req.params.id, ...body })
+  });
+  res.json({ ok: true });
+}));
+
+app.post('/api/admin/users/:id/balance', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    mode: z.enum(['add', 'subtract', 'override']),
+    amountCents: z.number().int().min(0),
+    reason: z.string().min(1).max(120).default('admin_balance_adjust')
+  }).parse(req.body);
+  const users = await query('SELECT id, balance_cents FROM users WHERE id = :id', { id: req.params.id });
+  if (!users.length) return res.status(404).json({ message: '用户不存在' });
+  let delta = body.amountCents;
+  if (body.mode === 'subtract') delta = -body.amountCents;
+  if (body.mode === 'override') delta = body.amountCents - Number(users[0].balance_cents || 0);
+  await query('UPDATE users SET balance_cents = balance_cents + :delta WHERE id = :id', { id: req.params.id, delta });
+  await query(
+    `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+     VALUES (:userId, :amount, :reason, 'admin_user_balance', :actorId)`,
+    { userId: req.params.id, amount: delta, reason: body.reason, actorId: req.user.id }
+  );
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_user_balance", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ targetUserId: req.params.id, mode: body.mode, amountCents: body.amountCents, delta, reason: body.reason })
+  });
+  res.json({ ok: true, delta });
+}));
+
+app.patch('/api/admin/models/:id', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    status: z.enum(['online', 'testing', 'offline']).optional(),
+    priceCents: z.number().int().min(0).optional(),
+    latencyMs: z.number().int().min(0).optional()
+  }).parse(req.body);
+  await query(
+    `UPDATE model_capabilities SET
+      status = COALESCE(:status, status),
+      price_cents = COALESCE(:priceCents, price_cents),
+      latency_ms = COALESCE(:latencyMs, latency_ms)
+     WHERE id = :id`,
+    { id: req.params.id, status: body.status || null, priceCents: body.priceCents ?? null, latencyMs: body.latencyMs ?? null }
+  );
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_model_update", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ modelId: req.params.id, ...body })
+  });
+  res.json({ ok: true });
+}));
+
+app.patch('/api/admin/settings/:key', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({ value: z.any() }).parse(req.body);
+  await query(
+    `INSERT INTO platform_settings (setting_key, setting_value)
+     VALUES (:key, :value)
+     ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)`,
+    { key: req.params.key, value: toJson(body.value) }
+  );
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_setting_update", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ settingKey: req.params.key })
+  });
+  res.json({ ok: true });
+}));
+
+const adminResources = {
+  models: {
+    table: 'model_capabilities',
+    searchFields: ['id', 'model_key', 'name', 'modality', 'provider', 'status'],
+    statusField: 'status'
+  },
+  components: {
+    table: 'component_definitions',
+    searchFields: ['id', 'component_key', 'label', 'category', 'description', 'model_key']
+  },
+  workflows: {
+    table: 'workflows',
+    select: 'id, user_id, title, description, visibility, latest_version, status, created_at, updated_at',
+    searchFields: ['id', 'user_id', 'title', 'description', 'visibility', 'status'],
+    statusField: 'status'
+  },
+  workshop: {
+    table: 'workshop_items',
+    searchFields: ['id', 'workflow_id', 'user_id', 'title', 'summary', 'license_mode'],
+    statusField: 'license_mode'
+  },
+  orders: {
+    table: 'payment_orders',
+    searchFields: ['id', 'user_id', 'external_no', 'channel', 'status'],
+    statusField: 'status'
+  },
+  billing: {
+    table: 'wallet_ledgers',
+    searchFields: ['id', 'user_id', 'reason', 'ref_type', 'ref_id']
+  },
+  tasks: {
+    table: 'tasks',
+    select: 'id, user_id, workflow_id, workshop_item_id, status, cost_cents, error_message, created_at, updated_at',
+    searchFields: ['id', 'user_id', 'workflow_id', 'workshop_item_id', 'status', 'error_message'],
+    statusField: 'status'
+  },
+  assets: {
+    table: 'assets',
+    searchFields: ['id', 'user_id', 'asset_type', 'title', 'url'],
+    statusField: 'asset_type'
+  },
+  moderation: {
+    table: 'moderation_records',
+    searchFields: ['id', 'target_type', 'target_id', 'status', 'reason'],
+    statusField: 'status'
+  },
+  settings: {
+    table: 'platform_settings',
+    searchFields: ['setting_key'],
+    orderBy: 'setting_key ASC'
+  },
+  'audit-logs': {
+    table: 'audit_logs',
+    searchFields: ['id', 'actor_id', 'action'],
+    statusField: 'action'
+  }
+};
+
+for (const [name, config] of Object.entries(adminResources)) {
+  app.get(`/api/admin/${name}`, auth, adminOnly, wrap(async (req, res) => {
+    res.json(await adminPaginatedSelect({
+      req,
+      select: config.select || '*',
+      table: config.table,
+      searchFields: config.searchFields,
+      statusField: config.statusField,
+      orderBy: config.orderBy || 'id DESC'
+    }));
+  }));
+}
+
+app.use((error, req, res, next) => {
+  if (error instanceof z.ZodError) {
+    return res.status(400).json({ message: '参数校验失败', issues: error.issues });
+  }
+  console.error(error);
+  res.status(error.status || 500).json({ message: error.message || '服务器内部错误' });
+});
+
+await connectWithRetry();
+await migrate();
+await cleanupPreviousMockData();
+await bootstrapCatalog();
+await bootstrapAdmin();
+
+app.listen(port, '0.0.0.0', () => {
+  console.log(`seeFactory API listening on ${port}`);
+});
