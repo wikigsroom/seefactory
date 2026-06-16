@@ -16,6 +16,7 @@ const jwtSecret = process.env.JWT_SECRET || 'dev-only-change-me';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const storageRoot = process.env.STORAGE_ROOT || path.resolve(__dirname, '../storage');
 const assetRoot = path.join(storageRoot, 'assets');
+const platformCommissionRate = Number(process.env.PLATFORM_COMMISSION_RATE || 0.15);
 
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '25mb' }));
@@ -276,6 +277,51 @@ function sign(user) {
   return jwt.sign({ sub: String(user.id), role: user.role }, jwtSecret, { expiresIn: '7d' });
 }
 
+function maskAccount(value = '') {
+  const text = String(value || '');
+  if (text.length <= 6) return text ? '***' : '';
+  return `${text.slice(0, 3)}****${text.slice(-3)}`;
+}
+
+async function ensureInviteCode(userId) {
+  const rows = await query('SELECT * FROM invite_codes WHERE user_id=:userId', { userId });
+  if (rows.length) return rows[0];
+  const code = `SF${String(userId).padStart(4, '0')}${nanoid(6)}`.toUpperCase();
+  await query(
+    `INSERT INTO invite_codes (user_id, code)
+     VALUES (:userId, :code)
+     ON DUPLICATE KEY UPDATE code=code`,
+    { userId, code }
+  );
+  return (await query('SELECT * FROM invite_codes WHERE user_id=:userId', { userId }))[0];
+}
+
+async function grantInviteRewardIfNeeded(inviteeUserId, paymentOrderId) {
+  const rewardRows = await query(
+    `SELECT * FROM invite_rewards
+     WHERE invitee_user_id=:inviteeUserId AND status='pending'
+     LIMIT 1`,
+    { inviteeUserId }
+  );
+  if (!rewardRows.length) return null;
+  const rewardCents = Number(process.env.INVITE_REWARD_CENTS || 500);
+  const reward = rewardRows[0];
+  await query('UPDATE users SET balance_cents = balance_cents + :amount WHERE id=:userId', {
+    amount: rewardCents,
+    userId: reward.inviter_user_id
+  });
+  await query('UPDATE invite_rewards SET status="granted", reward_cents=:amount WHERE id=:id', {
+    id: reward.id,
+    amount: rewardCents
+  });
+  await query(
+    `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+     VALUES (:userId, :amount, 'invite_reward', 'payment_order', :paymentOrderId)`,
+    { userId: reward.inviter_user_id, amount: rewardCents, paymentOrderId }
+  );
+  return { inviterUserId: reward.inviter_user_id, rewardCents };
+}
+
 function escapeXml(value = '') {
   return String(value)
     .replace(/&/g, '&amp;')
@@ -330,6 +376,18 @@ async function connectWithRetry() {
 async function query(sql, params = {}) {
   const [rows] = await pool.execute(sql, params);
   return rows;
+}
+
+async function ensureColumn(table, column, ddl) {
+  const rows = await query(
+    `SELECT COUNT(*) total
+     FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :table AND COLUMN_NAME = :column`,
+    { table, column }
+  );
+  if (!Number(rows[0]?.total || 0)) {
+    await pool.query(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  }
 }
 
 function pageParams(req) {
@@ -638,6 +696,190 @@ async function migrate() {
       INDEX idx_audit_actor (actor_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
   `);
+
+  await ensureColumn('workshop_items', 'price_cents', 'price_cents INT NOT NULL DEFAULT 0');
+  await ensureColumn('workshop_items', 'sales_count', 'sales_count INT NOT NULL DEFAULT 0');
+  await ensureColumn('workshop_items', 'gross_income_cents', 'gross_income_cents INT NOT NULL DEFAULT 0');
+  await ensureColumn('workshop_items', 'creator_income_cents', 'creator_income_cents INT NOT NULL DEFAULT 0');
+  await ensureColumn('workshop_items', 'platform_fee_cents', 'platform_fee_cents INT NOT NULL DEFAULT 0');
+  await ensureColumn('workshop_items', 'item_status', "item_status ENUM('listed','hidden','removed') NOT NULL DEFAULT 'listed'");
+  await ensureColumn('tasks', 'billing_hold_id', 'billing_hold_id BIGINT UNSIGNED NULL');
+  await ensureColumn('playground_runs', 'billing_hold_id', 'billing_hold_id BIGINT UNSIGNED NULL');
+  await ensureColumn('moderation_records', 'reviewer_type', "reviewer_type VARCHAR(80) NOT NULL DEFAULT 'llm'");
+  await ensureColumn('moderation_records', 'payload_json', 'payload_json JSON NULL');
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS wallet_holds (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      user_id BIGINT UNSIGNED NOT NULL,
+      amount_cents INT NOT NULL,
+      captured_cents INT NOT NULL DEFAULT 0,
+      reason VARCHAR(120) NOT NULL,
+      ref_type VARCHAR(80) NULL,
+      ref_id BIGINT UNSIGNED NULL,
+      status ENUM('active','captured','partially_captured','released') NOT NULL DEFAULT 'active',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_wallet_holds_user (user_id),
+      INDEX idx_wallet_holds_ref (ref_type, ref_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS withdraw_orders (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      user_id BIGINT UNSIGNED NOT NULL,
+      amount_cents INT NOT NULL,
+      fee_cents INT NOT NULL DEFAULT 0,
+      arrival_cents INT NOT NULL,
+      channel ENUM('wechat','alipay') NOT NULL,
+      account_name VARCHAR(120) NULL,
+      account_no_masked VARCHAR(160) NULL,
+      payout_json JSON NULL,
+      status ENUM('pending','approved','paid','rejected','cancelled') NOT NULL DEFAULT 'pending',
+      reject_reason VARCHAR(300) NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_withdraw_user (user_id),
+      INDEX idx_withdraw_status (status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS coupons (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      code VARCHAR(80) NOT NULL UNIQUE,
+      title VARCHAR(160) NOT NULL,
+      amount_cents INT NOT NULL,
+      max_redemptions INT NOT NULL DEFAULT 1,
+      redeemed_count INT NOT NULL DEFAULT 0,
+      status ENUM('active','disabled','expired') NOT NULL DEFAULT 'active',
+      expires_at TIMESTAMP NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS coupon_redemptions (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      coupon_id BIGINT UNSIGNED NOT NULL,
+      user_id BIGINT UNSIGNED NOT NULL,
+      amount_cents INT NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uniq_coupon_user (coupon_id, user_id),
+      INDEX idx_coupon_redemptions_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS invite_codes (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      user_id BIGINT UNSIGNED NOT NULL UNIQUE,
+      code VARCHAR(80) NOT NULL UNIQUE,
+      status ENUM('active','disabled') NOT NULL DEFAULT 'active',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS invite_rewards (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      inviter_user_id BIGINT UNSIGNED NOT NULL,
+      invitee_user_id BIGINT UNSIGNED NOT NULL,
+      reward_cents INT NOT NULL DEFAULT 0,
+      status ENUM('pending','granted','cancelled') NOT NULL DEFAULT 'pending',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uniq_invitee (invitee_user_id),
+      INDEX idx_inviter (inviter_user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS workflow_purchases (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      workshop_item_id BIGINT UNSIGNED NOT NULL,
+      workflow_id BIGINT UNSIGNED NOT NULL,
+      buyer_user_id BIGINT UNSIGNED NOT NULL,
+      creator_user_id BIGINT UNSIGNED NOT NULL,
+      amount_cents INT NOT NULL,
+      platform_fee_cents INT NOT NULL,
+      creator_income_cents INT NOT NULL,
+      status ENUM('paid','refunded','cancelled') NOT NULL DEFAULT 'paid',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uniq_workflow_purchase (workshop_item_id, buyer_user_id),
+      INDEX idx_workflow_purchase_creator (creator_user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS platform_revenue_ledgers (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      amount_cents INT NOT NULL,
+      reason VARCHAR(120) NOT NULL,
+      ref_type VARCHAR(80) NULL,
+      ref_id BIGINT UNSIGNED NULL,
+      detail_json JSON NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_platform_revenue_ref (ref_type, ref_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS workshop_comments (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      workshop_item_id BIGINT UNSIGNED NOT NULL,
+      user_id BIGINT UNSIGNED NOT NULL,
+      content VARCHAR(1000) NOT NULL,
+      status ENUM('visible','hidden','removed') NOT NULL DEFAULT 'visible',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_workshop_comments_item (workshop_item_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS workshop_ratings (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      workshop_item_id BIGINT UNSIGNED NOT NULL,
+      user_id BIGINT UNSIGNED NOT NULL,
+      rating TINYINT UNSIGNED NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uniq_workshop_rating (workshop_item_id, user_id),
+      INDEX idx_workshop_ratings_item (workshop_item_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS workshop_favorites (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      workshop_item_id BIGINT UNSIGNED NOT NULL,
+      user_id BIGINT UNSIGNED NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uniq_workshop_favorite (workshop_item_id, user_id),
+      INDEX idx_workshop_favorites_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS workshop_reports (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      workshop_item_id BIGINT UNSIGNED NOT NULL,
+      reporter_user_id BIGINT UNSIGNED NOT NULL,
+      reason VARCHAR(120) NOT NULL,
+      detail VARCHAR(1000) NULL,
+      status ENUM('pending','accepted','rejected') NOT NULL DEFAULT 'pending',
+      admin_note VARCHAR(500) NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_workshop_reports_item (workshop_item_id),
+      INDEX idx_workshop_reports_status (status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await ensureColumn('withdraw_orders', 'wallet_hold_id', 'wallet_hold_id BIGINT UNSIGNED NULL');
 }
 
 async function cleanupPreviousMockData() {
@@ -1042,6 +1284,497 @@ async function saveVideoBriefAsset(userId, { prompt, mode, sourceAsset = null, p
   });
 }
 
+function providerBaseUrl(provider) {
+  return String(provider.endpoint_base_url || '').replace(/\/+$/, '');
+}
+
+function providerSettings(provider) {
+  return json(provider.settings_json, {});
+}
+
+function publicAssetUrl(asset) {
+  if (!asset?.url) return '';
+  if (/^https?:\/\//i.test(asset.url)) return asset.url;
+  const base = process.env.PUBLIC_API_BASE_URL || process.env.PUBLIC_BASE_URL || '';
+  return base ? `${base.replace(/\/+$/, '')}${asset.url}` : asset.url;
+}
+
+async function providerJsonRequest(provider, requestPath, { method = 'GET', body = null, timeoutMs = 30000 } = {}) {
+  if (String(provider.endpoint_base_url || '').startsWith('local://')) {
+    const error = new Error('local-runtime provider does not use HTTP requests');
+    error.status = 422;
+    throw error;
+  }
+
+  const url = requestPath.startsWith('http')
+    ? requestPath
+    : `${providerBaseUrl(provider)}${requestPath.startsWith('/') ? requestPath : `/${requestPath}`}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (provider.api_key_encrypted) headers.Authorization = `Bearer ${provider.api_key_encrypted}`;
+    const response = await fetch(url, {
+      method,
+      headers,
+      body: body == null ? undefined : JSON.stringify(body),
+      signal: controller.signal
+    });
+    const text = await response.text();
+    let payload = {};
+    try {
+      payload = text ? JSON.parse(text) : {};
+    } catch {
+      payload = { raw: text };
+    }
+    if (!response.ok) {
+      const error = new Error(payload?.error?.message || payload?.message || `provider HTTP ${response.status}`);
+      error.status = 502;
+      error.payload = payload;
+      throw error;
+    }
+    return payload;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function testProvider(provider) {
+  if (String(provider.endpoint_base_url || '').startsWith('local://')) {
+    return { ok: true, responseMs: 0, models: systemModels.map((model) => ({ id: model.modelKey })) };
+  }
+  const started = Date.now();
+  const payload = await providerJsonRequest(provider, '/v1/models', { timeoutMs: 15000 });
+  const responseMs = Date.now() - started;
+  const models = Array.isArray(payload?.data) ? payload.data : (Array.isArray(payload) ? payload : []);
+  return { ok: true, responseMs, models, raw: payload };
+}
+
+async function syncProviderModels(provider) {
+  const result = await testProvider(provider);
+  const models = result.models.map((model) => ({
+    id: String(model.id || model.name || model.model || '').trim(),
+    raw: model
+  })).filter((model) => model.id);
+
+  for (const model of models) {
+    await query(
+      `INSERT INTO provider_models_raw (provider_key, upstream_model_name, status, raw_json)
+       VALUES (:providerKey, :upstreamModelName, 'available', :raw)
+       ON DUPLICATE KEY UPDATE raw_json=VALUES(raw_json), synced_at=CURRENT_TIMESTAMP`,
+      {
+        providerKey: provider.provider_key,
+        upstreamModelName: model.id,
+        raw: toJson(model.raw)
+      }
+    );
+  }
+
+  await query(
+    `UPDATE providers
+     SET status = CASE WHEN status='disabled' THEN status ELSE 'enabled' END,
+         models_raw_json=:modelsRaw,
+         last_test_at=CURRENT_TIMESTAMP,
+         last_response_ms=:responseMs,
+         failure_reason=NULL
+     WHERE id=:id`,
+    { id: provider.id, modelsRaw: toJson(result.raw || { data: result.models }), responseMs: result.responseMs }
+  );
+  return { ...result, syncedCount: models.length };
+}
+
+function extractChatText(payload) {
+  const content = payload?.choices?.[0]?.message?.content ?? payload?.choices?.[0]?.text ?? payload?.message ?? payload?.text ?? '';
+  if (Array.isArray(content)) {
+    return content.map((part) => part.text || part.content || '').join('\n').trim();
+  }
+  return String(content || '').trim();
+}
+
+function firstAssetPayload(payload) {
+  if (Array.isArray(payload?.data) && payload.data.length) return payload.data[0];
+  if (payload?.url || payload?.b64_json || payload?.dataUrl) return payload;
+  if (payload?.output?.url || payload?.output?.b64_json) return payload.output;
+  return null;
+}
+
+async function saveProviderAsset(userId, { payload, assetType, title, metadata }) {
+  const assetPayload = firstAssetPayload(payload);
+  if (assetPayload?.b64_json || String(assetPayload?.dataUrl || '').startsWith('data:')) {
+    const dataUrl = assetPayload.dataUrl || `data:${metadata.mimeType || 'image/png'};base64,${assetPayload.b64_json}`;
+    const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+    if (!match) throw new Error('provider returned invalid base64 asset payload');
+    const mimeType = match[1];
+    const extension = mimeType.includes('png') ? 'png' : (mimeType.includes('jpeg') || mimeType.includes('jpg') ? 'jpg' : 'bin');
+    return saveAssetFile(userId, {
+      assetType,
+      title,
+      buffer: Buffer.from(match[2], 'base64'),
+      extension,
+      mimeType,
+      metadata: { ...metadata, providerPayload: assetPayload }
+    });
+  }
+  const url = assetPayload?.url || assetPayload?.video_url || assetPayload?.image_url || payload?.url;
+  if (url) {
+    const result = await query(
+      `INSERT INTO assets (user_id, asset_type, title, url, metadata_json)
+       VALUES (:userId, :assetType, :title, :url, :metadata)`,
+      { userId, assetType, title, url, metadata: toJson({ ...metadata, external: true, providerPayload: assetPayload || payload }) }
+    );
+    return { id: result.insertId, assetType, title, url, mimeType: metadata.mimeType || null, metadata: { ...metadata, external: true } };
+  }
+
+  return saveAssetFile(userId, {
+    assetType,
+    title,
+    buffer: Buffer.from(JSON.stringify(payload, null, 2)),
+    extension: 'json',
+    mimeType: 'application/json',
+    metadata: { ...metadata, providerPayloadStoredAsJson: true }
+  });
+}
+
+async function executeProviderCapability({ userId, model, schema, nodeType, input = {}, params = {}, sourceAsset = null, nodeId = null, runId = null }) {
+  const providerRows = await query(
+    `SELECT * FROM providers WHERE provider_key=:providerKey AND status IN ('enabled','testing')`,
+    { providerKey: model.provider }
+  );
+  if (!providerRows.length) {
+    const error = new Error(`provider ${model.provider} is not enabled`);
+    error.status = 422;
+    throw error;
+  }
+  const provider = providerRows[0];
+  const settings = providerSettings(provider);
+  const upstreamModel = schema.upstreamModelName || schema.upstream_model_name || schema.model || model.model_key;
+  const prompt = input.prompt || input.text || params.prompt || '';
+
+  if (nodeType === 'text_to_text' || nodeType === 'image_to_text') {
+    const messages = [];
+    if (params.systemPrompt || params.instruction) messages.push({ role: 'system', content: params.systemPrompt || params.instruction });
+    if (nodeType === 'image_to_text') {
+      const content = [{ type: 'text', text: prompt || 'Describe this image.' }];
+      if (sourceAsset) content.push({ type: 'image_url', image_url: { url: publicAssetUrl(sourceAsset) } });
+      messages.push({ role: 'user', content });
+    } else {
+      messages.push({ role: 'user', content: prompt });
+    }
+    const payload = await providerJsonRequest(provider, schema.endpoint || settings.chatEndpoint || '/v1/chat/completions', {
+      method: 'POST',
+      body: {
+        model: upstreamModel,
+        messages,
+        stream: false,
+        temperature: params.temperature ?? schema.temperature ?? 0.7,
+        max_tokens: params.maxTokens || params.max_tokens || schema.maxTokens
+      },
+      timeoutMs: params.timeoutMs || settings.timeoutMs || 60000
+    });
+    const text = extractChatText(payload);
+    if (!text) throw new Error('provider returned empty text response');
+    return { text, providerPayload: payload };
+  }
+
+  if (nodeType === 'text_to_image') {
+    const payload = await providerJsonRequest(provider, schema.endpoint || settings.imageEndpoint || '/v1/images/generations', {
+      method: 'POST',
+      body: {
+        model: upstreamModel,
+        prompt,
+        n: 1,
+        size: params.size || schema.size || `${params.width || 1024}x${params.height || 1024}`,
+        response_format: params.responseFormat || schema.responseFormat || 'url'
+      },
+      timeoutMs: params.timeoutMs || settings.timeoutMs || 120000
+    });
+    const asset = await saveProviderAsset(userId, {
+      payload,
+      assetType: 'image',
+      title: params.title || `provider-image-${nodeId || runId || nanoid(6)}`,
+      metadata: { mimeType: 'image/png', provider: model.provider, modelKey: model.model_key, upstreamModel, nodeId, runId }
+    });
+    return { asset, providerPayload: payload };
+  }
+
+  if (nodeType === 'text_to_video' || nodeType === 'image_to_video') {
+    const body = {
+      model: upstreamModel,
+      prompt,
+      duration: params.duration || schema.duration || 6,
+      ratio: params.ratio || schema.ratio || '9:16'
+    };
+    if (nodeType === 'image_to_video' && sourceAsset) body.image = publicAssetUrl(sourceAsset);
+    const payload = await providerJsonRequest(provider, schema.endpoint || settings.videoEndpoint || '/v1/video/generations', {
+      method: 'POST',
+      body,
+      timeoutMs: params.timeoutMs || settings.videoTimeoutMs || settings.timeoutMs || 180000
+    });
+    const asset = await saveProviderAsset(userId, {
+      payload,
+      assetType: 'video',
+      title: params.title || `provider-video-${nodeId || runId || nanoid(6)}`,
+      metadata: { mimeType: 'application/json', provider: model.provider, modelKey: model.model_key, upstreamModel, nodeId, runId, mode: nodeType }
+    });
+    return { asset, providerPayload: payload };
+  }
+
+  const error = new Error(`unsupported provider node type: ${nodeType}`);
+  error.status = 501;
+  throw error;
+}
+
+async function runtimeModelForComponent(componentKey) {
+  const rows = await query(
+    `SELECT mc.*
+     FROM component_definitions cd JOIN model_capabilities mc ON cd.model_key = mc.model_key
+     WHERE cd.component_key=:componentKey AND mc.status='online'
+     LIMIT 1`,
+    { componentKey }
+  );
+  if (!rows.length) return null;
+  return { model: rows[0], schema: json(rows[0].schema_json, {}) };
+}
+
+function isLocalCapability(runtime) {
+  if (!runtime?.model) return true;
+  return runtime.model.provider === 'local-runtime' || String(runtime.schema.protocol || '').startsWith('local');
+}
+
+async function runPlaygroundCapability({ userId, runId, mode, model, schema, input = {}, params = {} }) {
+  const nodeType = playgroundModeToNodeType[mode];
+  if (!isLocalCapability({ model, schema })) {
+    let sourceAsset = null;
+    if (mode === 'multimodal_chat' || mode === 'image_to_video') {
+      const assetId = input.assetId || input.assetIds?.[0];
+      if (!assetId) {
+        const error = new Error(`${mode} requires an image asset.`);
+        error.status = 422;
+        throw error;
+      }
+      sourceAsset = await getAssetForUser(userId, Number(assetId));
+    }
+    const result = await executeProviderCapability({
+      userId,
+      model,
+      schema,
+      nodeType,
+      input: { prompt: input.prompt || input.text || params.prompt || '' },
+      params,
+      sourceAsset,
+      runId
+    });
+    const assets = result.asset ? [result.asset] : [];
+    return {
+      assistantContent: result.text || (assets.length ? `Generated asset #${assets[0].id}` : 'Provider run completed.'),
+      assets,
+      providerPayload: result.providerPayload || null
+    };
+  }
+
+  if (mode === 'chat') {
+    return {
+      assistantContent: composeTextReply({ prompt: input.text || input.prompt, instruction: params.systemPrompt, mode: 'chat' }),
+      assets: []
+    };
+  }
+
+  if (mode === 'multimodal_chat') {
+    const assetId = input.assetId || input.assetIds?.[0];
+    const asset = assetId ? await getAssetForUser(userId, Number(assetId)) : null;
+    return {
+      assistantContent: composeTextReply({ prompt: input.text || input.prompt || 'Describe this image.', asset, mode: 'vision' }),
+      assets: []
+    };
+  }
+
+  if (mode === 'text_to_image') {
+    const asset = await renderPosterAsset(userId, {
+      title: params.title || 'Playground image',
+      body: input.prompt || input.text || 'seeFactory image',
+      paletteName: params.palette || 'sage',
+      width: params.width,
+      height: params.height,
+      nodeId: `playground_${runId}`
+    });
+    return { assistantContent: `Generated image asset #${asset.id}.`, assets: [asset] };
+  }
+
+  if (mode === 'text_to_video') {
+    const asset = await saveVideoBriefAsset(userId, {
+      prompt: input.prompt || input.text || 'Generate a short video.',
+      mode: 'text_to_video',
+      params,
+      runId
+    });
+    return { assistantContent: `Created text-to-video task asset #${asset.id}.`, assets: [asset] };
+  }
+
+  if (mode === 'image_to_video') {
+    const assetId = input.assetId || input.assetIds?.[0];
+    if (!assetId) {
+      const error = new Error('Image-to-video requires an image asset.');
+      error.status = 422;
+      throw error;
+    }
+    const sourceAsset = await getAssetForUser(userId, Number(assetId));
+    const asset = await saveVideoBriefAsset(userId, {
+      prompt: input.prompt || input.text || params.motion || 'Animate this image.',
+      mode: 'image_to_video',
+      sourceAsset,
+      params,
+      runId
+    });
+    return { assistantContent: `Created image-to-video task asset #${asset.id}.`, assets: [asset] };
+  }
+
+  const error = new Error(`Unsupported playground mode: ${mode}`);
+  error.status = 422;
+  throw error;
+}
+
+function collectWorkflowReviewText(workflow, graph, extra = {}) {
+  const nodeTexts = normalizeGraph(graph).nodes.map((node) => [
+    node.type,
+    node.label,
+    ...Object.values(node.config || {}).filter((value) => ['string', 'number'].includes(typeof value)).map(String)
+  ].join(' '));
+  return [
+    workflow.title,
+    workflow.description,
+    extra.summary,
+    ...(extra.tags || []),
+    ...nodeTexts
+  ].filter(Boolean).join('\n').slice(0, 20000);
+}
+
+function localPolicyReview(text) {
+  const normalized = String(text || '').toLowerCase();
+  const rules = [
+    { category: 'adult_content', terms: ['porn', 'xxx', 'nude', 'sex', 'erotic', '色情', '裸露', '成人视频', '成人内容', '性爱', '黄片'] },
+    { category: 'child_sexual_content', terms: ['child porn', 'minor sex', '未成年色情', '儿童色情', '幼女', '炼铜'] },
+    { category: 'mainland_china_political_sensitive', terms: ['习近平', '中共', '共产党', '六四', '天安门事件', '法轮功', '中国大陆政治敏感', '推翻政府'] }
+  ];
+  for (const rule of rules) {
+    const term = rule.terms.find((item) => normalized.includes(item.toLowerCase()));
+    if (term) return { approved: false, category: rule.category, reason: `Blocked term: ${term}`, method: 'local_policy' };
+  }
+  return { approved: true, category: 'safe', reason: 'No blocked policy category found.', method: 'local_policy' };
+}
+
+async function llmPolicyReview(userId, text) {
+  const rows = await query(`SELECT * FROM model_capabilities WHERE status='online' AND provider <> 'local-runtime' ORDER BY price_cents, latency_ms, id`);
+  const model = rows.find((row) => json(row.schema_json, {}).nodeType === 'text_to_text');
+  if (!model) return null;
+  const schema = json(model.schema_json, {});
+  const prompt = [
+    'Review this seeFactory workflow before public publishing.',
+    'Reject only these categories: adult sexual content, child sexual content, mainland China political sensitive content.',
+    'Return compact JSON only: {"approved":true|false,"category":"safe|adult_content|child_sexual_content|mainland_china_political_sensitive","reason":"..."}',
+    '',
+    text
+  ].join('\n');
+  const result = await executeProviderCapability({
+    userId,
+    model,
+    schema,
+    nodeType: 'text_to_text',
+    input: { prompt },
+    params: { temperature: 0 }
+  });
+  const raw = String(result.text || '').replace(/```json|```/g, '').trim();
+  const parsed = JSON.parse(raw);
+  return {
+    approved: Boolean(parsed.approved),
+    category: parsed.category || (parsed.approved ? 'safe' : 'unknown'),
+    reason: parsed.reason || '',
+    method: 'llm',
+    modelKey: model.model_key
+  };
+}
+
+async function reviewWorkflowForPublish({ workflow, graph, summary, tags }) {
+  const reviewText = collectWorkflowReviewText(workflow, graph, { summary, tags });
+  let review = localPolicyReview(reviewText);
+  if (review.approved) {
+    try {
+      review = await llmPolicyReview(workflow.user_id, reviewText) || review;
+    } catch (error) {
+      review = { ...review, method: 'local_policy_after_llm_error', llmError: error.message };
+    }
+  }
+  await query(
+    `INSERT INTO moderation_records (target_type, target_id, status, reason, reviewer_type, payload_json)
+     VALUES ('workflow', :workflowId, :status, :reason, :reviewerType, :payload)`,
+    {
+      workflowId: workflow.id,
+      status: review.approved ? 'approved' : 'rejected',
+      reason: String(review.reason || review.category || '').slice(0, 300),
+      reviewerType: review.method || 'llm',
+      payload: toJson({ ...review, tags, summary })
+    }
+  );
+  return review;
+}
+
+async function ensureWorkshopPurchaseIfNeeded(userId, item) {
+  const price = cents(item.price_cents);
+  if (price <= 0 || Number(item.user_id) === Number(userId)) {
+    return { charged: false, reason: 'free_or_owner' };
+  }
+  const existing = await query(
+    `SELECT id FROM workflow_purchases
+     WHERE workshop_item_id=:itemId AND buyer_user_id=:userId AND status='paid'`,
+    { itemId: item.id, userId }
+  );
+  if (existing.length) return { charged: false, reason: 'already_purchased', purchaseId: existing[0].id };
+
+  const holdId = await createWalletHold(userId, price, 'workflow_purchase', 'workshop_item', item.id);
+  try {
+    const platformFee = Math.round(price * platformCommissionRate);
+    const creatorIncome = price - platformFee;
+    const purchase = await query(
+      `INSERT INTO workflow_purchases
+       (workshop_item_id, workflow_id, buyer_user_id, creator_user_id, amount_cents, platform_fee_cents, creator_income_cents)
+       VALUES (:itemId, :workflowId, :buyerUserId, :creatorUserId, :amount, :platformFee, :creatorIncome)`,
+      {
+        itemId: item.id,
+        workflowId: item.workflow_id,
+        buyerUserId: userId,
+        creatorUserId: item.user_id,
+        amount: price,
+        platformFee,
+        creatorIncome
+      }
+    );
+    await query('UPDATE users SET balance_cents = balance_cents + :amount WHERE id=:userId', { amount: creatorIncome, userId: item.user_id });
+    await query(
+      `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+       VALUES (:userId, :amount, 'creator_income', 'workflow_purchase', :purchaseId)`,
+      { userId: item.user_id, amount: creatorIncome, purchaseId: purchase.insertId }
+    );
+    await query(
+      `INSERT INTO platform_revenue_ledgers (amount_cents, reason, ref_type, ref_id, detail_json)
+       VALUES (:amount, 'workflow_purchase_commission', 'workflow_purchase', :purchaseId, :detail)`,
+      { amount: platformFee, purchaseId: purchase.insertId, detail: toJson({ itemId: item.id, buyerUserId: userId, creatorUserId: item.user_id, rate: platformCommissionRate }) }
+    );
+    await query(
+      `UPDATE workshop_items
+       SET sales_count=sales_count+1,
+           gross_income_cents=gross_income_cents+:gross,
+           creator_income_cents=creator_income_cents+:creatorIncome,
+           platform_fee_cents=platform_fee_cents+:platformFee
+       WHERE id=:itemId`,
+      { itemId: item.id, gross: price, creatorIncome, platformFee }
+    );
+    await captureWalletHold(holdId, price, 'workflow_purchase', 'workflow_purchase', purchase.insertId);
+    return { charged: true, purchaseId: purchase.insertId, amountCents: price, creatorIncomeCents: creatorIncome, platformFeeCents: platformFee };
+  } catch (error) {
+    await releaseWalletHold(holdId, 'workflow_purchase_failed', 'workshop_item', item.id);
+    throw error;
+  }
+}
+
 function nodeInput(runInputs, node) {
   return runInputs?.nodes?.[node.id] || runInputs?.[node.id] || {};
 }
@@ -1097,15 +1830,28 @@ async function executeNode({ userId, taskId, graph, node, outputs, runInputs }) 
       error.status = 422;
       throw error;
     }
-    const asset = await renderPosterAsset(userId, {
-      title: runtimeInput.title || node.config.title || 'seeFactory Poster',
-      body: text,
-      paletteName: runtimeInput.palette || node.config.palette || 'sage',
-      width: runtimeInput.width || node.config.width,
-      height: runtimeInput.height || node.config.height,
-      nodeId: node.id
-    });
-    output = { asset };
+    const runtime = await runtimeModelForComponent(node.type);
+    if (!isLocalCapability(runtime)) {
+      output = await executeProviderCapability({
+        userId,
+        model: runtime.model,
+        schema: runtime.schema,
+        nodeType: 'text_to_image',
+        input: { prompt: text },
+        params: { ...node.config, ...runtimeInput, title: runtimeInput.title || node.config.title || 'seeFactory Poster' },
+        nodeId: node.id
+      });
+    } else {
+      const asset = await renderPosterAsset(userId, {
+        title: runtimeInput.title || node.config.title || 'seeFactory Poster',
+        body: text,
+        paletteName: runtimeInput.palette || node.config.palette || 'sage',
+        width: runtimeInput.width || node.config.width,
+        height: runtimeInput.height || node.config.height,
+        nodeId: node.id
+      });
+      output = { asset };
+    }
   } else if (node.type === 'image.resize') {
     let asset = resolveAssetFromValue(incoming);
     const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
@@ -1116,8 +1862,7 @@ async function executeNode({ userId, taskId, graph, node, outputs, runInputs }) 
       throw error;
     }
     output = {
-      asset: await resizeImageAsset(userId, {
-        source: asset,
+      asset: await resizeAsset(userId, asset, {
         width: runtimeInput.width || node.config.width,
         height: runtimeInput.height || node.config.height,
         nodeId: node.id
@@ -1125,13 +1870,26 @@ async function executeNode({ userId, taskId, graph, node, outputs, runInputs }) 
     };
   } else if (node.type === 'text.dialogue') {
     const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming) || node.config.instruction;
-    output = {
-      text: composeTextReply({
-        prompt: text,
-        instruction: runtimeInput.instruction || node.config.instruction,
-        mode: 'chat'
-      })
-    };
+    const runtime = await runtimeModelForComponent(node.type);
+    if (!isLocalCapability(runtime)) {
+      output = await executeProviderCapability({
+        userId,
+        model: runtime.model,
+        schema: runtime.schema,
+        nodeType: 'text_to_text',
+        input: { prompt: text },
+        params: { ...node.config, ...runtimeInput, instruction: runtimeInput.instruction || node.config.instruction },
+        nodeId: node.id
+      });
+    } else {
+      output = {
+        text: composeTextReply({
+          prompt: text,
+          instruction: runtimeInput.instruction || node.config.instruction,
+          mode: 'chat'
+        })
+      };
+    }
   } else if (node.type === 'vision.describe') {
     let asset = resolveAssetFromValue(incoming);
     const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
@@ -1198,6 +1956,189 @@ async function executeNode({ userId, taskId, graph, node, outputs, runInputs }) 
   return output;
 }
 
+async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }) {
+  const runtimeInput = nodeInput(runInputs, node);
+  const incoming = firstIncomingValue(graph, outputs, node.id);
+  await appendTaskEvent(taskId, 'component.started', `Start node: ${node.label}`, { nodeId: node.id, type: node.type });
+
+  let output;
+  if (node.type === 'input.text') {
+    const text = runtimeInput.prompt || runtimeInput.text || runInputs.prompt || node.config.fallbackText;
+    if (!text || !String(text).trim()) {
+      const error = new Error(`Text input node ${node.label} requires prompt/text.`);
+      error.status = 422;
+      throw error;
+    }
+    output = { text: String(text).trim() };
+  } else if (node.type === 'input.asset') {
+    const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
+    if (!assetId) {
+      const error = new Error(`Asset input node ${node.label} requires assetId.`);
+      error.status = 422;
+      throw error;
+    }
+    output = { asset: await getAssetForUser(userId, Number(assetId)) };
+  } else if (node.type === 'image.poster.render') {
+    const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming);
+    if (!text || !String(text).trim()) {
+      const error = new Error(`Image node ${node.label} requires text input.`);
+      error.status = 422;
+      throw error;
+    }
+    const runtime = await runtimeModelForComponent(node.type);
+    output = !isLocalCapability(runtime)
+      ? await executeProviderCapability({
+        userId,
+        model: runtime.model,
+        schema: runtime.schema,
+        nodeType: 'text_to_image',
+        input: { prompt: text },
+        params: { ...node.config, ...runtimeInput, title: runtimeInput.title || node.config.title || 'seeFactory Poster' },
+        nodeId: node.id
+      })
+      : {
+        asset: await renderPosterAsset(userId, {
+          title: runtimeInput.title || node.config.title || 'seeFactory Poster',
+          body: text,
+          paletteName: runtimeInput.palette || node.config.palette || 'sage',
+          width: runtimeInput.width || node.config.width,
+          height: runtimeInput.height || node.config.height,
+          nodeId: node.id
+        })
+      };
+  } else if (node.type === 'image.resize') {
+    let asset = resolveAssetFromValue(incoming);
+    const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
+    if (!asset && assetId) asset = await getAssetForUser(userId, Number(assetId));
+    if (!asset) {
+      const error = new Error(`Resize node ${node.label} requires image asset input.`);
+      error.status = 422;
+      throw error;
+    }
+    output = {
+      asset: await resizeAsset(userId, asset, {
+        width: runtimeInput.width || node.config.width,
+        height: runtimeInput.height || node.config.height,
+        nodeId: node.id
+      })
+    };
+  } else if (node.type === 'text.dialogue') {
+    const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming) || node.config.instruction;
+    const runtime = await runtimeModelForComponent(node.type);
+    output = !isLocalCapability(runtime)
+      ? await executeProviderCapability({
+        userId,
+        model: runtime.model,
+        schema: runtime.schema,
+        nodeType: 'text_to_text',
+        input: { prompt: text },
+        params: { ...node.config, ...runtimeInput, instruction: runtimeInput.instruction || node.config.instruction },
+        nodeId: node.id
+      })
+      : {
+        text: composeTextReply({
+          prompt: text,
+          instruction: runtimeInput.instruction || node.config.instruction,
+          mode: 'chat'
+        })
+      };
+  } else if (node.type === 'vision.describe') {
+    let asset = resolveAssetFromValue(incoming);
+    const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
+    if (!asset && assetId) asset = await getAssetForUser(userId, Number(assetId));
+    if (!asset) {
+      const error = new Error(`Vision node ${node.label} requires image asset input.`);
+      error.status = 422;
+      throw error;
+    }
+    const prompt = runtimeInput.question || runtimeInput.prompt || runInputs.prompt || 'Describe this image.';
+    const runtime = await runtimeModelForComponent(node.type);
+    output = !isLocalCapability(runtime)
+      ? await executeProviderCapability({
+        userId,
+        model: runtime.model,
+        schema: runtime.schema,
+        nodeType: 'image_to_text',
+        input: { prompt },
+        params: { ...node.config, ...runtimeInput },
+        sourceAsset: asset,
+        nodeId: node.id
+      })
+      : { text: composeTextReply({ prompt, asset, mode: 'vision' }) };
+  } else if (node.type === 'video.storyboard.generate') {
+    const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming);
+    if (!text || !String(text).trim()) {
+      const error = new Error(`Text-to-video node ${node.label} requires text input.`);
+      error.status = 422;
+      throw error;
+    }
+    const runtime = await runtimeModelForComponent(node.type);
+    output = !isLocalCapability(runtime)
+      ? await executeProviderCapability({
+        userId,
+        model: runtime.model,
+        schema: runtime.schema,
+        nodeType: 'text_to_video',
+        input: { prompt: text },
+        params: { ...node.config, ...runtimeInput },
+        nodeId: node.id
+      })
+      : {
+        asset: await saveVideoBriefAsset(userId, {
+          prompt: text,
+          mode: 'text_to_video',
+          params: { ...node.config, ...runtimeInput },
+          nodeId: node.id
+        })
+      };
+  } else if (node.type === 'video.image.animate') {
+    let asset = resolveAssetFromValue(incoming);
+    const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
+    if (!asset && assetId) asset = await getAssetForUser(userId, Number(assetId));
+    if (!asset) {
+      const error = new Error(`Image-to-video node ${node.label} requires image asset input.`);
+      error.status = 422;
+      throw error;
+    }
+    const prompt = runtimeInput.motion || runtimeInput.prompt || node.config.motion || 'Animate this image naturally.';
+    const runtime = await runtimeModelForComponent(node.type);
+    output = !isLocalCapability(runtime)
+      ? await executeProviderCapability({
+        userId,
+        model: runtime.model,
+        schema: runtime.schema,
+        nodeType: 'image_to_video',
+        input: { prompt },
+        params: { ...node.config, ...runtimeInput },
+        sourceAsset: asset,
+        nodeId: node.id
+      })
+      : {
+        asset: await saveVideoBriefAsset(userId, {
+          prompt,
+          mode: 'image_to_video',
+          sourceAsset: asset,
+          params: { ...node.config, ...runtimeInput },
+          nodeId: node.id
+        })
+      };
+  } else if (node.type === 'asset.output') {
+    if (!incoming) {
+      const error = new Error(`Output node ${node.label} requires upstream input.`);
+      error.status = 422;
+      throw error;
+    }
+    output = { output: incoming.asset ? { asset: incoming.asset } : incoming.text || incoming };
+  } else {
+    const error = new Error(`Component ${node.type} has no runtime.`);
+    error.status = 501;
+    throw error;
+  }
+
+  await appendTaskEvent(taskId, 'component.succeeded', `Node succeeded: ${node.label}`, { nodeId: node.id, output });
+  return output;
+}
+
 async function executeWorkflow({ userId, workflowId = null, workshopItemId = null, graph, input = {} }) {
   const validation = await validateGraph(graph);
   if (!validation.valid) {
@@ -1221,20 +2162,16 @@ async function executeWorkflow({ userId, workflowId = null, workshopItemId = nul
   );
   const taskId = taskResult.insertId;
 
-  if (cost > 0) {
-    await query('UPDATE users SET balance_cents = balance_cents - :cost WHERE id = :userId', { cost, userId });
-    await query(
-      `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
-       VALUES (:userId, :amount, 'workflow_run', 'task', :taskId)`,
-      { userId, amount: -cost, taskId }
-    );
+  const holdId = await createWalletHold(userId, cost, 'workflow_run', 'task', taskId);
+  if (holdId) {
+    await query('UPDATE tasks SET billing_hold_id=:holdId WHERE id=:taskId', { holdId, taskId });
   }
 
   try {
     await appendTaskEvent(taskId, 'task.started', '工作流开始真实执行', { workflowId, nodes: normalized.nodes.length, costCents: cost });
     const outputs = {};
     for (const node of topologicalOrder(normalized)) {
-      outputs[node.id] = await executeNode({ userId, taskId, graph: normalized, node, outputs, runInputs: input });
+      outputs[node.id] = await executeNodeV2({ userId, taskId, graph: normalized, node, outputs, runInputs: input });
     }
     const finalNode = [...normalized.nodes].reverse().find((node) => node.type === 'asset.output') || normalized.nodes.at(-1);
     const finalOutput = outputs[finalNode.id];
@@ -1242,9 +2179,11 @@ async function executeWorkflow({ userId, workflowId = null, workshopItemId = nul
       taskId,
       output: toJson({ finalNodeId: finalNode.id, result: finalOutput, outputs })
     });
+    await captureWalletHold(holdId, cost, 'workflow_run', 'task', taskId);
     await appendTaskEvent(taskId, 'task.succeeded', '工作流真实执行完成', { finalNodeId: finalNode.id, result: finalOutput });
     return taskId;
   } catch (error) {
+    await releaseWalletHold(holdId, 'workflow_run_failed', 'task', taskId);
     await query(`UPDATE tasks SET status='failed', error_message=:message WHERE id=:taskId`, {
       taskId,
       message: error.message.slice(0, 500)
@@ -1324,6 +2263,75 @@ async function selectPlaygroundModel(mode, capabilityKey = '') {
   return { row: selected, schema: json(selected.schema_json, {}) };
 }
 
+async function createWalletHold(userId, amountCents, reason, refType, refId) {
+  const amount = cents(amountCents);
+  if (amount <= 0) return null;
+  const result = await query(
+    `UPDATE users SET balance_cents = balance_cents - :amount
+     WHERE id = :userId AND balance_cents >= :amount`,
+    { userId, amount }
+  );
+  if (!result.affectedRows) {
+    const error = new Error('Insufficient balance. Please recharge before running this task.');
+    error.status = 402;
+    throw error;
+  }
+  const holdResult = await query(
+    `INSERT INTO wallet_holds (user_id, amount_cents, reason, ref_type, ref_id)
+     VALUES (:userId, :amount, :reason, :refType, :refId)`,
+    { userId, amount, reason, refType, refId }
+  );
+  await query(
+    `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+     VALUES (:userId, :amount, :reason, :refType, :refId)`,
+    { userId, amount: -amount, reason: `${reason}_hold`, refType, refId }
+  );
+  return holdResult.insertId;
+}
+
+async function captureWalletHold(holdId, captureCents, reason, refType, refId) {
+  if (!holdId) return;
+  const rows = await query('SELECT * FROM wallet_holds WHERE id=:holdId AND status="active"', { holdId });
+  if (!rows.length) return;
+  const hold = rows[0];
+  const captured = Math.max(0, Math.min(cents(captureCents), cents(hold.amount_cents)));
+  const refund = cents(hold.amount_cents) - captured;
+  if (refund > 0) {
+    await query('UPDATE users SET balance_cents = balance_cents + :refund WHERE id=:userId', { refund, userId: hold.user_id });
+    await query(
+      `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+       VALUES (:userId, :amount, :reason, :refType, :refId)`,
+      { userId: hold.user_id, amount: refund, reason: `${reason}_partial_release`, refType, refId }
+    );
+  }
+  await query(
+    `UPDATE wallet_holds
+     SET captured_cents=:captured, status=:status
+     WHERE id=:holdId`,
+    { holdId, captured, status: refund > 0 ? 'partially_captured' : 'captured' }
+  );
+  await query(
+    `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+     VALUES (:userId, 0, :reason, :refType, :refId)`,
+    { userId: hold.user_id, reason, refType, refId }
+  );
+}
+
+async function releaseWalletHold(holdId, reason, refType, refId) {
+  if (!holdId) return;
+  const rows = await query('SELECT * FROM wallet_holds WHERE id=:holdId AND status="active"', { holdId });
+  if (!rows.length) return;
+  const hold = rows[0];
+  const amount = cents(hold.amount_cents);
+  await query('UPDATE users SET balance_cents = balance_cents + :amount WHERE id=:userId', { amount, userId: hold.user_id });
+  await query('UPDATE wallet_holds SET status="released", captured_cents=0 WHERE id=:holdId', { holdId });
+  await query(
+    `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+     VALUES (:userId, :amount, :reason, :refType, :refId)`,
+    { userId: hold.user_id, amount, reason, refType, refId }
+  );
+}
+
 async function chargePlaygroundRun(userId, runId, costCents) {
   if (costCents <= 0) {
     await query(
@@ -1345,6 +2353,18 @@ async function chargePlaygroundRun(userId, runId, costCents) {
      VALUES (:userId, :amount, 'playground_run', 'playground_run', :runId)`,
     { userId, amount: -costCents, runId }
   );
+}
+
+async function createPlaygroundRunHold(userId, runId, costCents) {
+  if (costCents <= 0) {
+    await query(
+      `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+       VALUES (:userId, 0, 'playground_run_free', 'playground_run', :runId)`,
+      { userId, runId }
+    );
+    return null;
+  }
+  return createWalletHold(userId, costCents, 'playground_run', 'playground_run', runId);
 }
 
 async function executePlaygroundRun({ userId, sessionId, mode, capabilityKey = '', input = {}, params = {} }) {
@@ -1384,9 +2404,23 @@ async function executePlaygroundRun({ userId, sessionId, mode, capabilityKey = '
   );
   const runId = runResult.insertId;
 
+  let holdId = null;
   try {
-    await chargePlaygroundRun(userId, runId, costCents);
+    holdId = await createPlaygroundRunHold(userId, runId, costCents);
+    if (holdId) {
+      await query('UPDATE playground_runs SET billing_hold_id=:holdId WHERE id=:runId', { holdId, runId });
+    }
 
+    const { assistantContent, assets } = await runPlaygroundCapability({
+      userId,
+      runId,
+      mode,
+      model,
+      schema,
+      input,
+      params
+    });
+    if (false) {
     let assistantContent = '';
     let assets = [];
     if (mode === 'chat') {
@@ -1434,6 +2468,8 @@ async function executePlaygroundRun({ userId, sessionId, mode, capabilityKey = '
       assistantContent = `已创建图生视频任务资产 #${asset.id}。`;
     }
 
+    }
+
     const assistantMessageResult = await query(
       `INSERT INTO playground_messages (session_id, user_id, role, mode, content, input_json, asset_refs_json, status, cost_cents)
        VALUES (:sessionId, :userId, 'assistant', :mode, :content, :input, :assetRefs, 'succeeded', :cost)`,
@@ -1461,6 +2497,7 @@ async function executePlaygroundRun({ userId, sessionId, mode, capabilityKey = '
       `UPDATE playground_runs SET status='succeeded', actual_cost_cents=:cost, output_json=:output WHERE id=:runId`,
       { runId, cost: costCents, output: toJson(output) }
     );
+    await captureWalletHold(holdId, costCents, 'playground_run', 'playground_run', runId);
     await query(
       `UPDATE playground_sessions
        SET last_mode=:mode, last_capability_key=:capabilityKey, total_cost_cents=total_cost_cents+:cost, updated_at=CURRENT_TIMESTAMP
@@ -1479,6 +2516,7 @@ async function executePlaygroundRun({ userId, sessionId, mode, capabilityKey = '
       assets
     };
   } catch (error) {
+    await releaseWalletHold(holdId, 'playground_run_failed', 'playground_run', runId);
     await query(
       `UPDATE playground_runs SET status='failed', error_message=:message, output_json=:output WHERE id=:runId`,
       { runId, message: error.message.slice(0, 500), output: toJson({ error: error.message }) }
@@ -1513,7 +2551,8 @@ app.post('/api/auth/register', wrap(async (req, res) => {
   const body = z.object({
     email: z.string().email(),
     password: z.string().min(8),
-    displayName: z.string().min(1).max(80)
+    displayName: z.string().min(1).max(80),
+    inviteCode: z.string().max(80).optional()
   }).parse(req.body);
   const passwordHash = await bcrypt.hash(body.password, 10);
   const result = await query(
@@ -1522,6 +2561,16 @@ app.post('/api/auth/register', wrap(async (req, res) => {
     { ...body, passwordHash, preferences: toJson({ theme: 'light' }) }
   );
   const user = (await query('SELECT * FROM users WHERE id = :id', { id: result.insertId }))[0];
+  if (body.inviteCode) {
+    const inviteRows = await query('SELECT * FROM invite_codes WHERE code=:code AND status="active"', { code: body.inviteCode });
+    if (inviteRows.length && Number(inviteRows[0].user_id) !== Number(user.id)) {
+      await query(
+        `INSERT IGNORE INTO invite_rewards (inviter_user_id, invitee_user_id, status)
+         VALUES (:inviterUserId, :inviteeUserId, 'pending')`,
+        { inviterUserId: inviteRows[0].user_id, inviteeUserId: user.id }
+      );
+    }
+  }
   res.status(201).json({ token: sign(user), user: publicUser(user) });
 }));
 
@@ -1676,6 +2725,102 @@ app.get('/api/wallet/ledgers', auth, wrap(async (req, res) => {
   res.json(pagePayload({ rows, total: Number(countRows[0]?.total || 0), page, pageSize }));
 }));
 
+app.get('/api/users/me/invite', auth, wrap(async (req, res) => {
+  const code = await ensureInviteCode(req.user.id);
+  const stats = await query(
+    `SELECT
+      COUNT(*) total,
+      SUM(status='pending') pending,
+      SUM(status='granted') granted,
+      COALESCE(SUM(CASE WHEN status='granted' THEN reward_cents ELSE 0 END), 0) reward_cents
+     FROM invite_rewards WHERE inviter_user_id=:userId`,
+    { userId: req.user.id }
+  );
+  const recent = await query(
+    `SELECT * FROM invite_rewards WHERE inviter_user_id=:userId ORDER BY id DESC LIMIT 20`,
+    { userId: req.user.id }
+  );
+  res.json({ code: code.code, stats: stats[0], recent });
+}));
+
+app.post('/api/coupons/redeem', auth, wrap(async (req, res) => {
+  const body = z.object({ code: z.string().min(1).max(80) }).parse(req.body || {});
+  const rows = await query(
+    `SELECT * FROM coupons
+     WHERE code=:code AND status='active'
+       AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
+       AND redeemed_count < max_redemptions`,
+    { code: body.code }
+  );
+  if (!rows.length) return res.status(404).json({ message: 'Coupon is unavailable or expired' });
+  const coupon = rows[0];
+  const insert = await query(
+    `INSERT IGNORE INTO coupon_redemptions (coupon_id, user_id, amount_cents)
+     VALUES (:couponId, :userId, :amount)`,
+    { couponId: coupon.id, userId: req.user.id, amount: coupon.amount_cents }
+  );
+  if (!insert.affectedRows) return res.status(409).json({ message: 'Coupon already redeemed' });
+  await query('UPDATE coupons SET redeemed_count=redeemed_count+1 WHERE id=:id', { id: coupon.id });
+  await query('UPDATE users SET balance_cents=balance_cents+:amount WHERE id=:userId', { userId: req.user.id, amount: coupon.amount_cents });
+  await query(
+    `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+     VALUES (:userId, :amount, 'coupon_credit', 'coupon', :couponId)`,
+    { userId: req.user.id, amount: coupon.amount_cents, couponId: coupon.id }
+  );
+  res.json({ ok: true, amountCents: coupon.amount_cents });
+}));
+
+app.get('/api/withdraw-orders', auth, wrap(async (req, res) => {
+  const { page, pageSize, offset } = pageParams(req);
+  const params = { userId: req.user.id };
+  const where = ['user_id=:userId'];
+  if (req.query.status && req.query.status !== 'all') {
+    where.push('status=:status');
+    params.status = req.query.status;
+  }
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  const countRows = await query(`SELECT COUNT(*) total FROM withdraw_orders ${whereSql}`, params);
+  const rows = await query(`SELECT * FROM withdraw_orders ${whereSql} ORDER BY id DESC LIMIT ${pageSize} OFFSET ${offset}`, params);
+  res.json(pagePayload({ rows, total: Number(countRows[0]?.total || 0), page, pageSize }));
+}));
+
+app.post('/api/withdraw-orders', auth, wrap(async (req, res) => {
+  const body = z.object({
+    amountCents: z.number().int().min(1),
+    channel: z.enum(['wechat', 'alipay']),
+    accountName: z.string().min(1).max(120),
+    accountNo: z.string().min(1).max(160)
+  }).parse(req.body || {});
+  const feeCents = 0;
+  const arrivalCents = body.amountCents - feeCents;
+  const order = await query(
+    `INSERT INTO withdraw_orders
+     (user_id, amount_cents, fee_cents, arrival_cents, channel, account_name, account_no_masked, payout_json)
+     VALUES (:userId, :amount, :fee, :arrival, :channel, :accountName, :accountNoMasked, :payout)`,
+    {
+      userId: req.user.id,
+      amount: body.amountCents,
+      fee: feeCents,
+      arrival: arrivalCents,
+      channel: body.channel,
+      accountName: body.accountName,
+      accountNoMasked: maskAccount(body.accountNo),
+      payout: toJson({ accountName: body.accountName, accountNo: body.accountNo })
+    }
+  );
+  try {
+    const holdId = await createWalletHold(req.user.id, body.amountCents, 'withdraw_requested', 'withdraw_order', order.insertId);
+    await query('UPDATE withdraw_orders SET wallet_hold_id=:holdId WHERE id=:id', { holdId, id: order.insertId });
+    res.status(201).json({ id: order.insertId, status: 'pending', amountCents: body.amountCents, arrivalCents });
+  } catch (error) {
+    await query('UPDATE withdraw_orders SET status="cancelled", reject_reason=:reason WHERE id=:id', {
+      id: order.insertId,
+      reason: error.message.slice(0, 300)
+    });
+    throw error;
+  }
+}));
+
 app.get('/api/payments/recharge-orders', auth, wrap(async (req, res) => {
   const { page, pageSize, offset } = pageParams(req);
   const params = { userId: req.user.id };
@@ -1724,16 +2869,141 @@ app.post('/api/admin/payments/:id/confirm', auth, adminOnly, wrap(async (req, re
      VALUES (:userId, :amount, 'manual_payment_confirmed', 'payment_order', :orderId)`,
     { userId: order.user_id, amount: order.amount_cents, orderId: order.id }
   );
+  const inviteReward = await grantInviteRewardIfNeeded(order.user_id, order.id);
   await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "payment_confirmed", :detail)', {
     actorId: req.user.id,
-    detail: toJson({ orderId: order.id, userId: order.user_id, amountCents: order.amount_cents })
+    detail: toJson({ orderId: order.id, userId: order.user_id, amountCents: order.amount_cents, inviteReward })
   });
+  res.json({ ok: true });
+}));
+
+app.patch('/api/admin/withdraw-orders/:id', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    status: z.enum(['approved', 'paid', 'rejected', 'cancelled']),
+    rejectReason: z.string().max(300).optional()
+  }).parse(req.body || {});
+  const rows = await query('SELECT * FROM withdraw_orders WHERE id=:id', { id: req.params.id });
+  if (!rows.length) return res.status(404).json({ message: 'Withdraw order not found' });
+  const order = rows[0];
+  if (['paid', 'rejected', 'cancelled'].includes(order.status)) {
+    return res.status(409).json({ message: 'Withdraw order is already closed' });
+  }
+  if (body.status === 'paid') {
+    await captureWalletHold(order.wallet_hold_id, order.amount_cents, 'withdraw_paid', 'withdraw_order', order.id);
+  } else if (body.status === 'rejected' || body.status === 'cancelled') {
+    await releaseWalletHold(order.wallet_hold_id, body.status === 'rejected' ? 'withdraw_rejected' : 'withdraw_cancelled', 'withdraw_order', order.id);
+  }
+  await query(
+    `UPDATE withdraw_orders SET status=:status, reject_reason=:rejectReason WHERE id=:id`,
+    { id: order.id, status: body.status, rejectReason: body.rejectReason || null }
+  );
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_withdraw_update", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ withdrawOrderId: order.id, ...body })
+  });
+  res.json({ ok: true });
+}));
+
+app.post('/api/admin/coupons', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    code: z.string().min(2).max(80),
+    title: z.string().min(1).max(160),
+    amountCents: z.number().int().min(1),
+    maxRedemptions: z.number().int().min(1).default(1),
+    status: z.enum(['active', 'disabled', 'expired']).default('active'),
+    expiresAt: z.string().optional()
+  }).parse(req.body || {});
+  const result = await query(
+    `INSERT INTO coupons (code, title, amount_cents, max_redemptions, status, expires_at)
+     VALUES (:code, :title, :amount, :maxRedemptions, :status, :expiresAt)`,
+    {
+      code: body.code,
+      title: body.title,
+      amount: body.amountCents,
+      maxRedemptions: body.maxRedemptions,
+      status: body.status,
+      expiresAt: body.expiresAt || null
+    }
+  );
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_coupon_create", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ couponId: result.insertId, code: body.code, amountCents: body.amountCents })
+  });
+  res.status(201).json({ id: result.insertId });
+}));
+
+app.patch('/api/admin/coupons/:id', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    title: z.string().min(1).max(160).optional(),
+    amountCents: z.number().int().min(1).optional(),
+    maxRedemptions: z.number().int().min(1).optional(),
+    status: z.enum(['active', 'disabled', 'expired']).optional(),
+    expiresAt: z.string().nullable().optional()
+  }).parse(req.body || {});
+  await query(
+    `UPDATE coupons SET
+      title=COALESCE(:title, title),
+      amount_cents=COALESCE(:amount, amount_cents),
+      max_redemptions=COALESCE(:maxRedemptions, max_redemptions),
+      status=COALESCE(:status, status),
+      expires_at=:expiresAt
+     WHERE id=:id`,
+    {
+      id: req.params.id,
+      title: body.title || null,
+      amount: body.amountCents ?? null,
+      maxRedemptions: body.maxRedemptions ?? null,
+      status: body.status || null,
+      expiresAt: body.expiresAt === undefined ? null : body.expiresAt
+    }
+  );
   res.json({ ok: true });
 }));
 
 app.get('/api/models/capabilities', auth, wrap(async (req, res) => {
   const rows = await query('SELECT * FROM model_capabilities WHERE status = "online" ORDER BY modality, price_cents');
   res.json(rows.map(modelDto));
+}));
+
+app.post('/api/models/test', auth, wrap(async (req, res, next) => {
+  if (req.body?.__legacy) return next();
+  const body = z.object({
+    modelKey: z.string(),
+    prompt: z.string().min(1),
+    title: z.string().optional(),
+    palette: z.string().optional()
+  }).parse(req.body);
+  const rows = await query('SELECT * FROM model_capabilities WHERE model_key = :modelKey AND status = "online"', { modelKey: body.modelKey });
+  if (!rows.length) return res.status(404).json({ message: 'Model not found or offline' });
+  const model = rows[0];
+  const schema = json(model.schema_json, {});
+
+  if (model.provider !== 'local-runtime') {
+    const result = await executeProviderCapability({
+      userId: req.user.id,
+      model,
+      schema,
+      nodeType: schema.nodeType || 'text_to_text',
+      input: { prompt: body.prompt },
+      params: { title: body.title, palette: body.palette },
+      nodeId: `model_${nanoid(6)}`
+    });
+    return res.json({ modelKey: body.modelKey, status: 'succeeded', costCents: model.price_cents, ...result });
+  }
+
+  if ((schema.nodeType || '') === 'text_to_text') {
+    return res.json({ modelKey: body.modelKey, status: 'succeeded', costCents: model.price_cents, text: composeTextReply({ prompt: body.prompt }) });
+  }
+  if ((schema.nodeType || '') === 'text_to_image' || body.modelKey === 'local-poster-renderer') {
+    const asset = await renderPosterAsset(req.user.id, {
+      title: body.title || 'Model Test',
+      body: body.prompt,
+      paletteName: body.palette || 'sage',
+      nodeId: `model_${nanoid(6)}`
+    });
+    return res.json({ modelKey: body.modelKey, status: 'succeeded', costCents: model.price_cents, asset });
+  }
+  res.status(422).json({ message: 'This local model type requires playground/workflow input.' });
 }));
 
 app.post('/api/models/test', auth, wrap(async (req, res) => {
@@ -1852,28 +3122,39 @@ app.post('/api/workflows/:id/publish', auth, wrap(async (req, res) => {
   const body = z.object({
     licenseMode: z.enum(['open', 'closed']).default('open'),
     tags: z.array(z.string()).default([]),
-    summary: z.string().max(500).default('')
+    summary: z.string().max(500).default(''),
+    priceCents: z.number().int().min(0).default(0)
   }).parse(req.body || {});
   const rows = await query('SELECT * FROM workflows WHERE id = :id AND user_id = :userId', { id: req.params.id, userId: req.user.id });
   if (!rows.length) return res.status(404).json({ message: '工作流不存在' });
   const workflow = rows[0];
   const validation = await validateGraph(json(workflow.graph_json, {}));
   if (!validation.valid) return res.status(422).json(validation);
+  const review = await reviewWorkflowForPublish({
+    workflow,
+    graph: validation.graph,
+    summary: body.summary || workflow.description,
+    tags: body.tags
+  });
+  if (!review.approved) {
+    return res.status(422).json({ message: 'Workflow publish rejected by policy review.', review });
+  }
   await query(
     `UPDATE workflows SET visibility=:visibility, status='published' WHERE id=:id`,
     { id: workflow.id, visibility: body.licenseMode === 'open' ? 'workshop_open' : 'workshop_closed' }
   );
   await query(
-    `INSERT INTO workshop_items (workflow_id, user_id, title, summary, license_mode, tags_json, cover_url)
-     VALUES (:workflowId, :userId, :title, :summary, :licenseMode, :tags, NULL)
-     ON DUPLICATE KEY UPDATE summary=VALUES(summary), license_mode=VALUES(license_mode), tags_json=VALUES(tags_json), updated_at=CURRENT_TIMESTAMP`,
+    `INSERT INTO workshop_items (workflow_id, user_id, title, summary, license_mode, tags_json, cover_url, price_cents, item_status)
+     VALUES (:workflowId, :userId, :title, :summary, :licenseMode, :tags, NULL, :priceCents, 'listed')
+     ON DUPLICATE KEY UPDATE summary=VALUES(summary), license_mode=VALUES(license_mode), tags_json=VALUES(tags_json), price_cents=VALUES(price_cents), item_status='listed', updated_at=CURRENT_TIMESTAMP`,
     {
       workflowId: workflow.id,
       userId: req.user.id,
       title: workflow.title,
       summary: body.summary || workflow.description,
       licenseMode: body.licenseMode,
-      tags: toJson(body.tags)
+      tags: toJson(body.tags),
+      priceCents: body.priceCents
     }
   );
   res.json({ ok: true });
@@ -1909,18 +3190,33 @@ app.get('/api/workshop/items', auth, wrap(async (req, res) => {
   if (wantsPage(req)) {
     const { page, pageSize, offset } = pageParams(req);
     const params = {};
-    const where = [];
+    const where = [`wi.item_status <> 'removed'`];
     pushSearchWhere(where, params, String(req.query.q || req.query.keyword || '').trim(), ['wi.id', 'wi.title', 'wi.summary', 'wi.license_mode', 'u.display_name']);
     if (req.query.licenseMode && req.query.licenseMode !== 'all') {
       where.push('wi.license_mode = :licenseMode');
       params.licenseMode = req.query.licenseMode;
     }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const sort = String(req.query.sort || 'latest');
+    const orderBy = ({
+      popular: 'wi.run_count DESC, wi.updated_at DESC',
+      latest: 'wi.updated_at DESC',
+      income: 'wi.gross_income_cents DESC, wi.updated_at DESC',
+      rating: 'avg_rating DESC, wi.updated_at DESC'
+    })[sort] || 'wi.updated_at DESC';
     const countRows = await query(`SELECT COUNT(*) total FROM workshop_items wi JOIN users u ON wi.user_id = u.id ${whereSql}`, params);
     const rows = await query(
-      `SELECT wi.*, u.display_name author_name
+      `SELECT wi.*, u.display_name author_name,
+        COALESCE(AVG(wr.rating), 0) avg_rating,
+        COUNT(DISTINCT wf.id) favorite_count,
+        COUNT(DISTINCT wc.id) comment_count
        FROM workshop_items wi JOIN users u ON wi.user_id = u.id
-       ${whereSql} ORDER BY wi.updated_at DESC LIMIT ${pageSize} OFFSET ${offset}`,
+       LEFT JOIN workshop_ratings wr ON wr.workshop_item_id = wi.id
+       LEFT JOIN workshop_favorites wf ON wf.workshop_item_id = wi.id
+       LEFT JOIN workshop_comments wc ON wc.workshop_item_id = wi.id AND wc.status='visible'
+       ${whereSql}
+       GROUP BY wi.id, u.display_name
+       ORDER BY ${orderBy} LIMIT ${pageSize} OFFSET ${offset}`,
       params
     );
     return res.json(pagePayload({
@@ -1931,8 +3227,16 @@ app.get('/api/workshop/items', auth, wrap(async (req, res) => {
     }));
   }
   const rows = await query(
-    `SELECT wi.*, u.display_name author_name
+    `SELECT wi.*, u.display_name author_name,
+      COALESCE(AVG(wr.rating), 0) avg_rating,
+      COUNT(DISTINCT wf.id) favorite_count,
+      COUNT(DISTINCT wc.id) comment_count
      FROM workshop_items wi JOIN users u ON wi.user_id = u.id
+     LEFT JOIN workshop_ratings wr ON wr.workshop_item_id = wi.id
+     LEFT JOIN workshop_favorites wf ON wf.workshop_item_id = wi.id
+     LEFT JOIN workshop_comments wc ON wc.workshop_item_id = wi.id AND wc.status='visible'
+     WHERE wi.item_status <> 'removed'
+     GROUP BY wi.id, u.display_name
      ORDER BY wi.updated_at DESC LIMIT 100`
   );
   res.json(rows.map((row) => ({ ...row, tags: json(row.tags_json, []) })));
@@ -1951,12 +3255,83 @@ app.get('/api/workshop/items/:id', auth, wrap(async (req, res) => {
   res.json({ ...row, tags: json(row.tags_json, []), graph: includeGraph ? json(row.graph_json, {}) : null });
 }));
 
+app.get('/api/workshop/items/:id/comments', auth, wrap(async (req, res) => {
+  const { page, pageSize, offset } = pageParams(req);
+  const countRows = await query(
+    `SELECT COUNT(*) total FROM workshop_comments
+     WHERE workshop_item_id=:itemId AND status='visible'`,
+    { itemId: req.params.id }
+  );
+  const rows = await query(
+    `SELECT wc.*, u.display_name user_name
+     FROM workshop_comments wc JOIN users u ON wc.user_id = u.id
+     WHERE wc.workshop_item_id=:itemId AND wc.status='visible'
+     ORDER BY wc.id DESC LIMIT ${pageSize} OFFSET ${offset}`,
+    { itemId: req.params.id }
+  );
+  res.json(pagePayload({ rows, total: Number(countRows[0]?.total || 0), page, pageSize }));
+}));
+
+app.post('/api/workshop/items/:id/comments', auth, wrap(async (req, res) => {
+  const body = z.object({ content: z.string().min(1).max(1000) }).parse(req.body || {});
+  const item = await query(`SELECT id FROM workshop_items WHERE id=:id AND item_status <> 'removed'`, { id: req.params.id });
+  if (!item.length) return res.status(404).json({ message: 'Workshop item not found' });
+  const result = await query(
+    `INSERT INTO workshop_comments (workshop_item_id, user_id, content)
+     VALUES (:itemId, :userId, :content)`,
+    { itemId: req.params.id, userId: req.user.id, content: body.content }
+  );
+  res.status(201).json({ id: result.insertId });
+}));
+
+app.post('/api/workshop/items/:id/rating', auth, wrap(async (req, res) => {
+  const body = z.object({ rating: z.number().int().min(1).max(5) }).parse(req.body || {});
+  await query(
+    `INSERT INTO workshop_ratings (workshop_item_id, user_id, rating)
+     VALUES (:itemId, :userId, :rating)
+     ON DUPLICATE KEY UPDATE rating=VALUES(rating), updated_at=CURRENT_TIMESTAMP`,
+    { itemId: req.params.id, userId: req.user.id, rating: body.rating }
+  );
+  res.json({ ok: true });
+}));
+
+app.post('/api/workshop/items/:id/favorite', auth, wrap(async (req, res) => {
+  await query(
+    `INSERT IGNORE INTO workshop_favorites (workshop_item_id, user_id)
+     VALUES (:itemId, :userId)`,
+    { itemId: req.params.id, userId: req.user.id }
+  );
+  res.json({ ok: true, favorited: true });
+}));
+
+app.delete('/api/workshop/items/:id/favorite', auth, wrap(async (req, res) => {
+  await query(
+    `DELETE FROM workshop_favorites WHERE workshop_item_id=:itemId AND user_id=:userId`,
+    { itemId: req.params.id, userId: req.user.id }
+  );
+  res.json({ ok: true, favorited: false });
+}));
+
+app.post('/api/workshop/items/:id/report', auth, wrap(async (req, res) => {
+  const body = z.object({
+    reason: z.string().min(1).max(120),
+    detail: z.string().max(1000).optional()
+  }).parse(req.body || {});
+  const result = await query(
+    `INSERT INTO workshop_reports (workshop_item_id, reporter_user_id, reason, detail)
+     VALUES (:itemId, :userId, :reason, :detail)`,
+    { itemId: req.params.id, userId: req.user.id, reason: body.reason, detail: body.detail || null }
+  );
+  res.status(201).json({ id: result.insertId, status: 'pending' });
+}));
+
 app.post('/api/workshop/items/:id/run', auth, wrap(async (req, res) => {
   const rows = await query(
     `SELECT wi.*, w.graph_json FROM workshop_items wi JOIN workflows w ON wi.workflow_id = w.id WHERE wi.id = :id`,
     { id: req.params.id }
   );
   if (!rows.length) return res.status(404).json({ message: '作品不存在' });
+  const purchase = await ensureWorkshopPurchaseIfNeeded(req.user.id, rows[0]);
   const taskId = await executeWorkflow({
     userId: req.user.id,
     workflowId: rows[0].workflow_id,
@@ -1965,7 +3340,7 @@ app.post('/api/workshop/items/:id/run', auth, wrap(async (req, res) => {
     graph: json(rows[0].graph_json, {})
   });
   await query('UPDATE workshop_items SET run_count = run_count + 1 WHERE id = :id', { id: req.params.id });
-  res.status(201).json({ taskId });
+  res.status(201).json({ taskId, purchase });
 }));
 
 app.post('/api/workshop/items/:id/clone', auth, wrap(async (req, res) => {
@@ -2548,14 +3923,137 @@ app.patch('/api/admin/providers/:id', auth, adminOnly, wrap(async (req, res) => 
   res.json({ ok: true });
 }));
 
+app.post('/api/admin/providers/:id/test', auth, adminOnly, wrap(async (req, res) => {
+  const rows = await query('SELECT * FROM providers WHERE id=:id', { id: req.params.id });
+  if (!rows.length) return res.status(404).json({ message: 'Provider not found' });
+  try {
+    const result = await testProvider(rows[0]);
+    await query(
+      `UPDATE providers
+       SET status=CASE WHEN status='disabled' THEN status ELSE 'enabled' END,
+           last_test_at=CURRENT_TIMESTAMP,
+           last_response_ms=:responseMs,
+           failure_reason=NULL
+       WHERE id=:id`,
+      { id: req.params.id, responseMs: result.responseMs }
+    );
+    await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_provider_test", :detail)', {
+      actorId: req.user.id,
+      detail: toJson({ providerId: req.params.id, ok: true, responseMs: result.responseMs, modelCount: result.models.length })
+    });
+    res.json({ ok: true, responseMs: result.responseMs, modelCount: result.models.length, sampleModels: result.models.slice(0, 12) });
+  } catch (error) {
+    await query(
+      `UPDATE providers SET status='failed', last_test_at=CURRENT_TIMESTAMP, failure_reason=:reason WHERE id=:id`,
+      { id: req.params.id, reason: error.message.slice(0, 500) }
+    );
+    throw error;
+  }
+}));
+
+app.post('/api/admin/providers/:id/sync-models', auth, adminOnly, wrap(async (req, res) => {
+  const rows = await query('SELECT * FROM providers WHERE id=:id', { id: req.params.id });
+  if (!rows.length) return res.status(404).json({ message: 'Provider not found' });
+  const result = await syncProviderModels(rows[0]);
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_provider_sync_models", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ providerId: req.params.id, syncedCount: result.syncedCount, responseMs: result.responseMs })
+  });
+  res.json({ ok: true, syncedCount: result.syncedCount, responseMs: result.responseMs });
+}));
+
+function modalityFromNodeType(nodeType) {
+  if (nodeType?.includes('video')) return 'video';
+  if (nodeType?.includes('image') && nodeType !== 'image_to_text') return 'image';
+  return 'text';
+}
+
+function defaultCapabilityKey(nodeType) {
+  return ({
+    text_to_text: 'text.dialogue',
+    image_to_text: 'vision.describe',
+    text_to_image: 'image.generate',
+    text_to_video: 'video.generate',
+    image_to_video: 'video.image.animate'
+  })[nodeType] || 'text.dialogue';
+}
+
 app.patch('/api/admin/provider-models/:id', auth, adminOnly, wrap(async (req, res) => {
   const body = z.object({
-    status: z.enum(['available', 'mapped', 'disabled'])
+    status: z.enum(['available', 'mapped', 'disabled']).optional(),
+    modelKey: z.string().min(2).max(120).optional(),
+    name: z.string().min(1).max(120).optional(),
+    modality: z.enum(['image', 'video', 'audio', 'text', 'utility']).optional(),
+    nodeType: z.enum(['text_to_text', 'image_to_text', 'text_to_image', 'text_to_video', 'image_to_video']).optional(),
+    capabilityKey: z.string().max(120).optional(),
+    priceCents: z.number().int().min(0).optional(),
+    latencyMs: z.number().int().min(0).optional(),
+    schema: z.record(z.any()).optional()
   }).parse(req.body);
-  await query('UPDATE provider_models_raw SET status=:status WHERE id=:id', { id: req.params.id, status: body.status });
+  const rows = await query('SELECT * FROM provider_models_raw WHERE id=:id', { id: req.params.id });
+  if (!rows.length) return res.status(404).json({ message: 'Provider model not found' });
+  const providerModel = rows[0];
+
+  if (body.modelKey || body.nodeType || body.capabilityKey || body.schema) {
+    const nodeType = body.nodeType || body.schema?.nodeType || 'text_to_text';
+    const modelKey = body.modelKey || `${providerModel.provider_key}.${providerModel.upstream_model_name}`.replace(/[^a-z0-9._-]/gi, '-').slice(0, 120);
+    const schema = {
+      protocol: 'QuantumNous/new-api-compatible',
+      upstreamModelName: providerModel.upstream_model_name,
+      nodeType,
+      capabilityKey: body.capabilityKey || defaultCapabilityKey(nodeType),
+      inputModalities: nodeType === 'image_to_text' || nodeType === 'image_to_video' ? ['image', 'text'] : ['text'],
+      outputModalities: nodeType.includes('video') ? ['video'] : (nodeType === 'text_to_image' ? ['image'] : ['text']),
+      ...(body.schema || {})
+    };
+    await query(
+      `INSERT INTO model_capabilities (model_key, name, modality, provider, price_cents, latency_ms, status, schema_json)
+       VALUES (:modelKey, :name, :modality, :provider, :priceCents, :latencyMs, 'online', :schema)
+       ON DUPLICATE KEY UPDATE
+        name=VALUES(name), modality=VALUES(modality), provider=VALUES(provider),
+        price_cents=VALUES(price_cents), latency_ms=VALUES(latency_ms), status='online', schema_json=VALUES(schema_json)`,
+      {
+        modelKey,
+        name: body.name || providerModel.upstream_model_name,
+        modality: body.modality || modalityFromNodeType(nodeType),
+        provider: providerModel.provider_key,
+        priceCents: body.priceCents ?? 0,
+        latencyMs: body.latencyMs ?? 1000,
+        schema: toJson(schema)
+      }
+    );
+    body.status = body.status || 'mapped';
+  }
+
+  await query('UPDATE provider_models_raw SET status=COALESCE(:status, status) WHERE id=:id', { id: req.params.id, status: body.status || null });
   await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_provider_model_update", :detail)', {
     actorId: req.user.id,
-    detail: toJson({ providerModelId: req.params.id, status: body.status })
+    detail: toJson({ providerModelId: req.params.id, ...body })
+  });
+  res.json({ ok: true });
+}));
+
+app.patch('/api/admin/workshop-reports/:id', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    status: z.enum(['accepted', 'rejected']),
+    adminNote: z.string().max(500).optional(),
+    itemAction: z.enum(['none', 'hidden', 'removed']).default('none')
+  }).parse(req.body || {});
+  const rows = await query('SELECT * FROM workshop_reports WHERE id=:id', { id: req.params.id });
+  if (!rows.length) return res.status(404).json({ message: 'Report not found' });
+  await query(
+    `UPDATE workshop_reports SET status=:status, admin_note=:adminNote WHERE id=:id`,
+    { id: req.params.id, status: body.status, adminNote: body.adminNote || null }
+  );
+  if (body.status === 'accepted' && body.itemAction !== 'none') {
+    await query('UPDATE workshop_items SET item_status=:status WHERE id=:itemId', {
+      itemId: rows[0].workshop_item_id,
+      status: body.itemAction
+    });
+  }
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_workshop_report_review", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ reportId: req.params.id, ...body, itemId: rows[0].workshop_item_id })
   });
   res.json({ ok: true });
 }));
@@ -2615,6 +4113,57 @@ const adminResources = {
   billing: {
     table: 'wallet_ledgers',
     searchFields: ['id', 'user_id', 'reason', 'ref_type', 'ref_id']
+  },
+  'wallet-holds': {
+    table: 'wallet_holds',
+    searchFields: ['id', 'user_id', 'reason', 'ref_type', 'ref_id', 'status'],
+    statusField: 'status'
+  },
+  'withdraw-orders': {
+    table: 'withdraw_orders',
+    searchFields: ['id', 'user_id', 'channel', 'status', 'account_name', 'account_no_masked'],
+    statusField: 'status'
+  },
+  coupons: {
+    table: 'coupons',
+    searchFields: ['id', 'code', 'title', 'status'],
+    statusField: 'status'
+  },
+  'coupon-redemptions': {
+    table: 'coupon_redemptions',
+    searchFields: ['id', 'coupon_id', 'user_id']
+  },
+  'invite-rewards': {
+    table: 'invite_rewards',
+    searchFields: ['id', 'inviter_user_id', 'invitee_user_id', 'status'],
+    statusField: 'status'
+  },
+  'workflow-purchases': {
+    table: 'workflow_purchases',
+    searchFields: ['id', 'workshop_item_id', 'workflow_id', 'buyer_user_id', 'creator_user_id', 'status'],
+    statusField: 'status'
+  },
+  'platform-revenue': {
+    table: 'platform_revenue_ledgers',
+    searchFields: ['id', 'reason', 'ref_type', 'ref_id']
+  },
+  'workshop-comments': {
+    table: 'workshop_comments',
+    searchFields: ['id', 'workshop_item_id', 'user_id', 'content', 'status'],
+    statusField: 'status'
+  },
+  'workshop-ratings': {
+    table: 'workshop_ratings',
+    searchFields: ['id', 'workshop_item_id', 'user_id', 'rating']
+  },
+  'workshop-favorites': {
+    table: 'workshop_favorites',
+    searchFields: ['id', 'workshop_item_id', 'user_id']
+  },
+  'workshop-reports': {
+    table: 'workshop_reports',
+    searchFields: ['id', 'workshop_item_id', 'reporter_user_id', 'reason', 'status'],
+    statusField: 'status'
   },
   tasks: {
     table: 'tasks',

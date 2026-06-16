@@ -1,5 +1,13 @@
 # seeFactory Backend
 
+## 2026-06-17 更新摘要
+
+- Provider 新增 test/sync-models，并支持将上游模型映射为五类基础 AI 节点能力。
+- Workflow/Playground runtime 支持本地模型与 `QuantumNous/new-api` compatible provider 自动分流。
+- 钱包新增冻结、确认、释放链路，覆盖 workflow 运行、操练场运行、付费 workflow 购买和提现。
+- 创意工坊新增付费购买、15% 平台抽佣、创作者入账、评分、收藏、评论、举报与排序。
+- 用户资金能力新增优惠券、邀请奖励、提现订单；Admin 可审核提现和举报。
+
 seeFactory Backend 是平台统一 API 服务，基于 Express + MySQL 实现。它为官网、用户 Dashboard、Admin 后台、Taro H5/小程序提供用户体系、钱包账单、模型调度、workflow、创意工坊、任务记录、资产库和后台管理能力。
 
 ## 功能范围
