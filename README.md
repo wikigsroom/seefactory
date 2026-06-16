@@ -1,5 +1,12 @@
 # seeFactory Admin
 
+## 2026-06-17 更新摘要
+
+- Provider 列表新增测试和同步模型动作。
+- Provider 原始模型可映射为平台模型能力，支持五类基础节点类型、价格、延迟和 schema。
+- 新增提现审核、优惠券管理、工坊举报审核入口。
+- 新增 wallet holds、workflow purchases、platform revenue、invite rewards、workshop comments/ratings/favorites/reports 等运营列表。
+
 seeFactory Admin 是平台运营后台，用于管理用户、Provider、模型、组件、workflow、操练场、创意工坊、订单、账单、任务、资产、审核、系统设置和审计日志。它对标 new-api 的后台管理逻辑：所有列表均具备分页、搜索、筛选和资源操作入口，重要资源通过抽屉完成新增、编辑、状态调整和配置维护。
 
 ## 功能范围

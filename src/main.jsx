@@ -8,16 +8,23 @@ import {
   CreditCard,
   Database,
   FileText,
+  Flag,
+  HandCoins,
+  Heart,
   Image,
   LogOut,
+  MessageCircle,
   Moon,
   Pencil,
   Plus,
   RefreshCw,
+  ReceiptText,
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Star,
   Sun,
+  Ticket,
   Users,
   WalletCards,
   Workflow,
@@ -28,6 +35,16 @@ import './styles.css';
 const API_BASE = `http://${window.location.hostname || '192.168.31.26'}:18280`;
 
 const sections = [
+  ['workflow-purchases', 'Workflow purchases', ReceiptText],
+  ['workshop-reports', 'Workshop reports', Flag],
+  ['workshop-comments', 'Workshop comments', MessageCircle],
+  ['workshop-ratings', 'Workshop ratings', Star],
+  ['workshop-favorites', 'Workshop favorites', Heart],
+  ['withdraw-orders', 'Withdraw', HandCoins],
+  ['coupons', 'Coupons', Ticket],
+  ['invite-rewards', 'Invite rewards', BadgeCent],
+  ['wallet-holds', 'Wallet holds', WalletCards],
+  ['platform-revenue', 'Platform revenue', ReceiptText],
   ['overview', '总览', Activity],
   ['users', '用户', Users],
   ['providers', 'Provider', Database],
@@ -50,6 +67,63 @@ const sections = [
 const defaultPage = { items: [], page: 1, pageSize: 20, total: 0, totalPages: 1, q: '', status: 'all', role: 'all' };
 
 const resourceConfig = {
+  'workflow-purchases': {
+    title: 'Workflow purchases',
+    description: 'Paid workflow purchase records with 15% platform commission and creator income.',
+    statusOptions: ['paid', 'refunded', 'cancelled'],
+    columns: ['id', 'workshop_item_id', 'workflow_id', 'buyer_user_id', 'creator_user_id', 'amount_cents', 'platform_fee_cents', 'creator_income_cents', 'status', 'created_at']
+  },
+  'workshop-reports': {
+    title: 'Workshop reports',
+    description: 'User reports for workshop items. Admin can accept reports and hide or remove items.',
+    statusOptions: ['pending', 'accepted', 'rejected'],
+    columns: ['id', 'workshop_item_id', 'reporter_user_id', 'reason', 'status', 'admin_note', 'created_at']
+  },
+  'workshop-comments': {
+    title: 'Workshop comments',
+    description: 'Visible, hidden, and removed workshop comments.',
+    statusOptions: ['visible', 'hidden', 'removed'],
+    columns: ['id', 'workshop_item_id', 'user_id', 'content', 'status', 'created_at']
+  },
+  'workshop-ratings': {
+    title: 'Workshop ratings',
+    description: 'Workshop scoring records used by rating sort.',
+    columns: ['id', 'workshop_item_id', 'user_id', 'rating', 'updated_at']
+  },
+  'workshop-favorites': {
+    title: 'Workshop favorites',
+    description: 'Workshop favorite relationships.',
+    columns: ['id', 'workshop_item_id', 'user_id', 'created_at']
+  },
+  'withdraw-orders': {
+    title: 'Withdraw orders',
+    description: 'Creator balance withdrawals. Paid confirms the frozen balance; rejected releases it.',
+    statusOptions: ['pending', 'approved', 'paid', 'rejected', 'cancelled'],
+    columns: ['id', 'user_id', 'amount_cents', 'fee_cents', 'arrival_cents', 'channel', 'account_name', 'account_no_masked', 'status', 'created_at']
+  },
+  coupons: {
+    title: 'Coupons',
+    description: 'Balance coupons that users can redeem into platform credit.',
+    statusOptions: ['active', 'disabled', 'expired'],
+    columns: ['id', 'code', 'title', 'amount_cents', 'max_redemptions', 'redeemed_count', 'status', 'expires_at', 'created_at']
+  },
+  'invite-rewards': {
+    title: 'Invite rewards',
+    description: 'Invitation rewards granted after the invitee completes a real recharge.',
+    statusOptions: ['pending', 'granted', 'cancelled'],
+    columns: ['id', 'inviter_user_id', 'invitee_user_id', 'reward_cents', 'status', 'created_at']
+  },
+  'wallet-holds': {
+    title: 'Wallet holds',
+    description: 'Frozen balance records for workflow runs, playground runs, purchases, and withdrawals.',
+    statusOptions: ['active', 'captured', 'partially_captured', 'released'],
+    columns: ['id', 'user_id', 'amount_cents', 'captured_cents', 'reason', 'ref_type', 'ref_id', 'status', 'created_at']
+  },
+  'platform-revenue': {
+    title: 'Platform revenue',
+    description: 'Platform-side income ledger such as workflow purchase commission.',
+    columns: ['id', 'amount_cents', 'reason', 'ref_type', 'ref_id', 'created_at']
+  },
   users: {
     title: '用户管理',
     description: '参照 new-api 的用户管理逻辑：支持搜索、分页、新建、编辑、启禁用和额度调整。',
@@ -312,6 +386,46 @@ function App() {
     await refreshWith();
   }
 
+  async function testProvider(row) {
+    const result = await api(`/api/admin/providers/${row.id}/test`, { method: 'POST' });
+    setMessage(`Provider #${row.id} test OK, ${result.modelCount || 0} models, ${result.responseMs || 0}ms`);
+    await refreshWith();
+  }
+
+  async function syncProvider(row) {
+    const result = await api(`/api/admin/providers/${row.id}/sync-models`, { method: 'POST' });
+    setMessage(`Provider #${row.id} synced ${result.syncedCount || 0} models`);
+    await refreshWith();
+  }
+
+  async function updateWithdraw(row, payload) {
+    await api(`/api/admin/withdraw-orders/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+    setDrawer(null);
+    setMessage(`Withdraw #${row.id} updated`);
+    await refreshWith();
+  }
+
+  async function createCoupon(payload) {
+    await api('/api/admin/coupons', { method: 'POST', body: JSON.stringify(payload) });
+    setDrawer(null);
+    setMessage('Coupon created');
+    await refreshWith({ page: 1 });
+  }
+
+  async function updateCoupon(row, payload) {
+    await api(`/api/admin/coupons/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+    setDrawer(null);
+    setMessage(`Coupon #${row.id} updated`);
+    await refreshWith();
+  }
+
+  async function reviewWorkshopReport(row, payload) {
+    await api(`/api/admin/workshop-reports/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+    setDrawer(null);
+    setMessage(`Report #${row.id} reviewed`);
+    await refreshWith();
+  }
+
   async function updateProviderModel(row, payload) {
     await api(`/api/admin/provider-models/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
     setDrawer(null);
@@ -404,6 +518,8 @@ function App() {
             refreshWith={refreshWith}
             setDrawer={setDrawer}
             confirmOrder={confirmOrder}
+            testProvider={testProvider}
+            syncProvider={syncProvider}
           />
         )}
       </section>
@@ -414,7 +530,11 @@ function App() {
       {drawer?.type === 'model' && <ModelDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateModel(drawer.row, payload)} />}
       {drawer?.type === 'createProvider' && <ProviderDrawer title="新增 Provider" onClose={() => setDrawer(null)} onSubmit={createProvider} />}
       {drawer?.type === 'provider' && <ProviderDrawer title={`编辑 Provider #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProvider(drawer.row, payload)} />}
-      {drawer?.type === 'providerModel' && <ProviderModelDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProviderModel(drawer.row, payload)} />}
+      {drawer?.type === 'providerModel' && <ProviderModelDrawerV2 row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProviderModel(drawer.row, payload)} />}
+      {drawer?.type === 'withdraw' && <WithdrawDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateWithdraw(drawer.row, payload)} />}
+      {drawer?.type === 'createCoupon' && <CouponDrawer title="Create coupon" onClose={() => setDrawer(null)} onSubmit={createCoupon} />}
+      {drawer?.type === 'coupon' && <CouponDrawer title={`Edit coupon #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateCoupon(drawer.row, payload)} />}
+      {drawer?.type === 'workshopReport' && <WorkshopReportDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => reviewWorkshopReport(drawer.row, payload)} />}
       {drawer?.type === 'setting' && <SettingDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(value) => updateSetting(drawer.row, value)} />}
     </main>
   );
@@ -440,7 +560,7 @@ function Overview({ metrics, overview, setActive }) {
   );
 }
 
-function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder }) {
+function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, testProvider, syncProvider }) {
   const columns = config.columns;
   const rows = pageState.items || [];
 
@@ -452,6 +572,7 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
           <p>{config.description}</p>
         </div>
         <div className="resource-actions">
+          {section === 'coupons' && <button className="primary" onClick={() => setDrawer({ type: 'createCoupon' })}><Plus size={15} /> Create coupon</button>}
           {section === 'users' && <button className="primary" onClick={() => setDrawer({ type: 'createUser' })}><Plus size={15} /> 新增用户</button>}
           {section === 'providers' && <button className="primary" onClick={() => setDrawer({ type: 'createProvider' })}><Plus size={15} /> 新增 Provider</button>}
           <button onClick={() => refreshWith()}><RefreshCw size={15} /> 刷新</button>
@@ -498,7 +619,7 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
               <div className="tr" key={row.id || row.setting_key} style={{ '--cols': columns.length + 1 }}>
                 {columns.map((key) => <span key={key} title={formatValue(key, row[key])}>{formatValue(key, row[key])}</span>)}
                 <span className="row-actions">
-                  <RowActions section={section} row={row} setDrawer={setDrawer} confirmOrder={confirmOrder} />
+                  <RowActions section={section} row={row} setDrawer={setDrawer} confirmOrder={confirmOrder} testProvider={testProvider} syncProvider={syncProvider} />
                 </span>
               </div>
             ))}
@@ -510,7 +631,19 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
   );
 }
 
-function RowActions({ section, row, setDrawer, confirmOrder }) {
+function RowActions({ section, row, setDrawer, confirmOrder, testProvider, syncProvider }) {
+  if (section === 'providers') {
+    return (
+      <>
+        <button onClick={() => testProvider(row)}><Activity size={14} /> Test</button>
+        <button onClick={() => syncProvider(row)}><RefreshCw size={14} /> Sync</button>
+        <button onClick={() => setDrawer({ type: 'provider', row })}><Pencil size={14} /> Edit</button>
+      </>
+    );
+  }
+  if (section === 'withdraw-orders') return <button onClick={() => setDrawer({ type: 'withdraw', row })}><Pencil size={14} /> Review</button>;
+  if (section === 'coupons') return <button onClick={() => setDrawer({ type: 'coupon', row })}><Pencil size={14} /> Edit</button>;
+  if (section === 'workshop-reports') return <button onClick={() => setDrawer({ type: 'workshopReport', row })}><ShieldCheck size={14} /> Review</button>;
   if (section === 'users') {
     return (
       <>
@@ -747,6 +880,139 @@ function ProviderModelDrawer({ row, onClose, onSubmit }) {
         {['available', 'mapped', 'disabled'].map((item) => <option key={item} value={item}>{item}</option>)}
       </select></label>
       <textarea className="json-editor" readOnly value={compact(row.raw_json)} />
+    </Drawer>
+  );
+}
+
+function ProviderModelDrawerV2({ row, onClose, onSubmit }) {
+  const [form, setForm] = useState({
+    status: row.status || 'available',
+    modelKey: `${row.provider_key}.${row.upstream_model_name}`.replace(/[^a-z0-9._-]/gi, '-'),
+    name: row.upstream_model_name || '',
+    nodeType: 'text_to_text',
+    capabilityKey: 'text.dialogue',
+    priceCents: 0,
+    latencyMs: 1000,
+    schema: '{}'
+  });
+  const [error, setError] = useState('');
+
+  function submit() {
+    setError('');
+    try {
+      onSubmit({
+        ...form,
+        priceCents: Number(form.priceCents || 0),
+        latencyMs: Number(form.latencyMs || 0),
+        schema: JSON.parse(form.schema || '{}')
+      });
+    } catch {
+      setError('Schema JSON is invalid');
+    }
+  }
+
+  return (
+    <Drawer
+      title={`Map provider model #${row.id}`}
+      onClose={onClose}
+      footer={<><button onClick={onClose}>Cancel</button><button className="primary" onClick={submit}>Save mapping</button></>}
+    >
+      <div className="subject-card">
+        <strong>{row.upstream_model_name}</strong>
+        <span>{row.provider_key}</span>
+      </div>
+      <label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+        {['available', 'mapped', 'disabled'].map((item) => <option key={item} value={item}>{item}</option>)}
+      </select></label>
+      <label>Model key<input value={form.modelKey} onChange={(event) => setForm({ ...form, modelKey: event.target.value })} /></label>
+      <label>Name<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
+      <label>Node type<select value={form.nodeType} onChange={(event) => setForm({ ...form, nodeType: event.target.value })}>
+        {['text_to_text', 'image_to_text', 'text_to_image', 'text_to_video', 'image_to_video'].map((item) => <option key={item} value={item}>{item}</option>)}
+      </select></label>
+      <label>Capability key<input value={form.capabilityKey} onChange={(event) => setForm({ ...form, capabilityKey: event.target.value })} /></label>
+      <label>Price cents<input type="number" value={form.priceCents} onChange={(event) => setForm({ ...form, priceCents: event.target.value })} /></label>
+      <label>Latency ms<input type="number" value={form.latencyMs} onChange={(event) => setForm({ ...form, latencyMs: event.target.value })} /></label>
+      <label>Schema JSON<textarea value={form.schema} onChange={(event) => setForm({ ...form, schema: event.target.value })} /></label>
+      <textarea className="json-editor" readOnly value={compact(row.raw_json)} />
+      {error && <div className="notice">{error}</div>}
+    </Drawer>
+  );
+}
+
+function WithdrawDrawer({ row, onClose, onSubmit }) {
+  const [form, setForm] = useState({ status: row.status === 'pending' ? 'approved' : row.status, rejectReason: '' });
+  return (
+    <Drawer
+      title={`Withdraw #${row.id}`}
+      onClose={onClose}
+      footer={<><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => onSubmit(form)}>Save</button></>}
+    >
+      <div className="subject-card">
+        <strong>{money(row.amount_cents)}</strong>
+        <span>{row.channel} / {row.account_no_masked}</span>
+      </div>
+      <label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+        {['approved', 'paid', 'rejected', 'cancelled'].map((item) => <option key={item} value={item}>{item}</option>)}
+      </select></label>
+      <label>Reject reason<textarea value={form.rejectReason} onChange={(event) => setForm({ ...form, rejectReason: event.target.value })} /></label>
+    </Drawer>
+  );
+}
+
+function CouponDrawer({ title, row, onClose, onSubmit }) {
+  const [form, setForm] = useState({
+    code: row?.code || '',
+    title: row?.title || '',
+    amountCents: row?.amount_cents || 100,
+    maxRedemptions: row?.max_redemptions || 1,
+    status: row?.status || 'active',
+    expiresAt: row?.expires_at || ''
+  });
+  const payload = () => ({
+    ...(row ? {} : { code: form.code.trim() }),
+    title: form.title.trim(),
+    amountCents: Number(form.amountCents || 0),
+    maxRedemptions: Number(form.maxRedemptions || 1),
+    status: form.status,
+    expiresAt: form.expiresAt || null
+  });
+  return (
+    <Drawer
+      title={title}
+      onClose={onClose}
+      footer={<><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => onSubmit(payload())}>Save coupon</button></>}
+    >
+      {!row && <label>Code<input value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} /></label>}
+      <label>Title<input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} /></label>
+      <label>Amount cents<input type="number" value={form.amountCents} onChange={(event) => setForm({ ...form, amountCents: event.target.value })} /></label>
+      <label>Max redemptions<input type="number" value={form.maxRedemptions} onChange={(event) => setForm({ ...form, maxRedemptions: event.target.value })} /></label>
+      <label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+        {['active', 'disabled', 'expired'].map((item) => <option key={item} value={item}>{item}</option>)}
+      </select></label>
+      <label>Expires at<input value={form.expiresAt || ''} placeholder="2026-12-31 23:59:59" onChange={(event) => setForm({ ...form, expiresAt: event.target.value })} /></label>
+    </Drawer>
+  );
+}
+
+function WorkshopReportDrawer({ row, onClose, onSubmit }) {
+  const [form, setForm] = useState({ status: 'accepted', itemAction: 'hidden', adminNote: '' });
+  return (
+    <Drawer
+      title={`Workshop report #${row.id}`}
+      onClose={onClose}
+      footer={<><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => onSubmit(form)}>Save review</button></>}
+    >
+      <div className="subject-card">
+        <strong>{row.reason}</strong>
+        <span>item #{row.workshop_item_id} / reporter #{row.reporter_user_id}</span>
+      </div>
+      <label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+        {['accepted', 'rejected'].map((item) => <option key={item} value={item}>{item}</option>)}
+      </select></label>
+      <label>Item action<select value={form.itemAction} onChange={(event) => setForm({ ...form, itemAction: event.target.value })}>
+        {['none', 'hidden', 'removed'].map((item) => <option key={item} value={item}>{item}</option>)}
+      </select></label>
+      <label>Admin note<textarea value={form.adminNote} onChange={(event) => setForm({ ...form, adminNote: event.target.value })} /></label>
     </Drawer>
   );
 }
