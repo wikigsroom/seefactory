@@ -1,19 +1,19 @@
 # seeFactory Backend
 
-seeFactory 后端服务，基于 Express + MySQL 实现。它为官网、Dashboard、Admin、Taro H5/小程序提供统一 API，负责用户体系、钱包账单、模型调度、workflow、创意工坊、任务记录、资产和后台管理。
+seeFactory Backend 是平台统一 API 服务，基于 Express + MySQL 实现。它为官网、用户 Dashboard、Admin 后台、Taro H5/小程序提供用户体系、钱包账单、模型调度、workflow、创意工坊、任务记录、资产库和后台管理能力。
 
 ## 功能范围
 
-- 用户注册、登录、JWT 鉴权和资料维护。
-- 管理员 bootstrap 和后台权限控制。
-- 钱包余额、充值订单、流水和模型扣费。
-- 模型能力管理和模型测试调用。
-- 组件定义和 workflow graph 校验。
-- Workflow 草稿保存、校验、运行、发布和单文件导出。
-- 创意工坊样例浏览、运行和克隆。
-- 任务记录、任务事件和任务取消。
-- 资产库和外部 URL 资产登记。
-- Admin 概览、用户管理、模型管理、订单确认、系统设置和资源列表分页。
+- 用户注册、登录、JWT 鉴权、资料维护和密码更新。
+- 管理员 bootstrap 与后台权限控制。
+- 钱包余额、充值订单、余额流水和模型扣费。
+- 模型能力管理、模型测试调用和价格估算。
+- 组件定义初始化与 workflow graph 校验。
+- Workflow 草稿保存、校验、运行、测试运行、发布和单文件导出。
+- 创意工坊公开样例浏览、运行和克隆。
+- 任务记录、任务事件、任务取消和输出资产关联。
+- 资产库与外部 URL 资产登记。
+- Admin 总览、用户管理、模型管理、订单确认、系统设置和资源列表分页。
 
 ## 技术栈
 
@@ -24,6 +24,7 @@ seeFactory 后端服务，基于 Express + MySQL 实现。它为官网、Dashboa
 - zod
 - bcryptjs
 - jsonwebtoken
+- nanoid
 - sharp
 - adm-zip
 
@@ -33,9 +34,9 @@ seeFactory 后端服务，基于 Express + MySQL 实现。它为官网、Dashboa
 .
 ├── src/
 │   └── server.js
-├── tests/
 ├── package.json
-└── .gitignore
+├── .gitignore
+└── README.md
 ```
 
 ## 环境变量
@@ -47,10 +48,10 @@ seeFactory 后端服务，基于 Express + MySQL 实现。它为官网、Dashboa
 | `STORAGE_ROOT` | `../storage` | 资产、导出文件等本地存储根目录。 |
 | `MYSQL_HOST` | `127.0.0.1` | MySQL 主机。 |
 | `MYSQL_PORT` | `3306` | MySQL 端口。 |
-| `MYSQL_DATABASE` | `seefactory` | 数据库名。 |
+| `MYSQL_DATABASE` | `seefactory` | 数据库名称。 |
 | `MYSQL_USER` | `seefactory` | 数据库用户名。 |
 | `MYSQL_PASSWORD` | `seeFactoryPass!` | 数据库密码，生产环境必须覆盖。 |
-| `BOOTSTRAP_ADMIN_EMAIL` | 空 | 启动时自动创建/更新管理员账号。 |
+| `BOOTSTRAP_ADMIN_EMAIL` | 空 | 启动时自动创建或更新管理员账号。 |
 | `BOOTSTRAP_ADMIN_PASSWORD` | 空 | 管理员初始密码。 |
 | `BOOTSTRAP_ADMIN_NAME` | `seeFactory Admin` | 管理员显示名。 |
 
@@ -58,6 +59,12 @@ seeFactory 后端服务，基于 Express + MySQL 实现。它为官网、Dashboa
 
 ```bash
 npm install
+```
+
+如果在 seeFactory 多端 workspace 根目录安装，也可以使用：
+
+```bash
+npm install --workspace @seefactory/api
 ```
 
 ## 本地启动
@@ -155,6 +162,7 @@ curl http://localhost:18080/health
 - `GET /api/models/capabilities`
 - `POST /api/models/test`
 - `GET /api/components`
+- `POST /api/billing/estimate`
 
 ### Workflow
 
@@ -205,7 +213,7 @@ Workflow graph 必须包含：
 - `edges`
 - `runtime`
 
-节点必须包含合法 `type`，且 `type` 需要存在于组件定义中。推荐同时保留：
+节点必须包含合法 `type`，并且 `type` 必须存在于组件定义中。建议同时保留：
 
 - `type`
 - `componentKey`
@@ -242,13 +250,11 @@ super_admin
 
 如果没有管理员账号，请使用 bootstrap 环境变量创建。
 
-### workflow 保存失败
+### Workflow 保存失败
 
 检查 graph 节点是否包含合法 `type`，并确认 `/api/components` 返回的组件定义中存在该类型。
 
-## 代码提交
-
-当前仓库远端：
+## 远端仓库
 
 ```text
 git@github.com:seeFactory/backend.git
