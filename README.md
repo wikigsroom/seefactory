@@ -7,13 +7,15 @@ seeFactory Backend 是平台统一 API 服务，基于 Express + MySQL 实现。
 - 用户注册、登录、JWT 鉴权、资料维护和密码更新。
 - 管理员 bootstrap 与后台权限控制。
 - 钱包余额、充值订单、余额流水和模型扣费。
-- 模型能力管理、模型测试调用和价格估算。
-- 组件定义初始化与 workflow graph 校验。
+- Provider 体系：以 QuantumNous/new-api 兼容接口为基准维护上游 Provider、原始模型清单和平台模型映射。
+- 模型能力管理、模型测试调用、操练场调度和价格估算。
+- 组件定义初始化与 workflow graph 校验，基础节点覆盖文生文、图生文、文生图、文生视频、图生视频。
 - Workflow 草稿保存、校验、运行、测试运行、发布和单文件导出。
+- 操练场：服务端保存 session/message/run，支持对话、生图、生视频、多模态、图生视频和真实账单流水。
 - 创意工坊公开样例浏览、运行和克隆。
 - 任务记录、任务事件、任务取消和输出资产关联。
 - 资产库与外部 URL 资产登记。
-- Admin 总览、用户管理、模型管理、订单确认、系统设置和资源列表分页。
+- Admin 总览、用户管理、Provider 管理、模型管理、操练场审计、订单确认、系统设置和资源列表分页。
 
 ## 技术栈
 
@@ -133,7 +135,9 @@ curl http://localhost:18080/health
 ```json
 {
   "ok": true,
-  "service": "seeFactory-api"
+  "service": "seeFactory-api",
+  "fakeDataAllowed": false,
+  "runtime": "local-real-runtime"
 }
 ```
 
@@ -159,10 +163,29 @@ curl http://localhost:18080/health
 
 ### 模型与组件
 
+- `GET /api/admin/providers`
+- `POST /api/admin/providers`
+- `PATCH /api/admin/providers/:id`
+- `GET /api/admin/provider-models`
+- `PATCH /api/admin/provider-models/:id`
 - `GET /api/models/capabilities`
 - `POST /api/models/test`
 - `GET /api/components`
 - `POST /api/billing/estimate`
+
+### 操练场
+
+- `GET /api/playground/sessions`
+- `POST /api/playground/sessions`
+- `PATCH /api/playground/sessions/:id`
+- `DELETE /api/playground/sessions/:id`
+- `GET /api/playground/sessions/:id/messages`
+- `POST /api/playground/sessions/:id/messages`
+- `POST /api/playground/sessions/:id/run`
+- `POST /api/playground/sessions/:id/stop`
+- `POST /api/playground/sessions/:id/rerun-message`
+- `GET /api/playground/runs/:id`
+- `GET /api/admin/playground/stats`
 
 ### Workflow
 
@@ -199,6 +222,9 @@ curl http://localhost:18080/health
 - `POST /api/admin/users`
 - `PATCH /api/admin/users/:id`
 - `POST /api/admin/users/:id/balance`
+- `POST /api/admin/providers`
+- `PATCH /api/admin/providers/:id`
+- `PATCH /api/admin/provider-models/:id`
 - `PATCH /api/admin/models/:id`
 - `PATCH /api/admin/settings/:key`
 - `GET /api/admin/<resource>`
@@ -213,7 +239,20 @@ Workflow graph 必须包含：
 - `edges`
 - `runtime`
 
-节点必须包含合法 `type`，并且 `type` 必须存在于组件定义中。建议同时保留：
+节点必须包含合法 `type`，并且 `type` 必须存在于组件定义中。新建 workflow 推荐使用以下基础节点：
+
+| 节点 | 能力 |
+| --- | --- |
+| `input.text` | 文本输入 |
+| `input.asset` | 图片/视频资产输入 |
+| `text.dialogue` | 文生文 |
+| `vision.describe` | 图生文/多模态理解 |
+| `image.poster.render` | 文生图 |
+| `video.storyboard.generate` | 文生视频 |
+| `video.image.animate` | 图生视频 |
+| `asset.output` | 资产输出 |
+
+历史 workflow 中的 `image.resize` 会被运行器兼容执行，但不再作为新建链路的默认基础节点。建议同时保留：
 
 - `type`
 - `componentKey`
@@ -228,6 +267,22 @@ Workflow graph 必须包含：
 - 生产环境必须设置 `JWT_SECRET` 和真实 MySQL 密码。
 - 推荐使用容器或进程管理器守护服务。
 - 不建议直接使用 80/443 作为 API 服务端口；平台约定外部端口为 `18280`。
+
+## 验证
+
+```bash
+node --check src/server.js
+```
+
+完整接口 smoke 需要先启动 MySQL 和 API：
+
+```bash
+cd ..
+docker compose up -d mysql api
+npm run test:server
+```
+
+本地未启动 Docker daemon 或 18280 API 时，`test:server` 会因连接失败退出。
 
 ## 常见问题
 

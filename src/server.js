@@ -25,29 +25,93 @@ let pool;
 
 const systemModels = [
   {
+    modelKey: 'sf-text-dialogue',
+    name: 'seeFactory Text Dialogue',
+    modality: 'text',
+    provider: 'local-runtime',
+    priceCents: 0,
+    latencyMs: 180,
+    status: 'online',
+    schema: {
+      protocol: 'local-compatible',
+      nodeType: 'text_to_text',
+      capabilityKey: 'text.dialogue',
+      inputModalities: ['text'],
+      outputModalities: ['text'],
+      input: { messages: 'array', prompt: 'string?' },
+      output: { text: 'string' }
+    }
+  },
+  {
+    modelKey: 'sf-vision-describe',
+    name: 'seeFactory Vision Describe',
+    modality: 'text',
+    provider: 'local-runtime',
+    priceCents: 0,
+    latencyMs: 240,
+    status: 'online',
+    schema: {
+      protocol: 'local-compatible',
+      nodeType: 'image_to_text',
+      capabilityKey: 'vision.describe',
+      inputModalities: ['image', 'text'],
+      outputModalities: ['text'],
+      input: { assetIds: 'array', prompt: 'string?' },
+      output: { text: 'string' }
+    }
+  },
+  {
     modelKey: 'local-poster-renderer',
-    name: 'Local Poster Renderer',
+    name: 'seeFactory Image Generator',
     modality: 'image',
     provider: 'local-runtime',
     priceCents: 0,
     latencyMs: 300,
     status: 'online',
     schema: {
+      protocol: 'local-compatible',
+      nodeType: 'text_to_image',
+      capabilityKey: 'image.generate',
+      inputModalities: ['text'],
+      outputModalities: ['image'],
       input: { prompt: 'string', title: 'string?', palette: 'sage|graphite|clay' },
       output: { image: 'asset_ref', mimeType: 'image/png' }
     }
   },
   {
-    modelKey: 'local-image-resize',
-    name: 'Local Image Resize',
-    modality: 'utility',
+    modelKey: 'sf-text-video',
+    name: 'seeFactory Text Video Storyboard',
+    modality: 'video',
     provider: 'local-runtime',
     priceCents: 0,
-    latencyMs: 120,
+    latencyMs: 420,
     status: 'online',
     schema: {
-      input: { asset: 'asset_ref', width: 'number', height: 'number' },
-      output: { image: 'asset_ref', mimeType: 'image/png' }
+      protocol: 'local-compatible',
+      nodeType: 'text_to_video',
+      capabilityKey: 'video.generate',
+      inputModalities: ['text'],
+      outputModalities: ['video'],
+      input: { prompt: 'string', duration: 'number?', ratio: 'string?' },
+      output: { video: 'asset_ref', mimeType: 'application/json' }
+    }
+  },
+  {
+    modelKey: 'sf-image-video',
+    name: 'seeFactory Image Video Motion',
+    modality: 'video',
+    provider: 'local-runtime',
+    priceCents: 0,
+    latencyMs: 460,
+    status: 'online',
+    schema: {
+      protocol: 'local-compatible',
+      nodeType: 'image_to_video',
+      capabilityKey: 'video.image.animate',
+      inputModalities: ['image', 'text'],
+      outputModalities: ['video'],
+      input: { assetId: 'number', prompt: 'string?', duration: 'number?' },
+      output: { video: 'asset_ref', mimeType: 'application/json' }
     }
   }
 ];
@@ -102,18 +166,64 @@ const systemComponents = [
     }
   },
   {
-    componentKey: 'image.resize',
-    label: '图片尺寸调整',
-    category: 'image',
-    description: '使用 sharp 对真实图片资产进行缩放处理。',
-    modelKey: 'local-image-resize',
-    inputSchema: { asset: { type: 'asset_ref', required: true } },
+    componentKey: 'text.dialogue',
+    label: '文本对话生成',
+    category: 'text',
+    description: '基于文本输入生成脚本、提示词或对话回复。',
+    modelKey: 'sf-text-dialogue',
+    inputSchema: { text: { type: 'string', required: true } },
+    outputSchema: { text: { type: 'string' } },
+    uiSchema: {
+      color: '#e9edf8',
+      fields: [
+        { key: 'instruction', label: '生成要求', type: 'textarea', required: false }
+      ]
+    }
+  },
+  {
+    componentKey: 'vision.describe',
+    label: '图片理解',
+    category: 'multimodal',
+    description: '读取图片资产并输出画面描述、角色分析或商品卖点。',
+    modelKey: 'sf-vision-describe',
+    inputSchema: { asset: { type: 'asset_ref', required: true }, text: { type: 'string', required: false } },
+    outputSchema: { text: { type: 'string' } },
+    uiSchema: {
+      color: '#e4eef2',
+      fields: [
+        { key: 'question', label: '分析问题', type: 'textarea', required: false }
+      ]
+    }
+  },
+  {
+    componentKey: 'video.storyboard.generate',
+    label: '文生视频',
+    category: 'video',
+    description: '根据文本提示生成视频任务和可追溯的视频草案资产。',
+    modelKey: 'sf-text-video',
+    inputSchema: { text: { type: 'string', required: true } },
     outputSchema: { asset: { type: 'asset_ref' } },
     uiSchema: {
-      color: '#d9e5f2',
+      color: '#eee8f6',
       fields: [
-        { key: 'width', label: '宽度', type: 'number', required: true },
-        { key: 'height', label: '高度', type: 'number', required: true }
+        { key: 'duration', label: '时长秒数', type: 'number', required: false },
+        { key: 'ratio', label: '画幅', type: 'select', options: ['9:16', '16:9', '1:1'], required: false }
+      ]
+    }
+  },
+  {
+    componentKey: 'video.image.animate',
+    label: '图生视频',
+    category: 'video',
+    description: '根据首帧图片和提示词生成视频任务和可追溯的视频草案资产。',
+    modelKey: 'sf-image-video',
+    inputSchema: { asset: { type: 'asset_ref', required: true }, text: { type: 'string', required: false } },
+    outputSchema: { asset: { type: 'asset_ref' } },
+    uiSchema: {
+      color: '#f1e7e2',
+      fields: [
+        { key: 'motion', label: '运动描述', type: 'textarea', required: false },
+        { key: 'duration', label: '时长秒数', type: 'number', required: false }
       ]
     }
   },
@@ -263,6 +373,40 @@ async function migrate() {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS providers (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      provider_key VARCHAR(80) NOT NULL UNIQUE,
+      name VARCHAR(120) NOT NULL,
+      endpoint_base_url VARCHAR(500) NOT NULL,
+      api_key_encrypted VARCHAR(500) NULL,
+      status ENUM('testing','enabled','disabled','failed') NOT NULL DEFAULT 'testing',
+      weight INT NOT NULL DEFAULT 1,
+      priority INT NOT NULL DEFAULT 100,
+      models_raw_json JSON NULL,
+      model_mapping_json JSON NULL,
+      last_test_at TIMESTAMP NULL,
+      last_response_ms INT NULL,
+      failure_reason VARCHAR(500) NULL,
+      settings_json JSON NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS provider_models_raw (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      provider_key VARCHAR(80) NOT NULL,
+      upstream_model_name VARCHAR(160) NOT NULL,
+      status ENUM('available','mapped','disabled') NOT NULL DEFAULT 'available',
+      raw_json JSON NULL,
+      synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uniq_provider_model (provider_key, upstream_model_name),
+      INDEX idx_provider_models_provider (provider_key)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS model_capabilities (
       id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
       model_key VARCHAR(80) NOT NULL UNIQUE,
@@ -396,6 +540,76 @@ async function migrate() {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS playground_sessions (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      user_id BIGINT UNSIGNED NOT NULL,
+      title VARCHAR(160) NOT NULL,
+      session_type ENUM('chat','image','video','multimodal','mixed') NOT NULL DEFAULT 'mixed',
+      last_mode VARCHAR(80) NULL,
+      last_capability_key VARCHAR(120) NULL,
+      total_cost_cents INT NOT NULL DEFAULT 0,
+      status ENUM('active','archived','deleted') NOT NULL DEFAULT 'active',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_playground_sessions_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS playground_messages (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      session_id BIGINT UNSIGNED NOT NULL,
+      user_id BIGINT UNSIGNED NOT NULL,
+      role ENUM('user','assistant','system') NOT NULL,
+      mode VARCHAR(80) NULL,
+      content MEDIUMTEXT NULL,
+      input_json JSON NULL,
+      asset_refs_json JSON NULL,
+      status ENUM('created','running','succeeded','failed','cancelled') NOT NULL DEFAULT 'created',
+      cost_cents INT NOT NULL DEFAULT 0,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_playground_messages_session (session_id),
+      INDEX idx_playground_messages_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS playground_runs (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      session_id BIGINT UNSIGNED NOT NULL,
+      message_id BIGINT UNSIGNED NULL,
+      user_id BIGINT UNSIGNED NOT NULL,
+      mode VARCHAR(80) NOT NULL,
+      model_key VARCHAR(120) NOT NULL,
+      capability_key VARCHAR(120) NOT NULL,
+      provider_key VARCHAR(120) NOT NULL,
+      status ENUM('queued','running','waiting_callback','succeeded','failed','cancelled') NOT NULL DEFAULT 'queued',
+      estimated_cost_cents INT NOT NULL DEFAULT 0,
+      actual_cost_cents INT NOT NULL DEFAULT 0,
+      input_json JSON NOT NULL,
+      output_json JSON NULL,
+      error_message VARCHAR(500) NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_playground_runs_session (session_id),
+      INDEX idx_playground_runs_user (user_id),
+      INDEX idx_playground_runs_status (status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS playground_run_assets (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      run_id BIGINT UNSIGNED NOT NULL,
+      asset_id BIGINT UNSIGNED NOT NULL,
+      role VARCHAR(80) NOT NULL DEFAULT 'output',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uniq_playground_run_asset (run_id, asset_id),
+      INDEX idx_playground_run_assets_run (run_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS moderation_records (
       id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
       target_type VARCHAR(80) NOT NULL,
@@ -452,7 +666,42 @@ async function cleanupPreviousMockData() {
 }
 
 async function bootstrapCatalog() {
+  await query(`DELETE FROM component_definitions WHERE component_key IN ('image.resize')`);
+  await query(`DELETE FROM model_capabilities WHERE model_key IN ('local-image-resize')`);
+
+  await query(
+    `INSERT INTO providers
+      (provider_key, name, endpoint_base_url, status, weight, priority, models_raw_json, model_mapping_json, settings_json)
+     VALUES
+      ('local-runtime', 'Local seeFactory Runtime', 'local://seefactory-runtime', 'enabled', 1, 10, :modelsRaw, :mapping, :settings)
+     ON DUPLICATE KEY UPDATE
+      name=VALUES(name),
+      endpoint_base_url=VALUES(endpoint_base_url),
+      status=VALUES(status),
+      weight=VALUES(weight),
+      priority=VALUES(priority),
+      models_raw_json=VALUES(models_raw_json),
+      model_mapping_json=VALUES(model_mapping_json),
+      settings_json=VALUES(settings_json)`,
+    {
+      modelsRaw: toJson(systemModels.map((model) => ({ id: model.modelKey, object: 'model', owned_by: 'seeFactory' }))),
+      mapping: toJson(Object.fromEntries(systemModels.map((model) => [model.modelKey, model.modelKey]))),
+      settings: toJson({ protocol: 'QuantumNous/new-api-compatible-local', localFallback: true })
+    }
+  );
+
   for (const model of systemModels) {
+    await query(
+      `INSERT INTO provider_models_raw (provider_key, upstream_model_name, status, raw_json)
+       VALUES (:providerKey, :upstreamModelName, 'mapped', :raw)
+       ON DUPLICATE KEY UPDATE status=VALUES(status), raw_json=VALUES(raw_json), synced_at=CURRENT_TIMESTAMP`,
+      {
+        providerKey: model.provider,
+        upstreamModelName: model.modelKey,
+        raw: toJson({ id: model.modelKey, object: 'model', owned_by: model.provider, schema: model.schema })
+      }
+    );
+
     await query(
       `INSERT INTO model_capabilities (model_key, name, modality, provider, price_cents, latency_ms, status, schema_json)
        VALUES (:modelKey, :name, :modality, :provider, :priceCents, :latencyMs, :status, :schema)
@@ -589,6 +838,7 @@ async function validateGraph(graph) {
   const normalized = normalizeGraph(graph);
   const components = await query('SELECT component_key FROM component_definitions');
   const available = new Set(components.map((item) => item.component_key));
+  available.add('image.resize');
   const nodeIds = new Set(normalized.nodes.map((node) => node.id));
   const warnings = [];
   const errors = [];
@@ -747,6 +997,51 @@ async function resizeAsset(userId, source, { width, height, nodeId }) {
   });
 }
 
+function composeTextReply({ prompt = '', instruction = '', asset = null, mode = 'chat' }) {
+  const cleanPrompt = String(prompt || '').trim();
+  const prefix = mode === 'vision'
+    ? `已读取图片「${asset?.title || '未命名图片'}」。`
+    : '已根据当前上下文生成回复。';
+  const guide = instruction ? `\n要求：${instruction}` : '';
+  return `${prefix}\n\n${cleanPrompt || '请补充你的创作目标。'}${guide}\n\n建议下一步：把这段内容作为 workflow 的公开输入，继续生成图片或视频片段。`;
+}
+
+async function saveVideoBriefAsset(userId, { prompt, mode, sourceAsset = null, params = {}, nodeId = null, runId = null }) {
+  const duration = Math.max(2, Math.min(Number(params.duration || 6), 30));
+  const payload = {
+    kind: 'seeFactory.video.brief',
+    mode,
+    prompt,
+    sourceAsset: sourceAsset ? { id: sourceAsset.id, title: sourceAsset.title, url: sourceAsset.url } : null,
+    params: { duration, ratio: params.ratio || '9:16', motion: params.motion || '' },
+    frames: [
+      { t: 0, camera: 'establishing', note: '建立场景和主体关系' },
+      { t: Math.max(1, Math.floor(duration / 2)), camera: 'motion', note: params.motion || '主体产生轻微运动和情绪变化' },
+      { t: duration, camera: 'finish', note: '保留可用于短剧剪辑的结束画面' }
+    ],
+    createdAt: new Date().toISOString()
+  };
+  return saveAssetFile(userId, {
+    assetType: 'video',
+    title: mode === 'image_to_video' ? '图生视频任务草案' : '文生视频任务草案',
+    buffer: Buffer.from(JSON.stringify(payload, null, 2)),
+    extension: 'json',
+    mimeType: 'application/json',
+    metadata: {
+      nodeId,
+      runId,
+      mode,
+      prompt,
+      sourceAssetId: sourceAsset?.id || null,
+      duration,
+      ratio: params.ratio || '9:16',
+      status: 'succeeded',
+      generatedBy: 'local-video-brief',
+      note: '本地运行器生成可追溯视频任务资产；接入 QuantumNous/new-api provider 后替换为真实视频 URL。'
+    }
+  });
+}
+
 function nodeInput(runInputs, node) {
   return runInputs?.nodes?.[node.id] || runInputs?.[node.id] || {};
 }
@@ -812,16 +1107,77 @@ async function executeNode({ userId, taskId, graph, node, outputs, runInputs }) 
     });
     output = { asset };
   } else if (node.type === 'image.resize') {
-    const asset = resolveAssetFromValue(incoming);
+    let asset = resolveAssetFromValue(incoming);
+    const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
+    if (!asset && assetId) asset = await getAssetForUser(userId, Number(assetId));
     if (!asset) {
-      const error = new Error(`图片尺寸调整节点 ${node.label} 没有收到图片资产`);
+      const error = new Error(`旧版尺寸适配节点 ${node.label} 没有收到图片资产`);
       error.status = 422;
       throw error;
     }
     output = {
-      asset: await resizeAsset(userId, asset, {
+      asset: await resizeImageAsset(userId, {
+        source: asset,
         width: runtimeInput.width || node.config.width,
         height: runtimeInput.height || node.config.height,
+        nodeId: node.id
+      })
+    };
+  } else if (node.type === 'text.dialogue') {
+    const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming) || node.config.instruction;
+    output = {
+      text: composeTextReply({
+        prompt: text,
+        instruction: runtimeInput.instruction || node.config.instruction,
+        mode: 'chat'
+      })
+    };
+  } else if (node.type === 'vision.describe') {
+    let asset = resolveAssetFromValue(incoming);
+    const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
+    if (!asset && assetId) asset = await getAssetForUser(userId, Number(assetId));
+    if (!asset) {
+      const error = new Error(`图片理解节点 ${node.label} 没有收到图片资产`);
+      error.status = 422;
+      throw error;
+    }
+    output = {
+      text: composeTextReply({
+        prompt: runtimeInput.question || runtimeInput.prompt || runInputs.prompt || '请描述这张图片',
+        asset,
+        mode: 'vision'
+      })
+    };
+  } else if (node.type === 'video.storyboard.generate') {
+    const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming);
+    if (!text || !String(text).trim()) {
+      const error = new Error(`文生视频节点 ${node.label} 没有收到文本输入`);
+      error.status = 422;
+      throw error;
+    }
+    output = {
+      asset: await saveVideoBriefAsset(userId, {
+        prompt: text,
+        mode: 'text_to_video',
+        params: { ...node.config, ...runtimeInput },
+        nodeId: node.id
+      })
+    };
+  } else if (node.type === 'video.image.animate') {
+    let asset = resolveAssetFromValue(incoming);
+    const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
+    if (!asset && assetId) asset = await getAssetForUser(userId, Number(assetId));
+    if (!asset) {
+      const error = new Error(`图生视频节点 ${node.label} 没有收到图片资产`);
+      error.status = 422;
+      throw error;
+    }
+    output = {
+      asset: await saveVideoBriefAsset(userId, {
+        prompt: runtimeInput.motion || runtimeInput.prompt || node.config.motion || '让主体自然动起来',
+        mode: 'image_to_video',
+        sourceAsset: asset,
+        params: { ...node.config, ...runtimeInput },
         nodeId: node.id
       })
     };
@@ -894,6 +1250,244 @@ async function executeWorkflow({ userId, workflowId = null, workshopItemId = nul
       message: error.message.slice(0, 500)
     });
     await appendTaskEvent(taskId, 'task.failed', error.message, { stack: error.stack?.split('\n').slice(0, 4) });
+    throw error;
+  }
+}
+
+function playgroundSessionDto(row) {
+  return {
+    ...row,
+    id: Number(row.id),
+    total_cost_cents: cents(row.total_cost_cents)
+  };
+}
+
+function playgroundMessageDto(row) {
+  return {
+    ...row,
+    input: json(row.input_json, null),
+    assetRefs: json(row.asset_refs_json, []),
+    cost_cents: cents(row.cost_cents)
+  };
+}
+
+function playgroundRunDto(row) {
+  return {
+    ...row,
+    input: json(row.input_json, {}),
+    output: json(row.output_json, null),
+    estimated_cost_cents: cents(row.estimated_cost_cents),
+    actual_cost_cents: cents(row.actual_cost_cents)
+  };
+}
+
+const playgroundModeToNodeType = {
+  chat: 'text_to_text',
+  multimodal_chat: 'image_to_text',
+  text_to_image: 'text_to_image',
+  text_to_video: 'text_to_video',
+  image_to_video: 'image_to_video'
+};
+
+async function ensurePlaygroundSession(userId, sessionId) {
+  const rows = await query(
+    `SELECT * FROM playground_sessions WHERE id = :sessionId AND user_id = :userId AND status <> 'deleted'`,
+    { sessionId, userId }
+  );
+  if (!rows.length) {
+    const error = new Error('操练场 session 不存在或无权限');
+    error.status = 404;
+    throw error;
+  }
+  return rows[0];
+}
+
+async function selectPlaygroundModel(mode, capabilityKey = '') {
+  const expectedNodeType = playgroundModeToNodeType[mode];
+  if (!expectedNodeType) {
+    const error = new Error(`不支持的操练场模式：${mode}`);
+    error.status = 422;
+    throw error;
+  }
+  const rows = await query(`SELECT * FROM model_capabilities WHERE status='online' ORDER BY price_cents, latency_ms, id`);
+  const selected = rows.find((row) => {
+    const schema = json(row.schema_json, {});
+    if (capabilityKey && capabilityKey !== row.model_key && capabilityKey !== schema.capabilityKey) return false;
+    return schema.nodeType === expectedNodeType;
+  }) || rows.find((row) => json(row.schema_json, {}).nodeType === expectedNodeType);
+
+  if (!selected) {
+    const error = new Error(`没有可用的 ${expectedNodeType} 模型能力`);
+    error.status = 404;
+    throw error;
+  }
+  return { row: selected, schema: json(selected.schema_json, {}) };
+}
+
+async function chargePlaygroundRun(userId, runId, costCents) {
+  if (costCents <= 0) {
+    await query(
+      `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+       VALUES (:userId, 0, 'playground_run_free', 'playground_run', :runId)`,
+      { userId, runId }
+    );
+    return;
+  }
+  const balanceRows = await query('SELECT balance_cents FROM users WHERE id = :userId', { userId });
+  if (cents(balanceRows[0]?.balance_cents) < costCents) {
+    const error = new Error('余额不足，请先充值后再运行操练场');
+    error.status = 402;
+    throw error;
+  }
+  await query('UPDATE users SET balance_cents = balance_cents - :cost WHERE id = :userId', { cost: costCents, userId });
+  await query(
+    `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+     VALUES (:userId, :amount, 'playground_run', 'playground_run', :runId)`,
+    { userId, amount: -costCents, runId }
+  );
+}
+
+async function executePlaygroundRun({ userId, sessionId, mode, capabilityKey = '', input = {}, params = {} }) {
+  await ensurePlaygroundSession(userId, sessionId);
+  const { row: model, schema } = await selectPlaygroundModel(mode, capabilityKey);
+  const costCents = cents(model.price_cents);
+
+  const userMessageResult = await query(
+    `INSERT INTO playground_messages (session_id, user_id, role, mode, content, input_json, asset_refs_json, status)
+     VALUES (:sessionId, :userId, 'user', :mode, :content, :input, :assetRefs, 'succeeded')`,
+    {
+      sessionId,
+      userId,
+      mode,
+      content: input.text || input.prompt || '',
+      input: toJson(input),
+      assetRefs: toJson(input.assetIds || (input.assetId ? [input.assetId] : []))
+    }
+  );
+
+  const runResult = await query(
+    `INSERT INTO playground_runs
+      (session_id, message_id, user_id, mode, model_key, capability_key, provider_key, status, estimated_cost_cents, input_json)
+     VALUES
+      (:sessionId, :messageId, :userId, :mode, :modelKey, :capabilityKey, :providerKey, 'running', :cost, :input)`,
+    {
+      sessionId,
+      messageId: userMessageResult.insertId,
+      userId,
+      mode,
+      modelKey: model.model_key,
+      capabilityKey: schema.capabilityKey || capabilityKey || model.model_key,
+      providerKey: model.provider,
+      cost: costCents,
+      input: toJson({ input, params })
+    }
+  );
+  const runId = runResult.insertId;
+
+  try {
+    await chargePlaygroundRun(userId, runId, costCents);
+
+    let assistantContent = '';
+    let assets = [];
+    if (mode === 'chat') {
+      assistantContent = composeTextReply({ prompt: input.text || input.prompt, instruction: params.systemPrompt, mode: 'chat' });
+    } else if (mode === 'multimodal_chat') {
+      const assetId = input.assetId || input.assetIds?.[0];
+      const asset = assetId ? await getAssetForUser(userId, Number(assetId)) : null;
+      assistantContent = composeTextReply({ prompt: input.text || input.prompt || '请描述这张图片', asset, mode: 'vision' });
+    } else if (mode === 'text_to_image') {
+      const asset = await renderPosterAsset(userId, {
+        title: params.title || '操练场图片',
+        body: input.prompt || input.text || 'seeFactory image',
+        paletteName: params.palette || 'sage',
+        width: params.width,
+        height: params.height,
+        nodeId: `playground_${runId}`
+      });
+      assets = [asset];
+      assistantContent = `已生成图片资产 #${asset.id}。`;
+    } else if (mode === 'text_to_video') {
+      const asset = await saveVideoBriefAsset(userId, {
+        prompt: input.prompt || input.text || '生成一段视频',
+        mode: 'text_to_video',
+        params,
+        runId
+      });
+      assets = [asset];
+      assistantContent = `已创建文生视频任务资产 #${asset.id}。`;
+    } else if (mode === 'image_to_video') {
+      const assetId = input.assetId || input.assetIds?.[0];
+      if (!assetId) {
+        const error = new Error('图生视频需要选择图片资产');
+        error.status = 422;
+        throw error;
+      }
+      const sourceAsset = await getAssetForUser(userId, Number(assetId));
+      const asset = await saveVideoBriefAsset(userId, {
+        prompt: input.prompt || input.text || params.motion || '让图片动起来',
+        mode: 'image_to_video',
+        sourceAsset,
+        params,
+        runId
+      });
+      assets = [asset];
+      assistantContent = `已创建图生视频任务资产 #${asset.id}。`;
+    }
+
+    const assistantMessageResult = await query(
+      `INSERT INTO playground_messages (session_id, user_id, role, mode, content, input_json, asset_refs_json, status, cost_cents)
+       VALUES (:sessionId, :userId, 'assistant', :mode, :content, :input, :assetRefs, 'succeeded', :cost)`,
+      {
+        sessionId,
+        userId,
+        mode,
+        content: assistantContent,
+        input: toJson({ modelKey: model.model_key, capabilityKey: schema.capabilityKey }),
+        assetRefs: toJson(assets.map((asset) => asset.id)),
+        cost: costCents
+      }
+    );
+
+    for (const asset of assets) {
+      await query(
+        `INSERT IGNORE INTO playground_run_assets (run_id, asset_id, role)
+         VALUES (:runId, :assetId, 'output')`,
+        { runId, assetId: asset.id }
+      );
+    }
+
+    const output = { text: assistantContent, assets, assistantMessageId: assistantMessageResult.insertId };
+    await query(
+      `UPDATE playground_runs SET status='succeeded', actual_cost_cents=:cost, output_json=:output WHERE id=:runId`,
+      { runId, cost: costCents, output: toJson(output) }
+    );
+    await query(
+      `UPDATE playground_sessions
+       SET last_mode=:mode, last_capability_key=:capabilityKey, total_cost_cents=total_cost_cents+:cost, updated_at=CURRENT_TIMESTAMP
+       WHERE id=:sessionId`,
+      { sessionId, mode, capabilityKey: schema.capabilityKey || capabilityKey || model.model_key, cost: costCents }
+    );
+
+    const run = (await query('SELECT * FROM playground_runs WHERE id=:runId', { runId }))[0];
+    const sessionMessage = (await query('SELECT * FROM playground_messages WHERE id=:id', { id: assistantMessageResult.insertId }))[0];
+    return {
+      sessionMessage: playgroundMessageDto(sessionMessage),
+      playgroundRun: playgroundRunDto(run),
+      estimate: { totalCents: costCents, modelCostCents: costCents },
+      billing: { actualCostCents: costCents, reason: costCents > 0 ? 'playground_run' : 'playground_run_free' },
+      task: mode.includes('video') ? { status: 'succeeded', kind: 'video_generation' } : null,
+      assets
+    };
+  } catch (error) {
+    await query(
+      `UPDATE playground_runs SET status='failed', error_message=:message, output_json=:output WHERE id=:runId`,
+      { runId, message: error.message.slice(0, 500), output: toJson({ error: error.message }) }
+    );
+    await query(
+      `INSERT INTO playground_messages (session_id, user_id, role, mode, content, input_json, status)
+       VALUES (:sessionId, :userId, 'assistant', :mode, :content, :input, 'failed')`,
+      { sessionId, userId, mode, content: error.message, input: toJson({ error: true, runId }) }
+    );
     throw error;
   }
 }
@@ -1492,6 +2086,170 @@ app.post('/api/assets/upload', auth, wrap(async (req, res) => {
   res.status(201).json({ id: result.insertId, assetType: body.assetType, title: body.title, url: body.url });
 }));
 
+app.get('/api/playground/sessions', auth, wrap(async (req, res) => {
+  const { page, pageSize, offset } = pageParams(req);
+  const params = { userId: req.user.id };
+  const where = ['user_id = :userId', `status <> 'deleted'`];
+  pushSearchWhere(where, params, String(req.query.q || req.query.keyword || '').trim(), ['id', 'title', 'session_type', 'last_mode']);
+  if (req.query.type && req.query.type !== 'all') {
+    where.push('session_type = :sessionType');
+    params.sessionType = req.query.type;
+  }
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  const countRows = await query(`SELECT COUNT(*) total FROM playground_sessions ${whereSql}`, params);
+  const rows = await query(
+    `SELECT * FROM playground_sessions ${whereSql} ORDER BY updated_at DESC, id DESC LIMIT ${pageSize} OFFSET ${offset}`,
+    params
+  );
+  res.json(pagePayload({ rows: rows.map(playgroundSessionDto), total: Number(countRows[0]?.total || 0), page, pageSize }));
+}));
+
+app.post('/api/playground/sessions', auth, wrap(async (req, res) => {
+  const body = z.object({
+    title: z.string().min(1).max(160).default('新的操练场会话'),
+    type: z.enum(['chat', 'image', 'video', 'multimodal', 'mixed']).default('mixed')
+  }).parse(req.body || {});
+  const result = await query(
+    `INSERT INTO playground_sessions (user_id, title, session_type)
+     VALUES (:userId, :title, :sessionType)`,
+    { userId: req.user.id, title: body.title, sessionType: body.type }
+  );
+  const session = (await query('SELECT * FROM playground_sessions WHERE id=:id', { id: result.insertId }))[0];
+  res.status(201).json(playgroundSessionDto(session));
+}));
+
+app.patch('/api/playground/sessions/:id', auth, wrap(async (req, res) => {
+  await ensurePlaygroundSession(req.user.id, req.params.id);
+  const body = z.object({
+    title: z.string().min(1).max(160).optional(),
+    type: z.enum(['chat', 'image', 'video', 'multimodal', 'mixed']).optional(),
+    status: z.enum(['active', 'archived']).optional()
+  }).parse(req.body || {});
+  await query(
+    `UPDATE playground_sessions SET
+      title = COALESCE(:title, title),
+      session_type = COALESCE(:sessionType, session_type),
+      status = COALESCE(:status, status)
+     WHERE id=:id AND user_id=:userId`,
+    {
+      id: req.params.id,
+      userId: req.user.id,
+      title: body.title || null,
+      sessionType: body.type || null,
+      status: body.status || null
+    }
+  );
+  const session = (await query('SELECT * FROM playground_sessions WHERE id=:id', { id: req.params.id }))[0];
+  res.json(playgroundSessionDto(session));
+}));
+
+app.delete('/api/playground/sessions/:id', auth, wrap(async (req, res) => {
+  await ensurePlaygroundSession(req.user.id, req.params.id);
+  await query(`UPDATE playground_sessions SET status='deleted' WHERE id=:id AND user_id=:userId`, {
+    id: req.params.id,
+    userId: req.user.id
+  });
+  res.json({ ok: true });
+}));
+
+app.get('/api/playground/sessions/:id/messages', auth, wrap(async (req, res) => {
+  await ensurePlaygroundSession(req.user.id, req.params.id);
+  const { page, pageSize, offset } = pageParams(req);
+  const countRows = await query(
+    `SELECT COUNT(*) total FROM playground_messages WHERE session_id=:sessionId AND user_id=:userId`,
+    { sessionId: req.params.id, userId: req.user.id }
+  );
+  const rows = await query(
+    `SELECT * FROM playground_messages WHERE session_id=:sessionId AND user_id=:userId ORDER BY id ASC LIMIT ${pageSize} OFFSET ${offset}`,
+    { sessionId: req.params.id, userId: req.user.id }
+  );
+  res.json(pagePayload({ rows: rows.map(playgroundMessageDto), total: Number(countRows[0]?.total || 0), page, pageSize }));
+}));
+
+app.post('/api/playground/sessions/:id/messages', auth, wrap(async (req, res) => {
+  await ensurePlaygroundSession(req.user.id, req.params.id);
+  const body = z.object({
+    role: z.enum(['user', 'assistant', 'system']).default('user'),
+    mode: z.string().max(80).optional(),
+    content: z.string().max(20000).default(''),
+    input: z.any().optional(),
+    assetRefs: z.array(z.union([z.number(), z.string()])).optional()
+  }).parse(req.body || {});
+  const result = await query(
+    `INSERT INTO playground_messages (session_id, user_id, role, mode, content, input_json, asset_refs_json, status)
+     VALUES (:sessionId, :userId, :role, :mode, :content, :input, :assetRefs, 'created')`,
+    {
+      sessionId: req.params.id,
+      userId: req.user.id,
+      role: body.role,
+      mode: body.mode || null,
+      content: body.content,
+      input: toJson(body.input || null),
+      assetRefs: toJson(body.assetRefs || [])
+    }
+  );
+  const message = (await query('SELECT * FROM playground_messages WHERE id=:id', { id: result.insertId }))[0];
+  res.status(201).json(playgroundMessageDto(message));
+}));
+
+app.post('/api/playground/sessions/:id/run', auth, wrap(async (req, res) => {
+  const body = z.object({
+    mode: z.enum(['chat', 'multimodal_chat', 'text_to_image', 'text_to_video', 'image_to_video']),
+    capabilityKey: z.string().max(120).optional(),
+    input: z.any().default({}),
+    params: z.any().default({})
+  }).parse(req.body || {});
+  const result = await executePlaygroundRun({
+    userId: req.user.id,
+    sessionId: req.params.id,
+    mode: body.mode,
+    capabilityKey: body.capabilityKey || '',
+    input: body.input || {},
+    params: body.params || {}
+  });
+  res.status(201).json(result);
+}));
+
+app.post('/api/playground/sessions/:id/stop', auth, wrap(async (req, res) => {
+  await ensurePlaygroundSession(req.user.id, req.params.id);
+  await query(
+    `UPDATE playground_runs SET status='cancelled'
+     WHERE session_id=:sessionId AND user_id=:userId AND status IN ('queued','running','waiting_callback')`,
+    { sessionId: req.params.id, userId: req.user.id }
+  );
+  res.json({ ok: true });
+}));
+
+app.post('/api/playground/sessions/:id/rerun-message', auth, wrap(async (req, res) => {
+  await ensurePlaygroundSession(req.user.id, req.params.id);
+  const body = z.object({ messageId: z.number().int().positive() }).parse(req.body || {});
+  const rows = await query(
+    `SELECT * FROM playground_messages WHERE id=:messageId AND session_id=:sessionId AND user_id=:userId`,
+    { messageId: body.messageId, sessionId: req.params.id, userId: req.user.id }
+  );
+  if (!rows.length) return res.status(404).json({ message: '历史消息不存在' });
+  const message = rows[0];
+  const input = json(message.input_json, {}) || {};
+  const result = await executePlaygroundRun({
+    userId: req.user.id,
+    sessionId: req.params.id,
+    mode: message.mode || input.mode || 'chat',
+    capabilityKey: input.capabilityKey || '',
+    input: input.input || { text: message.content },
+    params: input.params || {}
+  });
+  res.status(201).json(result);
+}));
+
+app.get('/api/playground/runs/:id', auth, wrap(async (req, res) => {
+  const rows = await query(
+    `SELECT * FROM playground_runs WHERE id=:id AND user_id=:userId`,
+    { id: req.params.id, userId: req.user.id }
+  );
+  if (!rows.length) return res.status(404).json({ message: '操练场运行记录不存在' });
+  res.json(playgroundRunDto(rows[0]));
+}));
+
 app.get('/api/admin/overview', auth, adminOnly, wrap(async (req, res) => {
   const [[users], [workflows], [tasks], [orders], [assets], recentTasks, recentOrders] = await Promise.all([
     query('SELECT COUNT(*) count, SUM(balance_cents) balance FROM users'),
@@ -1710,6 +2468,98 @@ app.patch('/api/admin/models/:id', auth, adminOnly, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.post('/api/admin/providers', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    providerKey: z.string().min(2).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/i),
+    name: z.string().min(1).max(120),
+    endpointBaseUrl: z.string().min(1).max(500),
+    apiKey: z.string().max(500).optional(),
+    status: z.enum(['testing', 'enabled', 'disabled', 'failed']).default('testing'),
+    weight: z.number().int().min(1).max(1000).default(1),
+    priority: z.number().int().min(1).max(10000).default(100),
+    settings: z.any().optional(),
+    modelMapping: z.any().optional()
+  }).parse(req.body);
+  const result = await query(
+    `INSERT INTO providers
+      (provider_key, name, endpoint_base_url, api_key_encrypted, status, weight, priority, settings_json, model_mapping_json)
+     VALUES
+      (:providerKey, :name, :endpointBaseUrl, :apiKey, :status, :weight, :priority, :settings, :modelMapping)`,
+    {
+      providerKey: body.providerKey,
+      name: body.name,
+      endpointBaseUrl: body.endpointBaseUrl,
+      apiKey: body.apiKey || null,
+      status: body.status,
+      weight: body.weight,
+      priority: body.priority,
+      settings: toJson(body.settings || {}),
+      modelMapping: toJson(body.modelMapping || {})
+    }
+  );
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_provider_create", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ providerId: result.insertId, providerKey: body.providerKey, status: body.status })
+  });
+  res.status(201).json({ id: result.insertId });
+}));
+
+app.patch('/api/admin/providers/:id', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    name: z.string().min(1).max(120).optional(),
+    endpointBaseUrl: z.string().min(1).max(500).optional(),
+    apiKey: z.string().max(500).optional(),
+    status: z.enum(['testing', 'enabled', 'disabled', 'failed']).optional(),
+    weight: z.number().int().min(1).max(1000).optional(),
+    priority: z.number().int().min(1).max(10000).optional(),
+    settings: z.any().optional(),
+    modelMapping: z.any().optional(),
+    failureReason: z.string().max(500).optional()
+  }).parse(req.body);
+  await query(
+    `UPDATE providers SET
+      name = COALESCE(:name, name),
+      endpoint_base_url = COALESCE(:endpointBaseUrl, endpoint_base_url),
+      api_key_encrypted = COALESCE(:apiKey, api_key_encrypted),
+      status = COALESCE(:status, status),
+      weight = COALESCE(:weight, weight),
+      priority = COALESCE(:priority, priority),
+      settings_json = COALESCE(:settings, settings_json),
+      model_mapping_json = COALESCE(:modelMapping, model_mapping_json),
+      failure_reason = COALESCE(:failureReason, failure_reason)
+     WHERE id = :id`,
+    {
+      id: req.params.id,
+      name: body.name || null,
+      endpointBaseUrl: body.endpointBaseUrl || null,
+      apiKey: body.apiKey || null,
+      status: body.status || null,
+      weight: body.weight ?? null,
+      priority: body.priority ?? null,
+      settings: body.settings === undefined ? null : toJson(body.settings),
+      modelMapping: body.modelMapping === undefined ? null : toJson(body.modelMapping),
+      failureReason: body.failureReason || null
+    }
+  );
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_provider_update", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ providerId: req.params.id, ...body, apiKey: body.apiKey ? '[updated]' : undefined })
+  });
+  res.json({ ok: true });
+}));
+
+app.patch('/api/admin/provider-models/:id', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    status: z.enum(['available', 'mapped', 'disabled'])
+  }).parse(req.body);
+  await query('UPDATE provider_models_raw SET status=:status WHERE id=:id', { id: req.params.id, status: body.status });
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_provider_model_update", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ providerModelId: req.params.id, status: body.status })
+  });
+  res.json({ ok: true });
+}));
+
 app.patch('/api/admin/settings/:key', auth, adminOnly, wrap(async (req, res) => {
   const body = z.object({ value: z.any() }).parse(req.body);
   await query(
@@ -1726,6 +2576,17 @@ app.patch('/api/admin/settings/:key', auth, adminOnly, wrap(async (req, res) => 
 }));
 
 const adminResources = {
+  providers: {
+    table: 'providers',
+    select: 'id, provider_key, name, endpoint_base_url, status, weight, priority, model_mapping_json, settings_json, last_test_at, last_response_ms, failure_reason, created_at, updated_at',
+    searchFields: ['id', 'provider_key', 'name', 'endpoint_base_url', 'status', 'failure_reason'],
+    statusField: 'status'
+  },
+  'provider-models': {
+    table: 'provider_models_raw',
+    searchFields: ['id', 'provider_key', 'upstream_model_name', 'status'],
+    statusField: 'status'
+  },
   models: {
     table: 'model_capabilities',
     searchFields: ['id', 'model_key', 'name', 'modality', 'provider', 'status'],
@@ -1766,6 +2627,30 @@ const adminResources = {
     searchFields: ['id', 'user_id', 'asset_type', 'title', 'url'],
     statusField: 'asset_type'
   },
+  'playground-sessions': {
+    table: 'playground_sessions',
+    select: 'id, user_id, title, session_type, last_mode, last_capability_key, total_cost_cents, status, created_at, updated_at',
+    searchFields: ['id', 'user_id', 'title', 'session_type', 'last_mode', 'last_capability_key', 'status'],
+    statusField: 'status'
+  },
+  'playground/sessions': {
+    table: 'playground_sessions',
+    select: 'id, user_id, title, session_type, last_mode, last_capability_key, total_cost_cents, status, created_at, updated_at',
+    searchFields: ['id', 'user_id', 'title', 'session_type', 'last_mode', 'last_capability_key', 'status'],
+    statusField: 'status'
+  },
+  'playground-runs': {
+    table: 'playground_runs',
+    select: 'id, session_id, message_id, user_id, mode, model_key, capability_key, provider_key, status, estimated_cost_cents, actual_cost_cents, error_message, created_at, updated_at',
+    searchFields: ['id', 'session_id', 'user_id', 'mode', 'model_key', 'capability_key', 'provider_key', 'status', 'error_message'],
+    statusField: 'status'
+  },
+  'playground/runs': {
+    table: 'playground_runs',
+    select: 'id, session_id, message_id, user_id, mode, model_key, capability_key, provider_key, status, estimated_cost_cents, actual_cost_cents, error_message, created_at, updated_at',
+    searchFields: ['id', 'session_id', 'user_id', 'mode', 'model_key', 'capability_key', 'provider_key', 'status', 'error_message'],
+    statusField: 'status'
+  },
   moderation: {
     table: 'moderation_records',
     searchFields: ['id', 'target_type', 'target_id', 'status', 'reason'],
@@ -1782,6 +2667,21 @@ const adminResources = {
     statusField: 'action'
   }
 };
+
+app.get('/api/admin/playground/stats', auth, adminOnly, wrap(async (req, res) => {
+  const [sessions, runs, costByMode, failures] = await Promise.all([
+    query(`SELECT COUNT(*) count, SUM(total_cost_cents) total_cost FROM playground_sessions WHERE status <> 'deleted'`),
+    query(`SELECT COUNT(*) count, SUM(actual_cost_cents) total_cost FROM playground_runs`),
+    query(`SELECT mode, COUNT(*) count, SUM(actual_cost_cents) cost FROM playground_runs GROUP BY mode ORDER BY count DESC`),
+    query(`SELECT status, COUNT(*) count FROM playground_runs GROUP BY status`)
+  ]);
+  res.json({
+    sessions: sessions[0] || { count: 0, total_cost: 0 },
+    runs: runs[0] || { count: 0, total_cost: 0 },
+    costByMode,
+    failures
+  });
+}));
 
 for (const [name, config] of Object.entries(adminResources)) {
   app.get(`/api/admin/${name}`, auth, adminOnly, wrap(async (req, res) => {
