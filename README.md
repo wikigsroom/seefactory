@@ -1,18 +1,21 @@
 # seeFactory Admin
 
-seeFactory Admin 是平台运营后台，用于管理用户、模型、组件、workflow、创意工坊、订单、账单、任务、资产、审核、系统设置和审计日志。它对标 new-api 的后台管理逻辑：所有列表均具备分页、搜索、筛选和资源操作入口，重要资源通过抽屉完成新增、编辑、状态调整和配置维护。
+seeFactory Admin 是平台运营后台，用于管理用户、Provider、模型、组件、workflow、操练场、创意工坊、订单、账单、任务、资产、审核、系统设置和审计日志。它对标 new-api 的后台管理逻辑：所有列表均具备分页、搜索、筛选和资源操作入口，重要资源通过抽屉完成新增、编辑、状态调整和配置维护。
 
 ## 功能范围
 
 - 管理员登录、Token 持久化和后台权限校验。
 - 总览面板：用户、余额、workflow、任务、收入和资产摘要。
 - 用户管理：搜索、分页、角色筛选、状态筛选、新增用户、编辑用户、余额调整。
+- Provider 管理：新增 Provider，编辑 endpoint、权重、优先级、状态、settings JSON 和模型映射 JSON。
+- Provider 原始模型：查看上游模型同步结果，调整 available/mapped/disabled 状态。
 - 模型管理：模型能力列表、状态启停、价格、延迟和配置编辑。
 - 组件管理：查看 workflow 可用组件与 schema。
 - Workflow 管理：查看用户链条、状态、版本和图结构。
 - 创意工坊：查看已发布 workflow 样例、开源状态和使用状态。
 - 充值订单：查看订单、分页筛选、确认入账。
 - 账单流水：查看用户余额变动和模型扣费记录。
+- 操练场：查看用户会话、运行记录、模型、Provider、费用和失败原因。
 - 任务与资产：查看调度任务、产物资产和错误信息。
 - 审核、平台设置、审计日志：集中维护后台运营资源。
 
@@ -90,6 +93,12 @@ npm run preview
 dist/
 ```
 
+本轮验证命令：
+
+```bash
+npm run build
+```
+
 ## 后端依赖
 
 Admin 依赖 Backend 的以下接口能力：
@@ -101,6 +110,14 @@ Admin 依赖 Backend 的以下接口能力：
 - `POST /api/admin/users`
 - `PATCH /api/admin/users/:id`
 - `POST /api/admin/users/:id/balance`
+- `GET /api/admin/providers`
+- `POST /api/admin/providers`
+- `PATCH /api/admin/providers/:id`
+- `GET /api/admin/provider-models`
+- `PATCH /api/admin/provider-models/:id`
+- `GET /api/admin/playground-sessions`
+- `GET /api/admin/playground-runs`
+- `GET /api/admin/playground/stats`
 - `PATCH /api/admin/models/:id`
 - `PATCH /api/admin/settings/:key`
 - `POST /api/admin/payments/:id/confirm`

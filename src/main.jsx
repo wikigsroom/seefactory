@@ -30,9 +30,13 @@ const API_BASE = `http://${window.location.hostname || '192.168.31.26'}:18280`;
 const sections = [
   ['overview', '总览', Activity],
   ['users', '用户', Users],
+  ['providers', 'Provider', Database],
+  ['provider-models', 'Provider 模型', Boxes],
   ['models', '模型', Database],
   ['components', '组件', Boxes],
   ['workflows', '工作流', Workflow],
+  ['playground-sessions', '操练场会话', ClipboardList],
+  ['playground-runs', '操练场运行', Activity],
   ['workshop', '创意工坊', ClipboardList],
   ['orders', '充值订单', CreditCard],
   ['billing', '账单流水', WalletCards],
@@ -53,6 +57,18 @@ const resourceConfig = {
     roleOptions: ['creator', 'operator', 'admin', 'super_admin'],
     columns: ['id', 'email', 'display_name', 'role', 'status', 'balance_cents', 'created_at', 'updated_at']
   },
+  providers: {
+    title: 'Provider 管理',
+    description: '以 QuantumNous/new-api 兼容接口为基准管理上游模型供应方、权重、优先级和健康状态。',
+    statusOptions: ['testing', 'enabled', 'disabled', 'failed'],
+    columns: ['id', 'provider_key', 'name', 'endpoint_base_url', 'status', 'weight', 'priority', 'last_response_ms', 'failure_reason', 'updated_at']
+  },
+  'provider-models': {
+    title: 'Provider 原始模型',
+    description: '记录 Provider 同步得到的上游模型清单，并作为平台模型能力映射的来源。',
+    statusOptions: ['available', 'mapped', 'disabled'],
+    columns: ['id', 'provider_key', 'upstream_model_name', 'status', 'raw_json', 'synced_at']
+  },
   models: {
     title: '模型能力',
     description: '管理平台真实可调度的模型能力。未接入真实运行器的模型不应设为 online。',
@@ -69,6 +85,18 @@ const resourceConfig = {
     description: '全站用户创建的 workflow 草稿与已发布链条。',
     statusOptions: ['draft', 'published', 'archived'],
     columns: ['id', 'user_id', 'title', 'visibility', 'latest_version', 'status', 'updated_at']
+  },
+  'playground-sessions': {
+    title: '操练场会话',
+    description: '查看用户在 Dashboard/Mobile 操练场中保存的多端会话、模式和累计消耗。',
+    statusOptions: ['active', 'archived', 'deleted'],
+    columns: ['id', 'user_id', 'title', 'session_type', 'last_mode', 'last_capability_key', 'total_cost_cents', 'status', 'updated_at']
+  },
+  'playground-runs': {
+    title: '操练场运行',
+    description: '追踪操练场每一次模型调度，包含模式、模型、Provider、预估费用、实扣费用和失败原因。',
+    statusOptions: ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'waiting_callback'],
+    columns: ['id', 'session_id', 'message_id', 'user_id', 'mode', 'model_key', 'provider_key', 'status', 'estimated_cost_cents', 'actual_cost_cents', 'error_message', 'created_at']
   },
   workshop: {
     title: '创意工坊',
@@ -270,6 +298,27 @@ function App() {
     await refreshWith();
   }
 
+  async function createProvider(payload) {
+    await api('/api/admin/providers', { method: 'POST', body: JSON.stringify(payload) });
+    setDrawer(null);
+    setMessage('Provider 已创建');
+    await refreshWith({ page: 1 });
+  }
+
+  async function updateProvider(row, payload) {
+    await api(`/api/admin/providers/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+    setDrawer(null);
+    setMessage('Provider 已更新');
+    await refreshWith();
+  }
+
+  async function updateProviderModel(row, payload) {
+    await api(`/api/admin/provider-models/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+    setDrawer(null);
+    setMessage('Provider 原始模型已更新');
+    await refreshWith();
+  }
+
   async function updateSetting(row, value) {
     await api(`/api/admin/settings/${row.setting_key}`, { method: 'PATCH', body: JSON.stringify({ value }) });
     setDrawer(null);
@@ -363,6 +412,9 @@ function App() {
       {drawer?.type === 'editUser' && <UserDrawer title={`编辑用户 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateUser(drawer.row, payload)} />}
       {drawer?.type === 'balance' && <BalanceDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => adjustBalance(drawer.row, payload)} />}
       {drawer?.type === 'model' && <ModelDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateModel(drawer.row, payload)} />}
+      {drawer?.type === 'createProvider' && <ProviderDrawer title="新增 Provider" onClose={() => setDrawer(null)} onSubmit={createProvider} />}
+      {drawer?.type === 'provider' && <ProviderDrawer title={`编辑 Provider #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProvider(drawer.row, payload)} />}
+      {drawer?.type === 'providerModel' && <ProviderModelDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProviderModel(drawer.row, payload)} />}
       {drawer?.type === 'setting' && <SettingDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(value) => updateSetting(drawer.row, value)} />}
     </main>
   );
@@ -401,6 +453,7 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
         </div>
         <div className="resource-actions">
           {section === 'users' && <button className="primary" onClick={() => setDrawer({ type: 'createUser' })}><Plus size={15} /> 新增用户</button>}
+          {section === 'providers' && <button className="primary" onClick={() => setDrawer({ type: 'createProvider' })}><Plus size={15} /> 新增 Provider</button>}
           <button onClick={() => refreshWith()}><RefreshCw size={15} /> 刷新</button>
         </div>
       </div>
@@ -469,6 +522,8 @@ function RowActions({ section, row, setDrawer, confirmOrder }) {
   if (section === 'orders') {
     return row.status === 'pending' ? <button onClick={() => confirmOrder(row)}>确认入账</button> : <em>{row.status}</em>;
   }
+  if (section === 'providers') return <button onClick={() => setDrawer({ type: 'provider', row })}><Pencil size={14} /> 编辑</button>;
+  if (section === 'provider-models') return <button onClick={() => setDrawer({ type: 'providerModel', row })}><Pencil size={14} /> 状态</button>;
   if (section === 'models') return <button onClick={() => setDrawer({ type: 'model', row })}><Pencil size={14} /> 编辑</button>;
   if (section === 'settings') return <button onClick={() => setDrawer({ type: 'setting', row })}><Pencil size={14} /> 编辑</button>;
   return <em>只读</em>;
@@ -605,6 +660,93 @@ function ModelDrawer({ row, onClose, onSubmit }) {
       </select></label>
       <label>价格（分）<input type="number" value={form.priceCents} onChange={(event) => setForm({ ...form, priceCents: Number(event.target.value || 0) })} /></label>
       <label>延迟估计（ms）<input type="number" value={form.latencyMs} onChange={(event) => setForm({ ...form, latencyMs: Number(event.target.value || 0) })} /></label>
+    </Drawer>
+  );
+}
+
+function ProviderDrawer({ title, row, onClose, onSubmit }) {
+  const [form, setForm] = useState({
+    providerKey: row?.provider_key || '',
+    name: row?.name || '',
+    endpointBaseUrl: row?.endpoint_base_url || '',
+    apiKey: '',
+    status: row?.status || 'testing',
+    weight: row?.weight || 1,
+    priority: row?.priority || 100,
+    failureReason: row?.failure_reason || '',
+    settings: row?.settings_json ? JSON.stringify(row.settings_json, null, 2) : '{}',
+    modelMapping: row?.model_mapping_json ? JSON.stringify(row.model_mapping_json, null, 2) : '{}'
+  });
+  const [error, setError] = useState('');
+
+  function submit() {
+    setError('');
+    try {
+      const settings = JSON.parse(form.settings || '{}');
+      const modelMapping = JSON.parse(form.modelMapping || '{}');
+      onSubmit({
+        ...(row ? {} : { providerKey: form.providerKey.trim() }),
+        name: form.name.trim(),
+        endpointBaseUrl: form.endpointBaseUrl.trim(),
+        ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
+        status: form.status,
+        weight: Number(form.weight || 1),
+        priority: Number(form.priority || 100),
+        ...(form.failureReason.trim() ? { failureReason: form.failureReason.trim() } : {}),
+        settings,
+        modelMapping
+      });
+    } catch {
+      setError('settings 或 modelMapping 不是合法 JSON');
+    }
+  }
+
+  return (
+    <Drawer
+      title={title}
+      onClose={onClose}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={submit}>保存 Provider</button></>}
+    >
+      {row ? (
+        <div className="subject-card">
+          <strong>{row.provider_key}</strong>
+          <span>{row.endpoint_base_url}</span>
+        </div>
+      ) : (
+        <label>Provider Key<input value={form.providerKey} placeholder="newapi-main" onChange={(event) => setForm({ ...form, providerKey: event.target.value })} /></label>
+      )}
+      <label>名称<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
+      <label>Endpoint<input value={form.endpointBaseUrl} placeholder="https://api.example.com" onChange={(event) => setForm({ ...form, endpointBaseUrl: event.target.value })} /></label>
+      <label>API Key<input type="password" value={form.apiKey} placeholder={row ? '留空则不修改' : '可选'} onChange={(event) => setForm({ ...form, apiKey: event.target.value })} /></label>
+      <label>状态<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+        {['testing', 'enabled', 'disabled', 'failed'].map((status) => <option key={status} value={status}>{status}</option>)}
+      </select></label>
+      <label>权重<input type="number" value={form.weight} onChange={(event) => setForm({ ...form, weight: Number(event.target.value || 1) })} /></label>
+      <label>优先级<input type="number" value={form.priority} onChange={(event) => setForm({ ...form, priority: Number(event.target.value || 100) })} /></label>
+      <label>失败原因<input value={form.failureReason} onChange={(event) => setForm({ ...form, failureReason: event.target.value })} /></label>
+      <label>Settings JSON<textarea value={form.settings} onChange={(event) => setForm({ ...form, settings: event.target.value })} /></label>
+      <label>模型映射 JSON<textarea value={form.modelMapping} onChange={(event) => setForm({ ...form, modelMapping: event.target.value })} /></label>
+      {error && <div className="notice">{error}</div>}
+    </Drawer>
+  );
+}
+
+function ProviderModelDrawer({ row, onClose, onSubmit }) {
+  const [status, setStatus] = useState(row.status || 'available');
+  return (
+    <Drawer
+      title={`Provider 模型 #${row.id}`}
+      onClose={onClose}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={() => onSubmit({ status })}>保存状态</button></>}
+    >
+      <div className="subject-card">
+        <strong>{row.upstream_model_name}</strong>
+        <span>{row.provider_key}</span>
+      </div>
+      <label>状态<select value={status} onChange={(event) => setStatus(event.target.value)}>
+        {['available', 'mapped', 'disabled'].map((item) => <option key={item} value={item}>{item}</option>)}
+      </select></label>
+      <textarea className="json-editor" readOnly value={compact(row.raw_json)} />
     </Drawer>
   );
 }
