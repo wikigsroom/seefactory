@@ -64,6 +64,47 @@ const sections = [
   ['audit-logs', '审计日志', FileText]
 ];
 
+const extraSections = [
+  ['provider-jobs', 'Provider jobs', Activity]
+];
+
+const sectionOrder = [
+  'overview',
+  'users',
+  'providers',
+  'provider-models',
+  'provider-jobs',
+  'models',
+  'components',
+  'workflows',
+  'playground-sessions',
+  'playground-runs',
+  'workshop',
+  'workflow-purchases',
+  'workshop-reports',
+  'workshop-comments',
+  'workshop-ratings',
+  'workshop-favorites',
+  'orders',
+  'billing',
+  'withdraw-orders',
+  'coupons',
+  'invite-rewards',
+  'wallet-holds',
+  'platform-revenue',
+  'tasks',
+  'assets',
+  'moderation',
+  'settings',
+  'audit-logs'
+];
+
+const allSections = [...sections, ...extraSections];
+const orderedSections = [
+  ...sectionOrder.map((key) => allSections.find(([sectionKey]) => sectionKey === key)).filter(Boolean),
+  ...allSections.filter(([key]) => !sectionOrder.includes(key))
+];
+
 const defaultPage = { items: [], page: 1, pageSize: 20, total: 0, totalPages: 1, q: '', status: 'all', role: 'all' };
 
 const resourceConfig = {
@@ -124,6 +165,12 @@ const resourceConfig = {
     description: 'Platform-side income ledger such as workflow purchase commission.',
     columns: ['id', 'amount_cents', 'reason', 'ref_type', 'ref_id', 'created_at']
   },
+  'provider-jobs': {
+    title: 'Provider jobs',
+    description: 'Track provider-side async video jobs, upstream status, polling URL, and linked assets.',
+    statusOptions: ['queued', 'running', 'waiting_callback', 'succeeded', 'failed', 'cancelled'],
+    columns: ['id', 'user_id', 'provider_key', 'model_key', 'upstream_job_id', 'mode', 'status', 'asset_id', 'error_message', 'updated_at']
+  },
   users: {
     title: '用户管理',
     description: '参照 new-api 的用户管理逻辑：支持搜索、分页、新建、编辑、启禁用和额度调整。',
@@ -141,7 +188,7 @@ const resourceConfig = {
     title: 'Provider 原始模型',
     description: '记录 Provider 同步得到的上游模型清单，并作为平台模型能力映射的来源。',
     statusOptions: ['available', 'mapped', 'disabled'],
-    columns: ['id', 'provider_key', 'upstream_model_name', 'status', 'raw_json', 'synced_at']
+    columns: ['id', 'provider_key', 'upstream_model_name', 'status', 'mapped_model_key', 'mapped_capability_status', 'mapped_price_cents', 'synced_at']
   },
   models: {
     title: '模型能力',
@@ -233,6 +280,76 @@ function formatValue(key, value) {
   if (key.endsWith('_cents')) return money(value);
   if (key.includes('_json') || typeof value === 'object') return compact(value);
   return compact(value);
+}
+
+const nodeTypeDefaults = {
+  text_to_text: { capabilityKey: 'text.dialogue', modality: 'text', inputModalities: ['text'], outputModalities: ['text'] },
+  image_to_text: { capabilityKey: 'vision.describe', modality: 'text', inputModalities: ['image', 'text'], outputModalities: ['text'] },
+  text_to_image: { capabilityKey: 'image.generate', modality: 'image', inputModalities: ['text'], outputModalities: ['image'] },
+  text_to_video: { capabilityKey: 'video.generate', modality: 'video', inputModalities: ['text'], outputModalities: ['video'] },
+  image_to_video: { capabilityKey: 'video.image.animate', modality: 'video', inputModalities: ['image', 'text'], outputModalities: ['video'] }
+};
+
+function parseJsonish(value, fallback = {}) {
+  if (!value) return fallback;
+  if (typeof value === 'object') return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+}
+
+function inferProviderNodeType(row) {
+  const raw = parseJsonish(row.raw || row.raw_json, {});
+  const text = [
+    row.upstream_model_name,
+    raw.id,
+    raw.name,
+    raw.model,
+    raw.type,
+    raw.modality,
+    raw.capability,
+    JSON.stringify(raw.capabilities || raw.modalities || raw.output_modalities || '')
+  ].filter(Boolean).join(' ').toLowerCase();
+  const hasVideo = /video|wan|kling|sora|veo|seedance|hailuo|runway|luma/.test(text);
+  const hasImage = /image|img|vision|vl|multimodal|flux|sdxl|stable|dall|midjourney|mj/.test(text);
+  if (hasVideo && hasImage) return 'image_to_video';
+  if (hasVideo) return 'text_to_video';
+  if (/vision|vl|multimodal|image[-_ ]?to[-_ ]?text|describe/.test(text)) return 'image_to_text';
+  if (hasImage) return 'text_to_image';
+  return 'text_to_text';
+}
+
+function providerSchemaFor(row, nodeType, existing = {}) {
+  const defaults = nodeTypeDefaults[nodeType] || nodeTypeDefaults.text_to_text;
+  return {
+    protocol: 'QuantumNous/new-api-compatible',
+    upstreamModelName: row.upstream_model_name,
+    capabilityKey: defaults.capabilityKey,
+    inputModalities: defaults.inputModalities,
+    outputModalities: defaults.outputModalities,
+    ...existing,
+    nodeType
+  };
+}
+
+function providerModelInitial(row) {
+  const mappedSchema = parseJsonish(row.mapped_schema || row.mapped_schema_json, {});
+  const nodeType = mappedSchema.nodeType || inferProviderNodeType(row);
+  const defaults = nodeTypeDefaults[nodeType] || nodeTypeDefaults.text_to_text;
+  const schema = providerSchemaFor(row, nodeType, mappedSchema);
+  return {
+    status: row.status === 'disabled' ? 'disabled' : 'mapped',
+    modelKey: row.mapped_model_key || `${row.provider_key}.${row.upstream_model_name}`.replace(/[^a-z0-9._-]/gi, '-').slice(0, 120),
+    name: row.mapped_name || row.upstream_model_name || '',
+    modality: row.mapped_modality || defaults.modality,
+    nodeType,
+    capabilityKey: schema.capabilityKey || defaults.capabilityKey,
+    priceCents: row.mapped_price_cents ?? 0,
+    latencyMs: row.mapped_latency_ms ?? 1000,
+    schema: JSON.stringify(schema, null, 2)
+  };
 }
 
 function paramsFor(pageState) {
@@ -426,6 +543,12 @@ function App() {
     await refreshWith();
   }
 
+  async function refreshProviderJob(row) {
+    const result = await api(`/api/admin/provider-jobs/${row.id}/refresh`, { method: 'POST' });
+    setMessage(`Provider job #${row.id} refreshed: ${result.status || row.status}`);
+    await refreshWith();
+  }
+
   async function updateProviderModel(row, payload) {
     await api(`/api/admin/provider-models/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
     setDrawer(null);
@@ -483,7 +606,7 @@ function App() {
           <span>seeFactory</span>
         </a>
         <nav>
-          {sections.map(([key, label, Icon]) => (
+          {orderedSections.map(([key, label, Icon]) => (
             <button key={key} className={active === key ? 'active' : ''} onClick={() => setActive(key)}>
               <Icon size={17} />
               {label}
@@ -500,7 +623,7 @@ function App() {
         <header className="topbar">
           <div>
             <p className="eyebrow">Admin console</p>
-            <h1>{sections.find(([key]) => key === active)?.[1]}</h1>
+            <h1>{orderedSections.find(([key]) => key === active)?.[1]}</h1>
           </div>
           <div className="operator">{user?.displayName}<span>{user?.role}</span></div>
         </header>
@@ -520,6 +643,7 @@ function App() {
             confirmOrder={confirmOrder}
             testProvider={testProvider}
             syncProvider={syncProvider}
+            refreshProviderJob={refreshProviderJob}
           />
         )}
       </section>
@@ -560,7 +684,7 @@ function Overview({ metrics, overview, setActive }) {
   );
 }
 
-function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, testProvider, syncProvider }) {
+function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, testProvider, syncProvider, refreshProviderJob }) {
   const columns = config.columns;
   const rows = pageState.items || [];
 
@@ -619,7 +743,7 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
               <div className="tr" key={row.id || row.setting_key} style={{ '--cols': columns.length + 1 }}>
                 {columns.map((key) => <span key={key} title={formatValue(key, row[key])}>{formatValue(key, row[key])}</span>)}
                 <span className="row-actions">
-                  <RowActions section={section} row={row} setDrawer={setDrawer} confirmOrder={confirmOrder} testProvider={testProvider} syncProvider={syncProvider} />
+                  <RowActions section={section} row={row} setDrawer={setDrawer} confirmOrder={confirmOrder} testProvider={testProvider} syncProvider={syncProvider} refreshProviderJob={refreshProviderJob} />
                 </span>
               </div>
             ))}
@@ -631,7 +755,7 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
   );
 }
 
-function RowActions({ section, row, setDrawer, confirmOrder, testProvider, syncProvider }) {
+function RowActions({ section, row, setDrawer, confirmOrder, testProvider, syncProvider, refreshProviderJob }) {
   if (section === 'providers') {
     return (
       <>
@@ -644,6 +768,11 @@ function RowActions({ section, row, setDrawer, confirmOrder, testProvider, syncP
   if (section === 'withdraw-orders') return <button onClick={() => setDrawer({ type: 'withdraw', row })}><Pencil size={14} /> Review</button>;
   if (section === 'coupons') return <button onClick={() => setDrawer({ type: 'coupon', row })}><Pencil size={14} /> Edit</button>;
   if (section === 'workshop-reports') return <button onClick={() => setDrawer({ type: 'workshopReport', row })}><ShieldCheck size={14} /> Review</button>;
+  if (section === 'provider-jobs') {
+    return ['queued', 'running', 'waiting_callback'].includes(row.status)
+      ? <button onClick={() => refreshProviderJob(row)}><RefreshCw size={14} /> Refresh</button>
+      : <em>{row.status}</em>;
+  }
   if (section === 'users') {
     return (
       <>
@@ -885,17 +1014,21 @@ function ProviderModelDrawer({ row, onClose, onSubmit }) {
 }
 
 function ProviderModelDrawerV2({ row, onClose, onSubmit }) {
-  const [form, setForm] = useState({
-    status: row.status || 'available',
-    modelKey: `${row.provider_key}.${row.upstream_model_name}`.replace(/[^a-z0-9._-]/gi, '-'),
-    name: row.upstream_model_name || '',
-    nodeType: 'text_to_text',
-    capabilityKey: 'text.dialogue',
-    priceCents: 0,
-    latencyMs: 1000,
-    schema: '{}'
-  });
+  const [form, setForm] = useState(() => providerModelInitial(row));
   const [error, setError] = useState('');
+
+  function setNodeType(nodeType) {
+    const currentSchema = parseJsonish(form.schema, {});
+    const nextSchema = providerSchemaFor(row, nodeType, currentSchema);
+    const defaults = nodeTypeDefaults[nodeType] || nodeTypeDefaults.text_to_text;
+    setForm({
+      ...form,
+      nodeType,
+      modality: defaults.modality,
+      capabilityKey: nextSchema.capabilityKey || defaults.capabilityKey,
+      schema: JSON.stringify(nextSchema, null, 2)
+    });
+  }
 
   function submit() {
     setError('');
@@ -904,6 +1037,7 @@ function ProviderModelDrawerV2({ row, onClose, onSubmit }) {
         ...form,
         priceCents: Number(form.priceCents || 0),
         latencyMs: Number(form.latencyMs || 0),
+        modality: form.modality,
         schema: JSON.parse(form.schema || '{}')
       });
     } catch {
@@ -926,8 +1060,11 @@ function ProviderModelDrawerV2({ row, onClose, onSubmit }) {
       </select></label>
       <label>Model key<input value={form.modelKey} onChange={(event) => setForm({ ...form, modelKey: event.target.value })} /></label>
       <label>Name<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
-      <label>Node type<select value={form.nodeType} onChange={(event) => setForm({ ...form, nodeType: event.target.value })}>
+      <label>Node type<select value={form.nodeType} onChange={(event) => setNodeType(event.target.value)}>
         {['text_to_text', 'image_to_text', 'text_to_image', 'text_to_video', 'image_to_video'].map((item) => <option key={item} value={item}>{item}</option>)}
+      </select></label>
+      <label>Modality<select value={form.modality} onChange={(event) => setForm({ ...form, modality: event.target.value })}>
+        {['text', 'image', 'video', 'audio', 'utility'].map((item) => <option key={item} value={item}>{item}</option>)}
       </select></label>
       <label>Capability key<input value={form.capabilityKey} onChange={(event) => setForm({ ...form, capabilityKey: event.target.value })} /></label>
       <label>Price cents<input type="number" value={form.priceCents} onChange={(event) => setForm({ ...form, priceCents: event.target.value })} /></label>
