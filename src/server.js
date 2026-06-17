@@ -296,25 +296,27 @@ async function ensureInviteCode(userId) {
   return (await query('SELECT * FROM invite_codes WHERE user_id=:userId', { userId }))[0];
 }
 
-async function grantInviteRewardIfNeeded(inviteeUserId, paymentOrderId) {
-  const rewardRows = await query(
+async function grantInviteRewardIfNeeded(inviteeUserId, paymentOrderId, tx = null) {
+  const q = db(tx);
+  const rewardRows = await q(
     `SELECT * FROM invite_rewards
      WHERE invitee_user_id=:inviteeUserId AND status='pending'
-     LIMIT 1`,
+     LIMIT 1
+     ${tx ? 'FOR UPDATE' : ''}`,
     { inviteeUserId }
   );
   if (!rewardRows.length) return null;
   const rewardCents = Number(process.env.INVITE_REWARD_CENTS || 500);
   const reward = rewardRows[0];
-  await query('UPDATE users SET balance_cents = balance_cents + :amount WHERE id=:userId', {
+  await q('UPDATE users SET balance_cents = balance_cents + :amount WHERE id=:userId', {
     amount: rewardCents,
     userId: reward.inviter_user_id
   });
-  await query('UPDATE invite_rewards SET status="granted", reward_cents=:amount WHERE id=:id', {
+  await q('UPDATE invite_rewards SET status="granted", reward_cents=:amount WHERE id=:id', {
     id: reward.id,
     amount: rewardCents
   });
-  await query(
+  await q(
     `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
      VALUES (:userId, :amount, 'invite_reward', 'payment_order', :paymentOrderId)`,
     { userId: reward.inviter_user_id, amount: rewardCents, paymentOrderId }
@@ -376,6 +378,35 @@ async function connectWithRetry() {
 async function query(sql, params = {}) {
   const [rows] = await pool.execute(sql, params);
   return rows;
+}
+
+async function withTransaction(work) {
+  const connection = await pool.getConnection();
+  const tx = {
+    async query(sql, params = {}) {
+      const [rows] = await connection.execute(sql, params);
+      return rows;
+    }
+  };
+  try {
+    await connection.beginTransaction();
+    const result = await work(tx);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    try {
+      await connection.rollback();
+    } catch (rollbackError) {
+      console.error('Transaction rollback failed', rollbackError);
+    }
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+function db(tx) {
+  return tx?.query ? tx.query.bind(tx) : query;
 }
 
 async function ensureColumn(table, column, ddl) {
@@ -664,6 +695,33 @@ async function migrate() {
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       UNIQUE KEY uniq_playground_run_asset (run_id, asset_id),
       INDEX idx_playground_run_assets_run (run_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS provider_jobs (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      user_id BIGINT UNSIGNED NOT NULL,
+      provider_key VARCHAR(120) NOT NULL,
+      model_key VARCHAR(120) NOT NULL,
+      upstream_model_name VARCHAR(160) NULL,
+      upstream_job_id VARCHAR(220) NULL,
+      local_ref_type VARCHAR(80) NULL,
+      local_ref_id BIGINT UNSIGNED NULL,
+      asset_id BIGINT UNSIGNED NULL,
+      mode VARCHAR(80) NOT NULL,
+      status ENUM('queued','running','waiting_callback','succeeded','failed','cancelled') NOT NULL DEFAULT 'queued',
+      polling_url VARCHAR(500) NULL,
+      request_json JSON NULL,
+      response_json JSON NULL,
+      result_json JSON NULL,
+      error_message VARCHAR(500) NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_provider_jobs_user (user_id),
+      INDEX idx_provider_jobs_provider (provider_key),
+      INDEX idx_provider_jobs_ref (local_ref_type, local_ref_id),
+      INDEX idx_provider_jobs_status (status)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
   `);
 
@@ -1435,6 +1493,120 @@ async function saveProviderAsset(userId, { payload, assetType, title, metadata }
   });
 }
 
+function providerJobStatus(value) {
+  const status = String(value || '').toLowerCase();
+  if (['success', 'succeeded', 'completed', 'complete', 'done', 'finish', 'finished'].includes(status)) return 'succeeded';
+  if (['fail', 'failed', 'error', 'errored'].includes(status)) return 'failed';
+  if (['cancel', 'cancelled', 'canceled'].includes(status)) return 'cancelled';
+  if (['queued', 'pending', 'created'].includes(status)) return 'queued';
+  if (['callback', 'waiting_callback'].includes(status)) return 'waiting_callback';
+  return 'running';
+}
+
+function extractProviderJobInfo(payload, fallbackStatus = 'running') {
+  const assetPayload = firstAssetPayload(payload) || {};
+  const upstreamJobId = payload?.id || payload?.task_id || payload?.taskId || payload?.job_id || payload?.jobId || payload?.request_id || assetPayload.id || assetPayload.task_id || null;
+  const status = providerJobStatus(payload?.status || payload?.state || assetPayload.status || assetPayload.state || (assetPayload.url || assetPayload.video_url ? 'succeeded' : fallbackStatus));
+  const pollingUrl = payload?.polling_url || payload?.status_url || payload?.statusUrl || payload?.links?.status || payload?.urls?.status || null;
+  const resultUrl = assetPayload?.url || assetPayload?.video_url || payload?.video_url || payload?.output?.url || payload?.output?.video_url || null;
+  const errorMessage = payload?.error?.message || payload?.error_message || payload?.message || null;
+  return { upstreamJobId: upstreamJobId ? String(upstreamJobId) : null, status, pollingUrl, resultUrl, errorMessage };
+}
+
+function providerStatusPath(job, settings = {}, schema = {}) {
+  if (job.polling_url) return job.polling_url;
+  if (!job.upstream_job_id) {
+    const error = new Error('Provider job has no upstream job id or polling url');
+    error.status = 422;
+    throw error;
+  }
+  const template = schema.statusEndpoint || settings.videoStatusEndpoint || settings.statusEndpoint || '/v1/video/generations/:id';
+  const upstreamJobId = encodeURIComponent(job.upstream_job_id || '');
+  return String(template).replace(':id', upstreamJobId).replace('{id}', upstreamJobId);
+}
+
+async function createProviderJob({ userId, provider, model, upstreamModel, mode, payload, requestBody, asset, localRefType, localRefId }) {
+  const info = extractProviderJobInfo(payload, 'running');
+  const result = await query(
+    `INSERT INTO provider_jobs
+      (user_id, provider_key, model_key, upstream_model_name, upstream_job_id, local_ref_type, local_ref_id, asset_id, mode, status, polling_url, request_json, response_json, result_json, error_message)
+     VALUES
+      (:userId, :providerKey, :modelKey, :upstreamModel, :upstreamJobId, :localRefType, :localRefId, :assetId, :mode, :status, :pollingUrl, :requestJson, :responseJson, :resultJson, :errorMessage)`,
+    {
+      userId,
+      providerKey: provider.provider_key,
+      modelKey: model.model_key,
+      upstreamModel,
+      upstreamJobId: info.upstreamJobId,
+      localRefType,
+      localRefId,
+      assetId: asset?.id || null,
+      mode,
+      status: info.status,
+      pollingUrl: info.pollingUrl,
+      requestJson: toJson(requestBody),
+      responseJson: toJson(payload),
+      resultJson: toJson(info.resultUrl ? { url: info.resultUrl } : null),
+      errorMessage: info.errorMessage ? String(info.errorMessage).slice(0, 500) : null
+    }
+  );
+  return { id: result.insertId, ...info };
+}
+
+async function refreshProviderJob(job) {
+  if (['succeeded', 'failed', 'cancelled'].includes(job.status)) return job;
+  const providerRows = await query(
+    `SELECT * FROM providers WHERE provider_key=:providerKey AND status IN ('enabled','testing')`,
+    { providerKey: job.provider_key }
+  );
+  if (!providerRows.length) {
+    const error = new Error(`provider ${job.provider_key} is not enabled`);
+    error.status = 422;
+    throw error;
+  }
+  const provider = providerRows[0];
+  const modelRows = await query('SELECT * FROM model_capabilities WHERE model_key=:modelKey', { modelKey: job.model_key });
+  const schema = json(modelRows[0]?.schema_json, {});
+  const settings = providerSettings(provider);
+  const payload = await providerJsonRequest(provider, providerStatusPath(job, settings, schema), {
+    method: 'GET',
+    timeoutMs: settings.videoStatusTimeoutMs || settings.timeoutMs || 60000
+  });
+  const info = extractProviderJobInfo(payload, job.status);
+  if (info.resultUrl && job.asset_id) {
+    const assetRows = await query('SELECT * FROM assets WHERE id=:assetId', { assetId: job.asset_id });
+    const currentMetadata = json(assetRows[0]?.metadata_json, {});
+    await query(
+      `UPDATE assets SET url=:url, metadata_json=:metadata WHERE id=:assetId`,
+      {
+        assetId: job.asset_id,
+        url: info.resultUrl,
+        metadata: toJson({ ...currentMetadata, external: true, providerJobId: job.id, providerPayload: payload })
+      }
+    );
+  }
+  await query(
+    `UPDATE provider_jobs
+     SET status=:status,
+         upstream_job_id=COALESCE(:upstreamJobId, upstream_job_id),
+         polling_url=COALESCE(:pollingUrl, polling_url),
+         response_json=:responseJson,
+         result_json=:resultJson,
+         error_message=:errorMessage
+     WHERE id=:id`,
+    {
+      id: job.id,
+      status: info.status,
+      upstreamJobId: info.upstreamJobId,
+      pollingUrl: info.pollingUrl,
+      responseJson: toJson(payload),
+      resultJson: toJson(info.resultUrl ? { url: info.resultUrl } : payload?.output || null),
+      errorMessage: info.errorMessage ? String(info.errorMessage).slice(0, 500) : null
+    }
+  );
+  return (await query('SELECT * FROM provider_jobs WHERE id=:id', { id: job.id }))[0];
+}
+
 async function executeProviderCapability({ userId, model, schema, nodeType, input = {}, params = {}, sourceAsset = null, nodeId = null, runId = null }) {
   const providerRows = await query(
     `SELECT * FROM providers WHERE provider_key=:providerKey AND status IN ('enabled','testing')`,
@@ -1516,7 +1688,23 @@ async function executeProviderCapability({ userId, model, schema, nodeType, inpu
       title: params.title || `provider-video-${nodeId || runId || nanoid(6)}`,
       metadata: { mimeType: 'application/json', provider: model.provider, modelKey: model.model_key, upstreamModel, nodeId, runId, mode: nodeType }
     });
-    return { asset, providerPayload: payload };
+    const providerJob = await createProviderJob({
+      userId,
+      provider,
+      model,
+      upstreamModel,
+      mode: nodeType,
+      payload,
+      requestBody: body,
+      asset,
+      localRefType: nodeId ? 'task' : 'playground_run',
+      localRefId: runId || null
+    });
+    await query('UPDATE assets SET metadata_json=:metadata WHERE id=:assetId', {
+      assetId: asset.id,
+      metadata: toJson({ ...(asset.metadata || {}), provider: model.provider, modelKey: model.model_key, upstreamModel, nodeId, runId, mode: nodeType, providerJobId: providerJob.id })
+    });
+    return { asset: { ...asset, providerJobId: providerJob.id, providerJobStatus: providerJob.status }, providerPayload: payload, providerJob };
   }
 
   const error = new Error(`unsupported provider node type: ${nodeType}`);
@@ -1722,18 +1910,20 @@ async function ensureWorkshopPurchaseIfNeeded(userId, item) {
   if (price <= 0 || Number(item.user_id) === Number(userId)) {
     return { charged: false, reason: 'free_or_owner' };
   }
-  const existing = await query(
-    `SELECT id FROM workflow_purchases
-     WHERE workshop_item_id=:itemId AND buyer_user_id=:userId AND status='paid'`,
-    { itemId: item.id, userId }
-  );
-  if (existing.length) return { charged: false, reason: 'already_purchased', purchaseId: existing[0].id };
+  return withTransaction(async (tx) => {
+    const q = db(tx);
+    const existing = await q(
+      `SELECT id FROM workflow_purchases
+       WHERE workshop_item_id=:itemId AND buyer_user_id=:userId AND status='paid'
+       FOR UPDATE`,
+      { itemId: item.id, userId }
+    );
+    if (existing.length) return { charged: false, reason: 'already_purchased', purchaseId: existing[0].id };
 
-  const holdId = await createWalletHold(userId, price, 'workflow_purchase', 'workshop_item', item.id);
-  try {
+    const holdId = await createWalletHold(userId, price, 'workflow_purchase', 'workshop_item', item.id, tx);
     const platformFee = Math.round(price * platformCommissionRate);
     const creatorIncome = price - platformFee;
-    const purchase = await query(
+    const purchase = await q(
       `INSERT INTO workflow_purchases
        (workshop_item_id, workflow_id, buyer_user_id, creator_user_id, amount_cents, platform_fee_cents, creator_income_cents)
        VALUES (:itemId, :workflowId, :buyerUserId, :creatorUserId, :amount, :platformFee, :creatorIncome)`,
@@ -1747,18 +1937,18 @@ async function ensureWorkshopPurchaseIfNeeded(userId, item) {
         creatorIncome
       }
     );
-    await query('UPDATE users SET balance_cents = balance_cents + :amount WHERE id=:userId', { amount: creatorIncome, userId: item.user_id });
-    await query(
+    await q('UPDATE users SET balance_cents = balance_cents + :amount WHERE id=:userId', { amount: creatorIncome, userId: item.user_id });
+    await q(
       `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
        VALUES (:userId, :amount, 'creator_income', 'workflow_purchase', :purchaseId)`,
       { userId: item.user_id, amount: creatorIncome, purchaseId: purchase.insertId }
     );
-    await query(
+    await q(
       `INSERT INTO platform_revenue_ledgers (amount_cents, reason, ref_type, ref_id, detail_json)
        VALUES (:amount, 'workflow_purchase_commission', 'workflow_purchase', :purchaseId, :detail)`,
       { amount: platformFee, purchaseId: purchase.insertId, detail: toJson({ itemId: item.id, buyerUserId: userId, creatorUserId: item.user_id, rate: platformCommissionRate }) }
     );
-    await query(
+    await q(
       `UPDATE workshop_items
        SET sales_count=sales_count+1,
            gross_income_cents=gross_income_cents+:gross,
@@ -1767,12 +1957,9 @@ async function ensureWorkshopPurchaseIfNeeded(userId, item) {
        WHERE id=:itemId`,
       { itemId: item.id, gross: price, creatorIncome, platformFee }
     );
-    await captureWalletHold(holdId, price, 'workflow_purchase', 'workflow_purchase', purchase.insertId);
+    await captureWalletHold(holdId, price, 'workflow_purchase', 'workflow_purchase', purchase.insertId, tx);
     return { charged: true, purchaseId: purchase.insertId, amountCents: price, creatorIncomeCents: creatorIncome, platformFeeCents: platformFee };
-  } catch (error) {
-    await releaseWalletHold(holdId, 'workflow_purchase_failed', 'workshop_item', item.id);
-    throw error;
-  }
+  });
 }
 
 function nodeInput(runInputs, node) {
@@ -2179,11 +2366,11 @@ async function executeWorkflow({ userId, workflowId = null, workshopItemId = nul
       taskId,
       output: toJson({ finalNodeId: finalNode.id, result: finalOutput, outputs })
     });
-    await captureWalletHold(holdId, cost, 'workflow_run', 'task', taskId);
     await appendTaskEvent(taskId, 'task.succeeded', '工作流真实执行完成', { finalNodeId: finalNode.id, result: finalOutput });
+    await captureWalletHold(holdId, cost, 'workflow_run', 'task', taskId);
     return taskId;
   } catch (error) {
-    await releaseWalletHold(holdId, 'workflow_run_failed', 'task', taskId);
+    await safeReleaseWalletHold(holdId, 'workflow_run_failed', 'task', taskId);
     await query(`UPDATE tasks SET status='failed', error_message=:message WHERE id=:taskId`, {
       taskId,
       message: error.message.slice(0, 500)
@@ -2263,10 +2450,14 @@ async function selectPlaygroundModel(mode, capabilityKey = '') {
   return { row: selected, schema: json(selected.schema_json, {}) };
 }
 
-async function createWalletHold(userId, amountCents, reason, refType, refId) {
+async function createWalletHold(userId, amountCents, reason, refType, refId, tx = null) {
   const amount = cents(amountCents);
   if (amount <= 0) return null;
-  const result = await query(
+  if (!tx) {
+    return withTransaction((transaction) => createWalletHold(userId, amount, reason, refType, refId, transaction));
+  }
+  const q = db(tx);
+  const result = await q(
     `UPDATE users SET balance_cents = balance_cents - :amount
      WHERE id = :userId AND balance_cents >= :amount`,
     { userId, amount }
@@ -2276,12 +2467,12 @@ async function createWalletHold(userId, amountCents, reason, refType, refId) {
     error.status = 402;
     throw error;
   }
-  const holdResult = await query(
+  const holdResult = await q(
     `INSERT INTO wallet_holds (user_id, amount_cents, reason, ref_type, ref_id)
      VALUES (:userId, :amount, :reason, :refType, :refId)`,
     { userId, amount, reason, refType, refId }
   );
-  await query(
+  await q(
     `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
      VALUES (:userId, :amount, :reason, :refType, :refId)`,
     { userId, amount: -amount, reason: `${reason}_hold`, refType, refId }
@@ -2289,47 +2480,86 @@ async function createWalletHold(userId, amountCents, reason, refType, refId) {
   return holdResult.insertId;
 }
 
-async function captureWalletHold(holdId, captureCents, reason, refType, refId) {
-  if (!holdId) return;
-  const rows = await query('SELECT * FROM wallet_holds WHERE id=:holdId AND status="active"', { holdId });
-  if (!rows.length) return;
+async function captureWalletHold(holdId, captureCents, reason, refType, refId, tx = null) {
+  if (!holdId) return null;
+  if (!tx) {
+    return withTransaction((transaction) => captureWalletHold(holdId, captureCents, reason, refType, refId, transaction));
+  }
+  const q = db(tx);
+  const rows = await q('SELECT * FROM wallet_holds WHERE id=:holdId FOR UPDATE', { holdId });
+  if (!rows.length) {
+    const error = new Error('Wallet hold not found');
+    error.status = 404;
+    throw error;
+  }
   const hold = rows[0];
+  if (hold.status !== 'active') {
+    const error = new Error(`Wallet hold is ${hold.status}, cannot capture`);
+    error.status = 409;
+    throw error;
+  }
   const captured = Math.max(0, Math.min(cents(captureCents), cents(hold.amount_cents)));
   const refund = cents(hold.amount_cents) - captured;
   if (refund > 0) {
-    await query('UPDATE users SET balance_cents = balance_cents + :refund WHERE id=:userId', { refund, userId: hold.user_id });
-    await query(
+    await q('UPDATE users SET balance_cents = balance_cents + :refund WHERE id=:userId', { refund, userId: hold.user_id });
+    await q(
       `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
        VALUES (:userId, :amount, :reason, :refType, :refId)`,
       { userId: hold.user_id, amount: refund, reason: `${reason}_partial_release`, refType, refId }
     );
   }
-  await query(
+  await q(
     `UPDATE wallet_holds
      SET captured_cents=:captured, status=:status
      WHERE id=:holdId`,
     { holdId, captured, status: refund > 0 ? 'partially_captured' : 'captured' }
   );
-  await query(
+  await q(
     `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
      VALUES (:userId, 0, :reason, :refType, :refId)`,
     { userId: hold.user_id, reason, refType, refId }
   );
+  return { holdId, capturedCents: captured, refundCents: refund, userId: hold.user_id };
 }
 
-async function releaseWalletHold(holdId, reason, refType, refId) {
-  if (!holdId) return;
-  const rows = await query('SELECT * FROM wallet_holds WHERE id=:holdId AND status="active"', { holdId });
-  if (!rows.length) return;
+async function releaseWalletHold(holdId, reason, refType, refId, tx = null) {
+  if (!holdId) return null;
+  if (!tx) {
+    return withTransaction((transaction) => releaseWalletHold(holdId, reason, refType, refId, transaction));
+  }
+  const q = db(tx);
+  const rows = await q('SELECT * FROM wallet_holds WHERE id=:holdId FOR UPDATE', { holdId });
+  if (!rows.length) {
+    const error = new Error('Wallet hold not found');
+    error.status = 404;
+    throw error;
+  }
   const hold = rows[0];
-  const amount = cents(hold.amount_cents);
-  await query('UPDATE users SET balance_cents = balance_cents + :amount WHERE id=:userId', { amount, userId: hold.user_id });
-  await query('UPDATE wallet_holds SET status="released", captured_cents=0 WHERE id=:holdId', { holdId });
-  await query(
+  if (hold.status !== 'active') {
+    const error = new Error(`Wallet hold is ${hold.status}, cannot release`);
+    error.status = 409;
+    throw error;
+  }
+  const amount = Math.max(0, cents(hold.amount_cents) - cents(hold.captured_cents));
+  if (amount > 0) {
+    await q('UPDATE users SET balance_cents = balance_cents + :amount WHERE id=:userId', { amount, userId: hold.user_id });
+  }
+  await q('UPDATE wallet_holds SET status="released", captured_cents=0 WHERE id=:holdId', { holdId });
+  await q(
     `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
      VALUES (:userId, :amount, :reason, :refType, :refId)`,
     { userId: hold.user_id, amount, reason, refType, refId }
   );
+  return { holdId, releasedCents: amount, userId: hold.user_id };
+}
+
+async function safeReleaseWalletHold(holdId, reason, refType, refId) {
+  try {
+    return await releaseWalletHold(holdId, reason, refType, refId);
+  } catch (error) {
+    if (error.status === 404 || error.status === 409) return null;
+    throw error;
+  }
 }
 
 async function chargePlaygroundRun(userId, runId, costCents) {
@@ -2497,13 +2727,13 @@ async function executePlaygroundRun({ userId, sessionId, mode, capabilityKey = '
       `UPDATE playground_runs SET status='succeeded', actual_cost_cents=:cost, output_json=:output WHERE id=:runId`,
       { runId, cost: costCents, output: toJson(output) }
     );
-    await captureWalletHold(holdId, costCents, 'playground_run', 'playground_run', runId);
     await query(
       `UPDATE playground_sessions
        SET last_mode=:mode, last_capability_key=:capabilityKey, total_cost_cents=total_cost_cents+:cost, updated_at=CURRENT_TIMESTAMP
        WHERE id=:sessionId`,
       { sessionId, mode, capabilityKey: schema.capabilityKey || capabilityKey || model.model_key, cost: costCents }
     );
+    await captureWalletHold(holdId, costCents, 'playground_run', 'playground_run', runId);
 
     const run = (await query('SELECT * FROM playground_runs WHERE id=:runId', { runId }))[0];
     const sessionMessage = (await query('SELECT * FROM playground_messages WHERE id=:id', { id: assistantMessageResult.insertId }))[0];
@@ -2516,7 +2746,7 @@ async function executePlaygroundRun({ userId, sessionId, mode, capabilityKey = '
       assets
     };
   } catch (error) {
-    await releaseWalletHold(holdId, 'playground_run_failed', 'playground_run', runId);
+    await safeReleaseWalletHold(holdId, 'playground_run_failed', 'playground_run', runId);
     await query(
       `UPDATE playground_runs SET status='failed', error_message=:message, output_json=:output WHERE id=:runId`,
       { runId, message: error.message.slice(0, 500), output: toJson({ error: error.message }) }
@@ -2745,29 +2975,41 @@ app.get('/api/users/me/invite', auth, wrap(async (req, res) => {
 
 app.post('/api/coupons/redeem', auth, wrap(async (req, res) => {
   const body = z.object({ code: z.string().min(1).max(80) }).parse(req.body || {});
-  const rows = await query(
-    `SELECT * FROM coupons
-     WHERE code=:code AND status='active'
-       AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
-       AND redeemed_count < max_redemptions`,
-    { code: body.code }
-  );
-  if (!rows.length) return res.status(404).json({ message: 'Coupon is unavailable or expired' });
-  const coupon = rows[0];
-  const insert = await query(
-    `INSERT IGNORE INTO coupon_redemptions (coupon_id, user_id, amount_cents)
-     VALUES (:couponId, :userId, :amount)`,
-    { couponId: coupon.id, userId: req.user.id, amount: coupon.amount_cents }
-  );
-  if (!insert.affectedRows) return res.status(409).json({ message: 'Coupon already redeemed' });
-  await query('UPDATE coupons SET redeemed_count=redeemed_count+1 WHERE id=:id', { id: coupon.id });
-  await query('UPDATE users SET balance_cents=balance_cents+:amount WHERE id=:userId', { userId: req.user.id, amount: coupon.amount_cents });
-  await query(
-    `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
-     VALUES (:userId, :amount, 'coupon_credit', 'coupon', :couponId)`,
-    { userId: req.user.id, amount: coupon.amount_cents, couponId: coupon.id }
-  );
-  res.json({ ok: true, amountCents: coupon.amount_cents });
+  const result = await withTransaction(async (tx) => {
+    const q = db(tx);
+    const rows = await q('SELECT * FROM coupons WHERE code=:code FOR UPDATE', { code: body.code.trim() });
+    if (!rows.length) {
+      const error = new Error('Coupon is unavailable or expired');
+      error.status = 404;
+      throw error;
+    }
+    const coupon = rows[0];
+    const expired = coupon.expires_at && new Date(coupon.expires_at).getTime() <= Date.now();
+    if (coupon.status !== 'active' || expired || cents(coupon.redeemed_count) >= cents(coupon.max_redemptions)) {
+      const error = new Error('Coupon is unavailable or expired');
+      error.status = 404;
+      throw error;
+    }
+    const insert = await q(
+      `INSERT IGNORE INTO coupon_redemptions (coupon_id, user_id, amount_cents)
+       VALUES (:couponId, :userId, :amount)`,
+      { couponId: coupon.id, userId: req.user.id, amount: coupon.amount_cents }
+    );
+    if (!insert.affectedRows) {
+      const error = new Error('Coupon already redeemed');
+      error.status = 409;
+      throw error;
+    }
+    await q('UPDATE coupons SET redeemed_count=redeemed_count+1 WHERE id=:id', { id: coupon.id });
+    await q('UPDATE users SET balance_cents=balance_cents+:amount WHERE id=:userId', { userId: req.user.id, amount: coupon.amount_cents });
+    await q(
+      `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+       VALUES (:userId, :amount, 'coupon_credit', 'coupon', :couponId)`,
+      { userId: req.user.id, amount: coupon.amount_cents, couponId: coupon.id }
+    );
+    return { ok: true, amountCents: coupon.amount_cents };
+  });
+  res.json(result);
 }));
 
 app.get('/api/withdraw-orders', auth, wrap(async (req, res) => {
@@ -2793,32 +3035,28 @@ app.post('/api/withdraw-orders', auth, wrap(async (req, res) => {
   }).parse(req.body || {});
   const feeCents = 0;
   const arrivalCents = body.amountCents - feeCents;
-  const order = await query(
-    `INSERT INTO withdraw_orders
-     (user_id, amount_cents, fee_cents, arrival_cents, channel, account_name, account_no_masked, payout_json)
-     VALUES (:userId, :amount, :fee, :arrival, :channel, :accountName, :accountNoMasked, :payout)`,
-    {
-      userId: req.user.id,
-      amount: body.amountCents,
-      fee: feeCents,
-      arrival: arrivalCents,
-      channel: body.channel,
-      accountName: body.accountName,
-      accountNoMasked: maskAccount(body.accountNo),
-      payout: toJson({ accountName: body.accountName, accountNo: body.accountNo })
-    }
-  );
-  try {
-    const holdId = await createWalletHold(req.user.id, body.amountCents, 'withdraw_requested', 'withdraw_order', order.insertId);
-    await query('UPDATE withdraw_orders SET wallet_hold_id=:holdId WHERE id=:id', { holdId, id: order.insertId });
-    res.status(201).json({ id: order.insertId, status: 'pending', amountCents: body.amountCents, arrivalCents });
-  } catch (error) {
-    await query('UPDATE withdraw_orders SET status="cancelled", reject_reason=:reason WHERE id=:id', {
-      id: order.insertId,
-      reason: error.message.slice(0, 300)
-    });
-    throw error;
-  }
+  const order = await withTransaction(async (tx) => {
+    const q = db(tx);
+    const result = await q(
+      `INSERT INTO withdraw_orders
+       (user_id, amount_cents, fee_cents, arrival_cents, channel, account_name, account_no_masked, payout_json)
+       VALUES (:userId, :amount, :fee, :arrival, :channel, :accountName, :accountNoMasked, :payout)`,
+      {
+        userId: req.user.id,
+        amount: body.amountCents,
+        fee: feeCents,
+        arrival: arrivalCents,
+        channel: body.channel,
+        accountName: body.accountName,
+        accountNoMasked: maskAccount(body.accountNo),
+        payout: toJson({ accountName: body.accountName, accountNo: body.accountNo })
+      }
+    );
+    const holdId = await createWalletHold(req.user.id, body.amountCents, 'withdraw_requested', 'withdraw_order', result.insertId, tx);
+    await q('UPDATE withdraw_orders SET wallet_hold_id=:holdId WHERE id=:id', { holdId, id: result.insertId });
+    return { id: result.insertId, status: 'pending', amountCents: body.amountCents, arrivalCents };
+  });
+  res.status(201).json(order);
 }));
 
 app.get('/api/payments/recharge-orders', auth, wrap(async (req, res) => {
@@ -2859,6 +3097,31 @@ app.post('/api/payments/recharge-orders', auth, wrap(async (req, res) => {
 }));
 
 app.post('/api/admin/payments/:id/confirm', auth, adminOnly, wrap(async (req, res) => {
+  const result = await withTransaction(async (tx) => {
+    const q = db(tx);
+    const orders = await q('SELECT * FROM payment_orders WHERE id = :id AND status = "pending" FOR UPDATE', { id: req.params.id });
+    if (!orders.length) {
+      const error = new Error('Pending payment order not found');
+      error.status = 404;
+      throw error;
+    }
+    const order = orders[0];
+    await q('UPDATE payment_orders SET status="paid" WHERE id=:id', { id: order.id });
+    await q('UPDATE users SET balance_cents = balance_cents + :amount WHERE id = :userId', { amount: order.amount_cents, userId: order.user_id });
+    await q(
+      `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+       VALUES (:userId, :amount, 'manual_payment_confirmed', 'payment_order', :orderId)`,
+      { userId: order.user_id, amount: order.amount_cents, orderId: order.id }
+    );
+    const inviteReward = await grantInviteRewardIfNeeded(order.user_id, order.id, tx);
+    await q('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "payment_confirmed", :detail)', {
+      actorId: req.user.id,
+      detail: toJson({ orderId: order.id, userId: order.user_id, amountCents: order.amount_cents, inviteReward })
+    });
+    return { ok: true, inviteReward };
+  });
+  res.json(result);
+  return;
   const orders = await query('SELECT * FROM payment_orders WHERE id = :id AND status = "pending"', { id: req.params.id });
   if (!orders.length) return res.status(404).json({ message: '待确认订单不存在' });
   const order = orders[0];
@@ -2882,26 +3145,50 @@ app.patch('/api/admin/withdraw-orders/:id', auth, adminOnly, wrap(async (req, re
     status: z.enum(['approved', 'paid', 'rejected', 'cancelled']),
     rejectReason: z.string().max(300).optional()
   }).parse(req.body || {});
-  const rows = await query('SELECT * FROM withdraw_orders WHERE id=:id', { id: req.params.id });
-  if (!rows.length) return res.status(404).json({ message: 'Withdraw order not found' });
-  const order = rows[0];
-  if (['paid', 'rejected', 'cancelled'].includes(order.status)) {
-    return res.status(409).json({ message: 'Withdraw order is already closed' });
-  }
-  if (body.status === 'paid') {
-    await captureWalletHold(order.wallet_hold_id, order.amount_cents, 'withdraw_paid', 'withdraw_order', order.id);
-  } else if (body.status === 'rejected' || body.status === 'cancelled') {
-    await releaseWalletHold(order.wallet_hold_id, body.status === 'rejected' ? 'withdraw_rejected' : 'withdraw_cancelled', 'withdraw_order', order.id);
-  }
-  await query(
-    `UPDATE withdraw_orders SET status=:status, reject_reason=:rejectReason WHERE id=:id`,
-    { id: order.id, status: body.status, rejectReason: body.rejectReason || null }
-  );
-  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_withdraw_update", :detail)', {
-    actorId: req.user.id,
-    detail: toJson({ withdrawOrderId: order.id, ...body })
+  const result = await withTransaction(async (tx) => {
+    const q = db(tx);
+    const rows = await q('SELECT * FROM withdraw_orders WHERE id=:id FOR UPDATE', { id: req.params.id });
+    if (!rows.length) {
+      const error = new Error('Withdraw order not found');
+      error.status = 404;
+      throw error;
+    }
+    const order = rows[0];
+    if (['paid', 'rejected', 'cancelled'].includes(order.status)) {
+      const error = new Error('Withdraw order is already closed');
+      error.status = 409;
+      throw error;
+    }
+    const allowed = {
+      pending: ['approved', 'paid', 'rejected', 'cancelled'],
+      approved: ['paid', 'rejected', 'cancelled']
+    };
+    if (!allowed[order.status]?.includes(body.status)) {
+      const error = new Error(`Invalid withdraw status transition: ${order.status} -> ${body.status}`);
+      error.status = 409;
+      throw error;
+    }
+    if ((body.status === 'paid' || body.status === 'rejected' || body.status === 'cancelled') && !order.wallet_hold_id) {
+      const error = new Error('Withdraw order has no wallet hold');
+      error.status = 409;
+      throw error;
+    }
+    if (body.status === 'paid') {
+      await captureWalletHold(order.wallet_hold_id, order.amount_cents, 'withdraw_paid', 'withdraw_order', order.id, tx);
+    } else if (body.status === 'rejected' || body.status === 'cancelled') {
+      await releaseWalletHold(order.wallet_hold_id, body.status === 'rejected' ? 'withdraw_rejected' : 'withdraw_cancelled', 'withdraw_order', order.id, tx);
+    }
+    await q(
+      `UPDATE withdraw_orders SET status=:status, reject_reason=:rejectReason WHERE id=:id`,
+      { id: order.id, status: body.status, rejectReason: body.rejectReason || null }
+    );
+    await q('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_withdraw_update", :detail)', {
+      actorId: req.user.id,
+      detail: toJson({ withdrawOrderId: order.id, fromStatus: order.status, ...body })
+    });
+    return { ok: true };
   });
-  res.json({ ok: true });
+  res.json(result);
 }));
 
 app.post('/api/admin/coupons', auth, adminOnly, wrap(async (req, res) => {
@@ -3625,6 +3912,33 @@ app.get('/api/playground/runs/:id', auth, wrap(async (req, res) => {
   res.json(playgroundRunDto(rows[0]));
 }));
 
+app.get('/api/provider-jobs', auth, wrap(async (req, res) => {
+  const { page, pageSize, offset } = pageParams(req);
+  const params = { userId: req.user.id };
+  const where = ['user_id=:userId'];
+  pushSearchWhere(where, params, String(req.query.q || req.query.keyword || '').trim(), ['id', 'provider_key', 'model_key', 'upstream_job_id', 'status', 'mode']);
+  if (req.query.status && req.query.status !== 'all') {
+    where.push('status=:status');
+    params.status = req.query.status;
+  }
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  const countRows = await query(`SELECT COUNT(*) total FROM provider_jobs ${whereSql}`, params);
+  const rows = await query(`SELECT * FROM provider_jobs ${whereSql} ORDER BY id DESC LIMIT ${pageSize} OFFSET ${offset}`, params);
+  res.json(pagePayload({ rows, total: Number(countRows[0]?.total || 0), page, pageSize }));
+}));
+
+app.post('/api/provider-jobs/:id/refresh', auth, wrap(async (req, res) => {
+  const rows = await query('SELECT * FROM provider_jobs WHERE id=:id AND user_id=:userId', { id: req.params.id, userId: req.user.id });
+  if (!rows.length) return res.status(404).json({ message: 'Provider job not found' });
+  res.json(await refreshProviderJob(rows[0]));
+}));
+
+app.post('/api/admin/provider-jobs/:id/refresh', auth, adminOnly, wrap(async (req, res) => {
+  const rows = await query('SELECT * FROM provider_jobs WHERE id=:id', { id: req.params.id });
+  if (!rows.length) return res.status(404).json({ message: 'Provider job not found' });
+  res.json(await refreshProviderJob(rows[0]));
+}));
+
 app.get('/api/admin/overview', auth, adminOnly, wrap(async (req, res) => {
   const [[users], [workflows], [tasks], [orders], [assets], recentTasks, recentOrders] = await Promise.all([
     query('SELECT COUNT(*) count, SUM(balance_cents) balance FROM users'),
@@ -3820,6 +4134,60 @@ app.post('/api/admin/users/:id/balance', auth, adminOnly, wrap(async (req, res) 
     detail: toJson({ targetUserId: req.params.id, mode: body.mode, amountCents: body.amountCents, delta, reason: body.reason })
   });
   res.json({ ok: true, delta });
+}));
+
+app.get('/api/admin/provider-models', auth, adminOnly, wrap(async (req, res) => {
+  const { page, pageSize, offset } = adminPageParams(req);
+  const params = {};
+  const where = [];
+  const keyword = String(req.query.q || req.query.keyword || '').trim();
+  if (keyword) {
+    params.keyword = `%${keyword}%`;
+    where.push(`(
+      CAST(pmr.id AS CHAR) LIKE :keyword OR
+      pmr.provider_key LIKE :keyword OR
+      pmr.upstream_model_name LIKE :keyword OR
+      pmr.status LIKE :keyword OR
+      mc.model_key LIKE :keyword OR
+      mc.name LIKE :keyword
+    )`);
+  }
+  if (req.query.status && req.query.status !== 'all') {
+    where.push('pmr.status = :status');
+    params.status = req.query.status;
+  }
+  const joinSql = `
+    FROM provider_models_raw pmr
+    LEFT JOIN model_capabilities mc
+      ON mc.provider = pmr.provider_key
+     AND (
+       JSON_UNQUOTE(JSON_EXTRACT(mc.schema_json, '$.upstreamModelName')) = pmr.upstream_model_name OR
+       JSON_UNQUOTE(JSON_EXTRACT(mc.schema_json, '$.upstream_model_name')) = pmr.upstream_model_name
+     )`;
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const countRows = await query(`SELECT COUNT(*) total ${joinSql} ${whereSql}`, params);
+  const rows = await query(
+    `SELECT
+       pmr.*,
+       mc.id mapped_capability_id,
+       mc.model_key mapped_model_key,
+       mc.name mapped_name,
+       mc.modality mapped_modality,
+       mc.price_cents mapped_price_cents,
+       mc.latency_ms mapped_latency_ms,
+       mc.status mapped_capability_status,
+       mc.schema_json mapped_schema_json
+     ${joinSql}
+     ${whereSql}
+     ORDER BY pmr.id DESC LIMIT ${pageSize} OFFSET ${offset}`,
+    params
+  );
+  res.json(adminPageResult({
+    rows: rows.map(adminJsonDto),
+    total: Number(countRows[0]?.total || 0),
+    page,
+    pageSize
+  }));
 }));
 
 app.patch('/api/admin/models/:id', auth, adminOnly, wrap(async (req, res) => {
@@ -4146,6 +4514,12 @@ const adminResources = {
   'platform-revenue': {
     table: 'platform_revenue_ledgers',
     searchFields: ['id', 'reason', 'ref_type', 'ref_id']
+  },
+  'provider-jobs': {
+    table: 'provider_jobs',
+    select: 'id, user_id, provider_key, model_key, upstream_model_name, upstream_job_id, local_ref_type, local_ref_id, asset_id, mode, status, polling_url, error_message, created_at, updated_at',
+    searchFields: ['id', 'user_id', 'provider_key', 'model_key', 'upstream_job_id', 'mode', 'status', 'error_message'],
+    statusField: 'status'
   },
   'workshop-comments': {
     table: 'workshop_comments',
