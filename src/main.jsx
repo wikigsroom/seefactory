@@ -570,6 +570,7 @@ function App() {
   const [pages, setPages] = useState({});
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [actionBusy, setActionBusy] = useState('');
   const [drawer, setDrawer] = useState(null);
 
   const pageState = pages[active] || defaultPage;
@@ -594,10 +595,10 @@ function App() {
     return body;
   }
 
-  async function load(section = active, nextState = null) {
+  async function load(section = active, nextState = null, options = {}) {
     if (!token) return;
     setLoading(true);
-    setMessage('');
+    if (options.clearMessage !== false) setMessage('');
     try {
       const me = await api('/api/users/me');
       setUser(me);
@@ -650,7 +651,7 @@ function App() {
 
   async function refreshWith(patch = {}) {
     const next = { ...defaultPage, ...pageState, ...patch };
-    await load(active, next);
+    await load(active, next, { clearMessage: false });
   }
 
   async function createUser(payload) {
@@ -734,15 +735,37 @@ function App() {
   }
 
   async function testProvider(row) {
-    const result = await api(`/api/admin/providers/${row.id}/test`, { method: 'POST' });
-    setMessage(`供应方 #${row.id} 测试通过：${result.modelCount || 0} 个模型，${result.responseMs || 0}ms`);
-    await refreshWith();
+    const key = `provider-test-${row.id}`;
+    if (actionBusy) return;
+    setActionBusy(key);
+    setMessage(`正在测试供应方 #${row.id}...`);
+    try {
+      const result = await api(`/api/admin/providers/${row.id}/test`, { method: 'POST' });
+      setMessage(`供应方 #${row.id} 测试通过：${result.modelCount || 0} 个模型，${result.responseMs || 0}ms`);
+      await refreshWith();
+    } catch (error) {
+      setMessage(`供应方 #${row.id} 测试失败：${error.message}`);
+      await refreshWith();
+    } finally {
+      setActionBusy('');
+    }
   }
 
   async function syncProvider(row) {
-    const result = await api(`/api/admin/providers/${row.id}/sync-models`, { method: 'POST' });
-    setMessage(`供应方 #${row.id} 已同步 ${result.syncedCount || 0} 个模型`);
-    await refreshWith();
+    const key = `provider-sync-${row.id}`;
+    if (actionBusy) return;
+    setActionBusy(key);
+    setMessage(`正在同步供应方 #${row.id} 的上游模型...`);
+    try {
+      const result = await api(`/api/admin/providers/${row.id}/sync-models`, { method: 'POST' });
+      setMessage(`供应方 #${row.id} 已同步 ${result.syncedCount || 0} 个模型`);
+      await refreshWith();
+    } catch (error) {
+      setMessage(`供应方 #${row.id} 同步失败：${error.message}`);
+      await refreshWith();
+    } finally {
+      setActionBusy('');
+    }
   }
 
   async function updateWithdraw(row, payload) {
@@ -895,6 +918,7 @@ function App() {
             refundOrder={refundOrder}
             testProvider={testProvider}
             syncProvider={syncProvider}
+            actionBusy={actionBusy}
             refreshProviderJob={refreshProviderJob}
             pollProviderJobs={pollProviderJobs}
           />
@@ -966,7 +990,7 @@ function Overview({ metrics, overview, setActive, setDrawer }) {
   );
 }
 
-function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, refundOrder, testProvider, syncProvider, refreshProviderJob, pollProviderJobs }) {
+function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, refundOrder, testProvider, syncProvider, actionBusy, refreshProviderJob, pollProviderJobs }) {
   const columns = config.columns;
   const rows = pageState.items || [];
 
@@ -1028,7 +1052,7 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
               <div className="tr" key={row.id || row.setting_key} style={{ '--cols': columns.length + 1 }}>
                 {columns.map((key) => <span key={key} title={formatValue(key, row[key])}>{formatValue(key, row[key])}</span>)}
                 <span className="row-actions">
-                  <RowActions section={section} row={row} setDrawer={setDrawer} confirmOrder={confirmOrder} refundOrder={refundOrder} testProvider={testProvider} syncProvider={syncProvider} refreshProviderJob={refreshProviderJob} />
+                  <RowActions section={section} row={row} setDrawer={setDrawer} confirmOrder={confirmOrder} refundOrder={refundOrder} testProvider={testProvider} syncProvider={syncProvider} actionBusy={actionBusy} refreshProviderJob={refreshProviderJob} />
                 </span>
               </div>
             ))}
@@ -1040,13 +1064,16 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
   );
 }
 
-function RowActions({ section, row, setDrawer, confirmOrder, refundOrder, testProvider, syncProvider, refreshProviderJob }) {
+function RowActions({ section, row, setDrawer, confirmOrder, refundOrder, testProvider, syncProvider, actionBusy, refreshProviderJob }) {
   if (section === 'providers') {
+    const testing = actionBusy === `provider-test-${row.id}`;
+    const syncing = actionBusy === `provider-sync-${row.id}`;
+    const disabled = Boolean(actionBusy);
     return (
       <>
-        <button onClick={() => testProvider(row)}><Activity size={14} /> 测试</button>
-        <button onClick={() => syncProvider(row)}><RefreshCw size={14} /> 同步模型</button>
-        <button onClick={() => setDrawer({ type: 'provider', row })}><Pencil size={14} /> 编辑</button>
+        <button disabled={disabled} onClick={() => testProvider(row)}><Activity size={14} /> {testing ? '测试中...' : '测试'}</button>
+        <button disabled={disabled} onClick={() => syncProvider(row)}><RefreshCw size={14} /> {syncing ? '同步中...' : '同步模型'}</button>
+        <button disabled={disabled} onClick={() => setDrawer({ type: 'provider', row })}><Pencil size={14} /> 编辑</button>
       </>
     );
   }
