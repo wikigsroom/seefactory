@@ -1663,15 +1663,27 @@ function composeTextReply({ prompt = '', instruction = '', asset = null, mode = 
 
 async function saveVideoBriefAsset(userId, { prompt, mode, sourceAsset = null, params = {}, nodeId = null, runId = null }) {
   const duration = Math.max(2, Math.min(Number(params.duration || 6), 30));
+  const ratio = params.ratio || params.aspectRatio || '9:16';
+  const videoParams = {
+    duration,
+    ratio,
+    resolution: params.resolution || '720p',
+    fps: Number(params.fps || 24),
+    motion: params.motion || '',
+    motionStrength: params.motionStrength || params.motion_strength || 'medium',
+    cameraMotion: params.cameraMotion || params.camera_motion || 'slow_push',
+    seed: params.seed ?? null,
+    negativePrompt: params.negativePrompt || params.negative_prompt || ''
+  };
   const payload = {
     kind: 'seeFactory.video.brief',
     mode,
     prompt,
     sourceAsset: sourceAsset ? { id: sourceAsset.id, title: sourceAsset.title, url: sourceAsset.url } : null,
-    params: { duration, ratio: params.ratio || '9:16', motion: params.motion || '' },
+    params: videoParams,
     frames: [
       { t: 0, camera: 'establishing', note: '建立场景和主体关系' },
-      { t: Math.max(1, Math.floor(duration / 2)), camera: 'motion', note: params.motion || '主体产生轻微运动和情绪变化' },
+      { t: Math.max(1, Math.floor(duration / 2)), camera: videoParams.cameraMotion, note: params.motion || '主体产生轻微运动和情绪变化' },
       { t: duration, camera: 'finish', note: '保留可用于短剧剪辑的结束画面' }
     ],
     createdAt: new Date().toISOString()
@@ -1689,7 +1701,13 @@ async function saveVideoBriefAsset(userId, { prompt, mode, sourceAsset = null, p
       prompt,
       sourceAssetId: sourceAsset?.id || null,
       duration,
-      ratio: params.ratio || '9:16',
+      ratio,
+      resolution: videoParams.resolution,
+      fps: videoParams.fps,
+      motionStrength: videoParams.motionStrength,
+      cameraMotion: videoParams.cameraMotion,
+      seed: videoParams.seed,
+      negativePrompt: videoParams.negativePrompt,
       status: 'succeeded',
       generatedBy: 'local-video-brief',
       note: '本地运行器生成可追溯视频任务资产；接入 QuantumNous/new-api provider 后替换为真实视频 URL。'
