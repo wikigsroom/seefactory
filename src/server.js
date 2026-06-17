@@ -5128,16 +5128,22 @@ app.patch('/api/admin/components/:id', auth, adminOnly, wrap(async (req, res) =>
 
 app.post('/api/admin/providers', auth, adminOnly, wrap(async (req, res) => {
   const body = z.object({
-    providerKey: z.string().min(2).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/i),
-    name: z.string().min(1).max(120),
-    endpointBaseUrl: z.string().min(1).max(500),
-    apiKey: z.string().max(500).optional(),
+    providerKey: z.string().trim().min(2).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/i),
+    name: z.string().trim().min(1).max(120),
+    endpointBaseUrl: z.string().trim().min(1).max(500),
+    apiKey: z.string().trim().max(500).optional(),
     status: z.enum(['testing', 'enabled', 'disabled', 'failed']).default('testing'),
     weight: z.number().int().min(1).max(1000).default(1),
     priority: z.number().int().min(1).max(10000).default(100),
     settings: z.any().optional(),
     modelMapping: z.any().optional()
   }).parse(req.body);
+  const existing = await query('SELECT id FROM providers WHERE provider_key=:providerKey LIMIT 1', {
+    providerKey: body.providerKey
+  });
+  if (existing.length) {
+    return res.status(409).json({ message: '供应方标识已存在，请更换标识或编辑现有供应方' });
+  }
   const result = await query(
     `INSERT INTO providers
       (provider_key, name, endpoint_base_url, api_key_encrypted, status, weight, priority, settings_json, model_mapping_json)
@@ -5164,17 +5170,17 @@ app.post('/api/admin/providers', auth, adminOnly, wrap(async (req, res) => {
 
 app.patch('/api/admin/providers/:id', auth, adminOnly, wrap(async (req, res) => {
   const body = z.object({
-    name: z.string().min(1).max(120).optional(),
-    endpointBaseUrl: z.string().min(1).max(500).optional(),
-    apiKey: z.string().max(500).optional(),
+    name: z.string().trim().min(1).max(120).optional(),
+    endpointBaseUrl: z.string().trim().min(1).max(500).optional(),
+    apiKey: z.string().trim().max(500).optional(),
     status: z.enum(['testing', 'enabled', 'disabled', 'failed']).optional(),
     weight: z.number().int().min(1).max(1000).optional(),
     priority: z.number().int().min(1).max(10000).optional(),
     settings: z.any().optional(),
     modelMapping: z.any().optional(),
-    failureReason: z.string().max(500).optional()
+    failureReason: z.string().trim().max(500).optional()
   }).parse(req.body);
-  await query(
+  const result = await query(
     `UPDATE providers SET
       name = COALESCE(:name, name),
       endpoint_base_url = COALESCE(:endpointBaseUrl, endpoint_base_url),
@@ -5199,6 +5205,9 @@ app.patch('/api/admin/providers/:id', auth, adminOnly, wrap(async (req, res) => 
       failureReason: body.failureReason || null
     }
   );
+  if (result.affectedRows === 0) {
+    return res.status(404).json({ message: '供应方不存在' });
+  }
   await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_provider_update", :detail)', {
     actorId: req.user.id,
     detail: toJson({ providerId: req.params.id, ...body, apiKey: body.apiKey ? '[updated]' : undefined })
@@ -5560,6 +5569,9 @@ for (const [name, config] of Object.entries(adminResources)) {
 app.use((error, req, res, next) => {
   if (error instanceof z.ZodError) {
     return res.status(400).json({ message: '参数校验失败', issues: error.issues });
+  }
+  if (error.code === 'ER_DUP_ENTRY') {
+    return res.status(409).json({ message: '数据已存在，请检查唯一标识是否重复' });
   }
   console.error(error);
   res.status(error.status || 500).json({ message: error.message || '服务器内部错误' });
