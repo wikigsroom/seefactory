@@ -480,7 +480,7 @@ function pagePayload({ rows, total, page, pageSize }) {
 }
 
 function wantsPage(req) {
-  return ['page', 'p', 'pageSize', 'page_size', 'size', 'q', 'keyword', 'status', 'direction', 'assetType', 'sort', 'licenseMode'].some((key) => req.query[key] !== undefined);
+  return ['page', 'p', 'pageSize', 'page_size', 'size', 'q', 'keyword', 'status', 'direction', 'assetType', 'sort', 'sortBy', 'sortDir', 'orderBy', 'order', 'licenseMode'].some((key) => req.query[key] !== undefined);
 }
 
 async function migrate() {
@@ -3571,7 +3571,18 @@ app.get('/api/wallet/ledgers', auth, wrap(async (req, res) => {
   if (req.query.direction === 'expense') where.push('amount_cents < 0');
   const whereSql = `WHERE ${where.join(' AND ')}`;
   const countRows = await query(`SELECT COUNT(*) total FROM wallet_ledgers ${whereSql}`, params);
-  const rows = await query(`SELECT * FROM wallet_ledgers ${whereSql} ORDER BY id DESC LIMIT ${pageSize} OFFSET ${offset}`, params);
+  const rows = await query(
+    `SELECT * FROM wallet_ledgers ${whereSql}
+     ORDER BY ${safeOrderBy(req, 'id DESC', {
+       id: 'id',
+       amount_cents: 'amount_cents',
+       reason: 'reason',
+       ref_type: 'ref_type',
+       ref_id: 'ref_id',
+       created_at: 'created_at'
+     })} LIMIT ${pageSize} OFFSET ${offset}`,
+    params
+  );
   res.json(pagePayload({ rows, total: Number(countRows[0]?.total || 0), page, pageSize }));
 }));
 
@@ -3642,7 +3653,20 @@ app.get('/api/withdraw-orders', auth, wrap(async (req, res) => {
   }
   const whereSql = `WHERE ${where.join(' AND ')}`;
   const countRows = await query(`SELECT COUNT(*) total FROM withdraw_orders ${whereSql}`, params);
-  const rows = await query(`SELECT * FROM withdraw_orders ${whereSql} ORDER BY id DESC LIMIT ${pageSize} OFFSET ${offset}`, params);
+  const rows = await query(
+    `SELECT * FROM withdraw_orders ${whereSql}
+     ORDER BY ${safeOrderBy(req, 'id DESC', {
+       id: 'id',
+       amount_cents: 'amount_cents',
+       fee_cents: 'fee_cents',
+       arrival_cents: 'arrival_cents',
+       channel: 'channel',
+       status: 'status',
+       created_at: 'created_at',
+       updated_at: 'updated_at'
+     })} LIMIT ${pageSize} OFFSET ${offset}`,
+    params
+  );
   res.json(pagePayload({ rows, total: Number(countRows[0]?.total || 0), page, pageSize }));
 }));
 
@@ -3694,7 +3718,21 @@ app.get('/api/payments/recharge-orders', auth, wrap(async (req, res) => {
     return res.json(await query(`SELECT * FROM payment_orders ${whereSql} ORDER BY id DESC LIMIT 80`, params));
   }
   const countRows = await query(`SELECT COUNT(*) total FROM payment_orders ${whereSql}`, params);
-  const rows = await query(`SELECT * FROM payment_orders ${whereSql} ORDER BY id DESC LIMIT ${pageSize} OFFSET ${offset}`, params);
+  const rows = await query(
+    `SELECT * FROM payment_orders ${whereSql}
+     ORDER BY ${safeOrderBy(req, 'id DESC', {
+       id: 'id',
+       amount_cents: 'amount_cents',
+       status: 'status',
+       channel: 'channel',
+       purpose: 'purpose',
+       ref_type: 'ref_type',
+       ref_id: 'ref_id',
+       created_at: 'created_at',
+       updated_at: 'updated_at'
+     })} LIMIT ${pageSize} OFFSET ${offset}`,
+    params
+  );
   res.json(pagePayload({ rows, total: Number(countRows[0]?.total || 0), page, pageSize }));
 }));
 
@@ -4027,7 +4065,19 @@ app.get('/api/workflows', auth, wrap(async (req, res) => {
   }
   const whereSql = `WHERE ${where.join(' AND ')}`;
   const countRows = await query(`SELECT COUNT(*) total FROM workflows ${whereSql}`, params);
-  const rows = await query(`SELECT * FROM workflows ${whereSql} ORDER BY updated_at DESC LIMIT ${pageSize} OFFSET ${offset}`, params);
+  const rows = await query(
+    `SELECT * FROM workflows ${whereSql}
+     ORDER BY ${safeOrderBy(req, 'updated_at DESC', {
+       id: 'id',
+       title: 'title',
+       visibility: 'visibility',
+       latest_version: 'latest_version',
+       status: 'status',
+       created_at: 'created_at',
+       updated_at: 'updated_at'
+     })} LIMIT ${pageSize} OFFSET ${offset}`,
+    params
+  );
   res.json(pagePayload({ rows: rows.map((row) => workflowDto(row)), total: Number(countRows[0]?.total || 0), page, pageSize }));
 }));
 
@@ -4472,10 +4522,35 @@ app.get('/api/tasks', auth, wrap(async (req, res) => {
   const rows = await query(
     `SELECT t.*, w.title workflow_title, wi.title workshop_title
      ${joinSql} ${whereSql}
-     ORDER BY t.id DESC LIMIT ${pageSize} OFFSET ${offset}`,
+     ORDER BY ${safeOrderBy(req, 't.id DESC', {
+       id: 't.id',
+       status: 't.status',
+       cost_cents: 't.cost_cents',
+       workflow_id: 't.workflow_id',
+       workshop_item_id: 't.workshop_item_id',
+       workflow_title: 'w.title',
+       workshop_title: 'wi.title',
+       created_at: 't.created_at',
+       updated_at: 't.updated_at'
+     })} LIMIT ${pageSize} OFFSET ${offset}`,
     params
   );
   res.json(pagePayload({ rows: rows.map(taskDto), total: Number(countRows[0]?.total || 0), page, pageSize }));
+}));
+
+app.post('/api/tasks/batch-cancel', auth, wrap(async (req, res) => {
+  const body = z.object({
+    ids: z.array(z.coerce.number().int().positive()).min(1).max(100)
+  }).parse(req.body || {});
+  const ids = [...new Set(body.ids.map(Number))];
+  const idWhere = idListWhere(ids);
+  const result = await query(
+    `UPDATE tasks
+     SET status='cancelled'
+     WHERE user_id=:userId AND status IN ('queued','running') AND id IN (${idWhere.sql})`,
+    { userId: req.user.id, ...idWhere.params }
+  );
+  res.json({ ok: true, requested: ids.length, updated: result.affectedRows || 0 });
 }));
 
 app.get('/api/tasks/:id', auth, wrap(async (req, res) => {
@@ -4528,7 +4603,16 @@ app.get('/api/assets', auth, wrap(async (req, res) => {
   }
   const whereSql = `WHERE ${where.join(' AND ')}`;
   const countRows = await query(`SELECT COUNT(*) total FROM assets ${whereSql}`, params);
-  const rows = await query(`SELECT * FROM assets ${whereSql} ORDER BY id DESC LIMIT ${pageSize} OFFSET ${offset}`, params);
+  const rows = await query(
+    `SELECT * FROM assets ${whereSql}
+     ORDER BY ${safeOrderBy(req, 'id DESC', {
+       id: 'id',
+       title: 'title',
+       asset_type: 'asset_type',
+       created_at: 'created_at'
+     })} LIMIT ${pageSize} OFFSET ${offset}`,
+    params
+  );
   res.json(pagePayload({ rows: rows.map(assetDto), total: Number(countRows[0]?.total || 0), page, pageSize }));
 }));
 
@@ -4578,7 +4662,17 @@ app.get('/api/playground/sessions', auth, wrap(async (req, res) => {
   const whereSql = `WHERE ${where.join(' AND ')}`;
   const countRows = await query(`SELECT COUNT(*) total FROM playground_sessions ${whereSql}`, params);
   const rows = await query(
-    `SELECT * FROM playground_sessions ${whereSql} ORDER BY updated_at DESC, id DESC LIMIT ${pageSize} OFFSET ${offset}`,
+    `SELECT * FROM playground_sessions ${whereSql}
+     ORDER BY ${safeOrderBy(req, 'updated_at DESC, id DESC', {
+       id: 'id',
+       title: 'title',
+       session_type: 'session_type',
+       last_mode: 'last_mode',
+       total_cost_cents: 'total_cost_cents',
+       status: 'status',
+       created_at: 'created_at',
+       updated_at: 'updated_at'
+     })} LIMIT ${pageSize} OFFSET ${offset}`,
     params
   );
   res.json(pagePayload({ rows: rows.map(playgroundSessionDto), total: Number(countRows[0]?.total || 0), page, pageSize }));
@@ -4741,8 +4835,45 @@ app.get('/api/provider-jobs', auth, wrap(async (req, res) => {
   }
   const whereSql = `WHERE ${where.join(' AND ')}`;
   const countRows = await query(`SELECT COUNT(*) total FROM provider_jobs ${whereSql}`, params);
-  const rows = await query(`SELECT * FROM provider_jobs ${whereSql} ORDER BY id DESC LIMIT ${pageSize} OFFSET ${offset}`, params);
+  const rows = await query(
+    `SELECT * FROM provider_jobs ${whereSql}
+     ORDER BY ${safeOrderBy(req, 'id DESC', {
+       id: 'id',
+       provider_key: 'provider_key',
+       model_key: 'model_key',
+       upstream_job_id: 'upstream_job_id',
+       mode: 'mode',
+       status: 'status',
+       asset_id: 'asset_id',
+       created_at: 'created_at',
+       updated_at: 'updated_at'
+     })} LIMIT ${pageSize} OFFSET ${offset}`,
+    params
+  );
   res.json(pagePayload({ rows, total: Number(countRows[0]?.total || 0), page, pageSize }));
+}));
+
+app.post('/api/provider-jobs/batch-refresh', auth, wrap(async (req, res) => {
+  const body = z.object({
+    ids: z.array(z.coerce.number().int().positive()).min(1).max(50)
+  }).parse(req.body || {});
+  const ids = [...new Set(body.ids.map(Number))];
+  const idWhere = idListWhere(ids);
+  const rows = await query(
+    `SELECT * FROM provider_jobs
+     WHERE user_id=:userId AND id IN (${idWhere.sql})
+     ORDER BY id DESC`,
+    { userId: req.user.id, ...idWhere.params }
+  );
+  const results = [];
+  for (const row of rows) {
+    try {
+      results.push(await refreshProviderJob(row));
+    } catch (error) {
+      results.push({ id: row.id, status: row.status, error: error.message });
+    }
+  }
+  res.json({ ok: true, requested: ids.length, refreshed: results.length, results });
 }));
 
 app.post('/api/provider-jobs/:id/refresh', auth, wrap(async (req, res) => {
@@ -4823,7 +4954,35 @@ function pushSearchWhere(where, params, keyword, fields) {
   where.push(`(${parts.join(' OR ')})`);
 }
 
-async function adminPaginatedSelect({ req, table, select = '*', searchFields = [], statusField = null, orderBy = 'id DESC', extraWhere = [] }) {
+function sortDirection(value, fallback = 'DESC') {
+  const normalized = String(value || '').toLowerCase();
+  return normalized === 'asc' ? 'ASC' : normalized === 'desc' ? 'DESC' : fallback;
+}
+
+function safeOrderBy(req, fallback = 'id DESC', allowed = {}) {
+  const rawSort = String(req.query.sortBy || req.query.orderBy || '').trim();
+  const legacySort = String(req.query.sort || '').trim();
+  const requested = rawSort || (/^-?[a-zA-Z0-9_]+$/.test(legacySort) ? legacySort : '');
+  if (!requested) return fallback;
+  const descByPrefix = requested.startsWith('-');
+  const key = requested.replace(/^-/, '');
+  const direction = descByPrefix ? 'DESC' : sortDirection(req.query.sortDir || req.query.order || req.query.direction, 'DESC');
+  if (allowed[key]) return `${allowed[key]} ${direction}`;
+  if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) return `\`${key}\` ${direction}`;
+  return fallback;
+}
+
+function idListWhere(ids, prefix = 'id') {
+  const params = {};
+  const placeholders = ids.map((id, index) => {
+    const key = `${prefix}${index}`;
+    params[key] = id;
+    return `:${key}`;
+  });
+  return { sql: placeholders.join(','), params };
+}
+
+async function adminPaginatedSelect({ req, table, select = '*', searchFields = [], statusField = null, orderBy = 'id DESC', sortFields = null, extraWhere = [] }) {
   const { page, pageSize, offset } = adminPageParams(req);
   const params = {};
   const where = [...extraWhere];
@@ -4834,8 +4993,13 @@ async function adminPaginatedSelect({ req, table, select = '*', searchFields = [
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const countRows = await query(`SELECT COUNT(*) total FROM ${table} ${whereSql}`, params);
+  const allowedSorts = sortFields || Object.fromEntries(
+    [...new Set([...searchFields, statusField, 'id', 'created_at', 'updated_at'].filter(Boolean))]
+      .filter((field) => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(field))
+      .map((field) => [field, `\`${field}\``])
+  );
   const rows = await query(
-    `SELECT ${select} FROM ${table} ${whereSql} ORDER BY ${orderBy} LIMIT ${pageSize} OFFSET ${offset}`,
+    `SELECT ${select} FROM ${table} ${whereSql} ORDER BY ${safeOrderBy(req, orderBy, allowedSorts)} LIMIT ${pageSize} OFFSET ${offset}`,
     params
   );
   return adminPageResult({
@@ -4864,7 +5028,16 @@ app.get('/api/admin/users', auth, adminOnly, wrap(async (req, res) => {
   const rows = await query(
     `SELECT id, email, display_name, role, status, balance_cents, created_at, updated_at
      FROM users ${whereSql}
-     ORDER BY id DESC LIMIT ${pageSize} OFFSET ${offset}`,
+     ORDER BY ${safeOrderBy(req, 'id DESC', {
+       id: 'id',
+       email: 'email',
+       display_name: 'display_name',
+       role: 'role',
+       status: 'status',
+       balance_cents: 'balance_cents',
+       created_at: 'created_at',
+       updated_at: 'updated_at'
+     })} LIMIT ${pageSize} OFFSET ${offset}`,
     params
   );
   res.json(adminPageResult({ rows, total: Number(countRows[0]?.total || 0), page, pageSize }));
@@ -5004,7 +5177,16 @@ app.get('/api/admin/provider-models', auth, adminOnly, wrap(async (req, res) => 
        mc.schema_json mapped_schema_json
      ${joinSql}
      ${whereSql}
-     ORDER BY pmr.id DESC LIMIT ${pageSize} OFFSET ${offset}`,
+     ORDER BY ${safeOrderBy(req, 'pmr.id DESC', {
+       id: 'pmr.id',
+       provider_key: 'pmr.provider_key',
+       upstream_model_name: 'pmr.upstream_model_name',
+       status: 'pmr.status',
+       mapped_model_key: 'mc.model_key',
+       mapped_capability_status: 'mc.status',
+       mapped_price_cents: 'mc.price_cents',
+       synced_at: 'pmr.synced_at'
+     })} LIMIT ${pageSize} OFFSET ${offset}`,
     params
   );
   res.json(adminPageResult({
@@ -5581,6 +5763,45 @@ const adminResources = {
     statusField: 'action'
   }
 };
+
+const adminBatchStatusConfig = {
+  users: { table: 'users', field: 'status', values: ['active', 'disabled'] },
+  providers: { table: 'providers', field: 'status', values: ['testing', 'enabled', 'disabled', 'failed'] },
+  'provider-models': { table: 'provider_models_raw', field: 'status', values: ['available', 'mapped', 'disabled'] },
+  models: { table: 'model_capabilities', field: 'status', values: ['online', 'testing', 'offline'] },
+  workflows: { table: 'workflows', field: 'status', values: ['draft', 'published', 'archived'] },
+  'workflow-versions': { table: 'workflow_versions', field: 'status', values: ['published', 'archived'] },
+  coupons: { table: 'coupons', field: 'status', values: ['active', 'disabled', 'expired'] },
+  'workshop-comments': { table: 'workshop_comments', field: 'status', values: ['visible', 'hidden', 'removed'] },
+  'workshop-reports': { table: 'workshop_reports', field: 'status', values: ['pending', 'accepted', 'rejected'] },
+  'wallet-holds': { table: 'wallet_holds', field: 'status', values: ['active', 'captured', 'partially_captured', 'released'] },
+  'playground-sessions': { table: 'playground_sessions', field: 'status', values: ['active', 'archived', 'deleted'] },
+  moderation: { table: 'moderation_records', field: 'status', values: ['pending', 'approved', 'rejected'] }
+};
+
+app.post('/api/admin/:resource/batch-status', auth, adminOnly, wrap(async (req, res) => {
+  const resource = String(req.params.resource || '');
+  const config = adminBatchStatusConfig[resource];
+  if (!config) return res.status(404).json({ message: '该资源不支持批量状态操作' });
+  const body = z.object({
+    ids: z.array(z.coerce.number().int().positive()).min(1).max(200),
+    status: z.string().min(1).max(80)
+  }).parse(req.body || {});
+  if (!config.values.includes(body.status)) {
+    return res.status(400).json({ message: `状态不允许：${body.status}` });
+  }
+  const ids = [...new Set(body.ids.map(Number))];
+  const idWhere = idListWhere(ids);
+  const result = await query(
+    `UPDATE ${config.table} SET ${config.field}=:status WHERE id IN (${idWhere.sql})`,
+    { status: body.status, ...idWhere.params }
+  );
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_batch_status", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ resource, ids, status: body.status, updated: result.affectedRows || 0 })
+  });
+  res.json({ ok: true, resource, requested: ids.length, updated: result.affectedRows || 0, status: body.status });
+}));
 
 app.get('/api/admin/playground/stats', auth, adminOnly, wrap(async (req, res) => {
   const [sessions, runs, costByMode, failures] = await Promise.all([
