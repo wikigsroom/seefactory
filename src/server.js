@@ -4983,23 +4983,75 @@ app.get('/api/admin/provider-models', auth, adminOnly, wrap(async (req, res) => 
 
 app.patch('/api/admin/models/:id', auth, adminOnly, wrap(async (req, res) => {
   const body = z.object({
+    name: z.string().min(1).max(120).optional(),
+    modality: z.enum(['image', 'video', 'audio', 'text', 'utility']).optional(),
+    provider: z.string().min(1).max(80).optional(),
     status: z.enum(['online', 'testing', 'offline']).optional(),
     priceCents: z.number().int().min(0).optional(),
-    latencyMs: z.number().int().min(0).optional()
+    latencyMs: z.number().int().min(0).optional(),
+    schema: z.record(z.any()).optional()
   }).parse(req.body);
+  const rows = await query('SELECT * FROM model_capabilities WHERE id = :id', { id: req.params.id });
+  if (!rows.length) return res.status(404).json({ message: '模型不存在' });
   await query(
     `UPDATE model_capabilities SET
+      name = COALESCE(:name, name),
+      modality = COALESCE(:modality, modality),
+      provider = COALESCE(:provider, provider),
       status = COALESCE(:status, status),
       price_cents = COALESCE(:priceCents, price_cents),
-      latency_ms = COALESCE(:latencyMs, latency_ms)
+      latency_ms = COALESCE(:latencyMs, latency_ms),
+      schema_json = COALESCE(:schema, schema_json)
      WHERE id = :id`,
-    { id: req.params.id, status: body.status || null, priceCents: body.priceCents ?? null, latencyMs: body.latencyMs ?? null }
+    {
+      id: req.params.id,
+      name: body.name || null,
+      modality: body.modality || null,
+      provider: body.provider || null,
+      status: body.status || null,
+      priceCents: body.priceCents ?? null,
+      latencyMs: body.latencyMs ?? null,
+      schema: body.schema ? toJson(body.schema) : null
+    }
   );
   await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_model_update", :detail)', {
     actorId: req.user.id,
     detail: toJson({ modelId: req.params.id, ...body })
   });
   res.json({ ok: true });
+}));
+
+app.post('/api/admin/models', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    modelKey: z.string().min(2).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/i),
+    name: z.string().min(1).max(120),
+    modality: z.enum(['image', 'video', 'audio', 'text', 'utility']),
+    provider: z.string().min(1).max(80),
+    status: z.enum(['online', 'testing', 'offline']).default('testing'),
+    priceCents: z.number().int().min(0).default(0),
+    latencyMs: z.number().int().min(0).default(1000),
+    schema: z.record(z.any()).default({})
+  }).parse(req.body);
+  const result = await query(
+    `INSERT INTO model_capabilities
+      (model_key, name, modality, provider, price_cents, latency_ms, status, schema_json)
+     VALUES (:modelKey, :name, :modality, :provider, :priceCents, :latencyMs, :status, :schema)`,
+    {
+      modelKey: body.modelKey,
+      name: body.name,
+      modality: body.modality,
+      provider: body.provider,
+      priceCents: body.priceCents,
+      latencyMs: body.latencyMs,
+      status: body.status,
+      schema: toJson(body.schema)
+    }
+  );
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_model_create", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ modelId: result.insertId, modelKey: body.modelKey, provider: body.provider, modality: body.modality })
+  });
+  res.status(201).json({ id: result.insertId, ok: true });
 }));
 
 app.post('/api/admin/components', auth, adminOnly, wrap(async (req, res) => {
