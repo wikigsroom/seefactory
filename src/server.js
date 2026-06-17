@@ -1757,6 +1757,15 @@ async function providerJsonRequest(provider, requestPath, { method = 'GET', body
       throw error;
     }
     return payload;
+  } catch (error) {
+    error.status = error.status || 502;
+    error.upstreamUrl = error.upstreamUrl || url;
+    if (error.message === 'fetch failed' || error.name === 'AbortError') {
+      error.message = error.name === 'AbortError'
+        ? `上游供应方请求超时：${url}`
+        : `上游供应方网络请求失败：${url}`;
+    }
+    throw error;
   } finally {
     clearTimeout(timer);
   }
