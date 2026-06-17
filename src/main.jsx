@@ -429,6 +429,11 @@ const enumLabels = {
   audio: '音频',
   text: '文本',
   utility: '工具',
+  text_to_text: '文生文',
+  image_to_text: '图生文',
+  text_to_image: '文生图',
+  text_to_video: '文生视频',
+  image_to_video: '图生视频',
   input: '输入',
   output: '输出',
   multimodal: '多模态',
@@ -535,6 +540,22 @@ const nodeTypeDefaults = {
   image_to_video: { capabilityKey: 'video.image.animate', modality: 'video', inputModalities: ['image', 'text'], outputModalities: ['video'] }
 };
 
+const nodeTypeOptions = Object.keys(nodeTypeDefaults);
+const modalityOptions = ['text', 'image', 'video', 'audio', 'utility'];
+const modelStatusOptions = ['online', 'testing', 'offline'];
+const componentCategoryOptions = ['input', 'text', 'multimodal', 'image', 'video', 'output'];
+const componentPresetOptions = [
+  ['auto', '按绑定模型自动匹配'],
+  ['text_to_text', '文生文节点'],
+  ['image_to_text', '图生文节点'],
+  ['text_to_image', '文生图节点'],
+  ['text_to_video', '文生视频节点'],
+  ['image_to_video', '图生视频节点'],
+  ['input_text', '文本输入节点'],
+  ['input_asset', '图片资产输入节点'],
+  ['asset_output', '资产输出节点']
+];
+
 function parseJsonish(value, fallback = {}) {
   if (!value) return fallback;
   if (typeof value === 'object') return value;
@@ -586,7 +607,7 @@ function providerModelInitial(row) {
   const schema = providerSchemaFor(row, nodeType, mappedSchema);
   return {
     status: row.status === 'disabled' ? 'disabled' : 'mapped',
-    modelKey: row.mapped_model_key || `${row.provider_key}.${row.upstream_model_name}`.replace(/[^a-z0-9._-]/gi, '-').slice(0, 120),
+    modelKey: row.mapped_model_key || `${row.provider_key}.${row.upstream_model_name}`.replace(/[^a-z0-9._-]/gi, '-').slice(0, 80),
     name: row.mapped_name || row.upstream_model_name || '',
     modality: row.mapped_modality || defaults.modality,
     nodeType,
@@ -595,6 +616,136 @@ function providerModelInitial(row) {
     latencyMs: row.mapped_latency_ms ?? 1000,
     schema: JSON.stringify(schema, null, 2)
   };
+}
+
+function modelSchema(row) {
+  return parseJsonish(row?.schema || row?.schema_json, {});
+}
+
+function modelNodeType(row) {
+  return modelSchema(row).nodeType || '';
+}
+
+function modelOptionLabel(row) {
+  const nodeType = modelNodeType(row);
+  const price = money(row.price_cents || 0);
+  const status = row.status ? enumLabel(row.status) : '未知';
+  return `${row.name || row.model_key} · ${row.model_key} · ${nodeType ? enumLabel(nodeType) : enumLabel(row.modality)} · ${price} · ${status}`;
+}
+
+function providerOptionLabel(row) {
+  return `${row.name || row.provider_key} · ${row.provider_key} · ${enumLabel(row.status)}`;
+}
+
+function providerModelOptionLabel(row) {
+  const mapped = row.mapped_model_key ? ` -> ${row.mapped_model_key}` : '';
+  return `${row.upstream_model_name}${mapped} · ${enumLabel(row.status)}`;
+}
+
+function modalityForNodeType(nodeType) {
+  return nodeTypeDefaults[nodeType]?.modality || 'text';
+}
+
+function componentCategoryForNodeType(nodeType) {
+  return ({
+    text_to_text: 'text',
+    image_to_text: 'multimodal',
+    text_to_image: 'image',
+    text_to_video: 'video',
+    image_to_video: 'video'
+  })[nodeType] || 'image';
+}
+
+function defaultComponentKeyForModel(modelKey, nodeType) {
+  if (!modelKey) return '';
+  return `${componentCategoryForNodeType(nodeType)}.${modelKey}`.replace(/[^a-z0-9._-]/gi, '-').slice(0, 80);
+}
+
+function componentPresetFor(value) {
+  const preset = value === 'auto' ? 'text_to_image' : value;
+  if (preset === 'input_text') {
+    return {
+      category: 'input',
+      description: '读取用户输入的文本内容，作为下游组件输入。',
+      inputSchema: { prompt: { type: 'string', required: true } },
+      outputSchema: { text: { type: 'string' } },
+      uiSchema: { fields: [{ key: 'fallbackText', label: '默认文本', type: 'textarea', required: false }] }
+    };
+  }
+  if (preset === 'input_asset') {
+    return {
+      category: 'input',
+      description: '读取用户上传或登记的图片资产，作为下游组件输入。',
+      inputSchema: { assetId: { type: 'number', required: true } },
+      outputSchema: { asset: { type: 'asset_ref' } },
+      uiSchema: { fields: [{ key: 'assetId', label: '资产 ID', type: 'number', required: false }] }
+    };
+  }
+  if (preset === 'asset_output') {
+    return {
+      category: 'output',
+      description: '把上游运行结果作为任务最终输出。',
+      inputSchema: { value: { type: 'asset_ref|string', required: true } },
+      outputSchema: { output: { type: 'asset_ref|string' } },
+      uiSchema: { fields: [{ key: 'label', label: '输出名称', type: 'text', required: false }] }
+    };
+  }
+  if (preset === 'text_to_text') {
+    return {
+      category: 'text',
+      description: '基于文本输入生成脚本、提示词或对话回复。',
+      inputSchema: { text: { type: 'string', required: true } },
+      outputSchema: { text: { type: 'string' } },
+      uiSchema: { fields: [{ key: 'instruction', label: '生成要求', type: 'textarea', required: false }] }
+    };
+  }
+  if (preset === 'image_to_text') {
+    return {
+      category: 'multimodal',
+      description: '读取图片资产并输出画面描述、角色分析或商品卖点。',
+      inputSchema: { asset: { type: 'asset_ref', required: true }, text: { type: 'string', required: false } },
+      outputSchema: { text: { type: 'string' } },
+      uiSchema: { fields: [{ key: 'question', label: '分析问题', type: 'textarea', required: false }] }
+    };
+  }
+  if (preset === 'text_to_video') {
+    return {
+      category: 'video',
+      description: '根据文本提示生成视频任务和可追溯的视频资产。',
+      inputSchema: { text: { type: 'string', required: true } },
+      outputSchema: { asset: { type: 'asset_ref' } },
+      uiSchema: { fields: [
+        { key: 'duration', label: '时长秒数', type: 'number', required: false },
+        { key: 'ratio', label: '画幅', type: 'select', options: ['9:16', '16:9', '1:1'], required: false }
+      ] }
+    };
+  }
+  if (preset === 'image_to_video') {
+    return {
+      category: 'video',
+      description: '根据首帧图片和提示词生成视频任务和可追溯的视频资产。',
+      inputSchema: { asset: { type: 'asset_ref', required: true }, text: { type: 'string', required: false } },
+      outputSchema: { asset: { type: 'asset_ref' } },
+      uiSchema: { fields: [
+        { key: 'motion', label: '运动描述', type: 'textarea', required: false },
+        { key: 'duration', label: '时长秒数', type: 'number', required: false }
+      ] }
+    };
+  }
+  return {
+    category: 'image',
+    description: '根据文本提示生成图片资产。',
+    inputSchema: { text: { type: 'string', required: true } },
+    outputSchema: { asset: { type: 'asset_ref' } },
+    uiSchema: { fields: [
+      { key: 'title', label: '图片标题', type: 'text', required: false },
+      { key: 'ratio', label: '画幅', type: 'select', options: ['1:1', '3:4', '9:16', '16:9'], required: false }
+    ] }
+  };
+}
+
+function jsonPretty(value) {
+  return JSON.stringify(value || {}, null, 2);
 }
 
 function MessageBanner({ message, onClose }) {
@@ -633,6 +784,7 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [actionBusy, setActionBusy] = useState('');
   const [drawer, setDrawer] = useState(null);
+  const [adminOptions, setAdminOptions] = useState({ providers: [], models: [], providerModels: [] });
 
   const pageState = pages[active] || defaultPage;
 
@@ -688,6 +840,25 @@ function App() {
     setMessage(messageOf('error', title, detail || userError(error, title)));
   }
 
+  async function loadAdminOptions() {
+    if (!token) return;
+    const optionState = { ...defaultPage, page: 1, pageSize: 200, q: '', status: 'all', role: 'all' };
+    try {
+      const [providers, models, providerModels] = await Promise.all([
+        api(`/api/admin/providers?${paramsFor(optionState)}`),
+        api(`/api/admin/models?${paramsFor(optionState)}`),
+        api(`/api/admin/provider-models?${paramsFor(optionState)}`)
+      ]);
+      setAdminOptions({
+        providers: providers.items || [],
+        models: models.items || [],
+        providerModels: providerModels.items || []
+      });
+    } catch (error) {
+      console.warn('Failed to load admin options', error);
+    }
+  }
+
   async function runAction(key, pendingTitle, action, successTitle, options = {}) {
     if (key && actionBusy) {
       showInfo('已有操作正在执行', '请等待当前操作完成后再继续。');
@@ -701,6 +872,7 @@ function App() {
       const nextTitle = typeof successTitle === 'function' ? successTitle(result) : successTitle;
       if (nextTitle) showSuccess(nextTitle);
       if (options.refresh !== false) await refreshWith(options.refreshPatch || {});
+      if (options.refreshOptions) await loadAdminOptions();
       return result;
     } catch (error) {
       showError(options.errorTitle || '操作失败', error);
@@ -724,6 +896,7 @@ function App() {
       }
       const summary = await api('/api/admin/overview');
       setOverview(summary);
+      await loadAdminOptions();
       if (section !== 'overview') {
         const state = { ...defaultPage, ...(pages[section] || {}), ...(nextState || {}) };
         const result = await api(`/api/admin/${section}?${paramsFor(state)}`);
@@ -793,27 +966,27 @@ function App() {
   }
 
   async function updateModel(row, payload) {
-    return runAction(`update-model-${row.id}`, `正在保存模型 #${row.id}...`, () => api(`/api/admin/models/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), '模型配置已更新', { closeDrawer: true, errorTitle: '保存模型失败', throwOnError: true });
+    return runAction(`update-model-${row.id}`, `正在保存模型 #${row.id}...`, () => api(`/api/admin/models/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), '模型配置已更新', { closeDrawer: true, errorTitle: '保存模型失败', throwOnError: true, refreshOptions: true });
   }
 
   async function createModel(payload) {
-    return runAction('create-model', '正在创建模型...', () => api('/api/admin/models', { method: 'POST', body: JSON.stringify(payload) }), '模型已创建', { closeDrawer: true, refreshPatch: { page: 1 }, errorTitle: '创建模型失败', throwOnError: true });
+    return runAction('create-model', '正在创建模型...', () => api('/api/admin/models', { method: 'POST', body: JSON.stringify(payload) }), '模型已创建', { closeDrawer: true, refreshPatch: { page: 1 }, errorTitle: '创建模型失败', throwOnError: true, refreshOptions: true });
   }
 
   async function createComponent(payload) {
-    return runAction('create-component', '正在创建组件...', () => api('/api/admin/components', { method: 'POST', body: JSON.stringify(payload) }), '组件已创建', { closeDrawer: true, refreshPatch: { page: 1 }, errorTitle: '创建组件失败', throwOnError: true });
+    return runAction('create-component', '正在创建组件...', () => api('/api/admin/components', { method: 'POST', body: JSON.stringify(payload) }), '组件已创建', { closeDrawer: true, refreshPatch: { page: 1 }, errorTitle: '创建组件失败', throwOnError: true, refreshOptions: true });
   }
 
   async function updateComponent(row, payload) {
-    return runAction(`update-component-${row.id}`, `正在保存组件 #${row.id}...`, () => api(`/api/admin/components/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), '组件已更新', { closeDrawer: true, errorTitle: '保存组件失败', throwOnError: true });
+    return runAction(`update-component-${row.id}`, `正在保存组件 #${row.id}...`, () => api(`/api/admin/components/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), '组件已更新', { closeDrawer: true, errorTitle: '保存组件失败', throwOnError: true, refreshOptions: true });
   }
 
   async function createProvider(payload) {
-    return runAction('create-provider', '正在创建供应方...', () => api('/api/admin/providers', { method: 'POST', body: JSON.stringify(payload) }), '供应方已创建', { closeDrawer: true, refreshPatch: { page: 1 }, errorTitle: '创建供应方失败', throwOnError: true });
+    return runAction('create-provider', '正在创建供应方...', () => api('/api/admin/providers', { method: 'POST', body: JSON.stringify(payload) }), '供应方已创建', { closeDrawer: true, refreshPatch: { page: 1 }, errorTitle: '创建供应方失败', throwOnError: true, refreshOptions: true });
   }
 
   async function updateProvider(row, payload) {
-    return runAction(`update-provider-${row.id}`, `正在保存供应方 #${row.id}...`, () => api(`/api/admin/providers/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), '供应方已更新', { closeDrawer: true, errorTitle: '保存供应方失败', throwOnError: true });
+    return runAction(`update-provider-${row.id}`, `正在保存供应方 #${row.id}...`, () => api(`/api/admin/providers/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), '供应方已更新', { closeDrawer: true, errorTitle: '保存供应方失败', throwOnError: true, refreshOptions: true });
   }
 
   async function testProvider(row) {
@@ -861,7 +1034,7 @@ function App() {
   }
 
   async function updateProviderModel(row, payload) {
-    return runAction(`update-provider-model-${row.id}`, `正在保存上游模型 #${row.id}...`, () => api(`/api/admin/provider-models/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), '上游模型已更新', { closeDrawer: true, errorTitle: '保存上游模型失败', throwOnError: true });
+    return runAction(`update-provider-model-${row.id}`, `正在保存上游模型 #${row.id}...`, () => api(`/api/admin/provider-models/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), '上游模型已更新', { closeDrawer: true, errorTitle: '保存上游模型失败', throwOnError: true, refreshOptions: true });
   }
 
   async function updateSetting(row, value) {
@@ -974,13 +1147,13 @@ function App() {
       {drawer?.type === 'createUser' && <UserDrawer title="新增用户" onClose={() => setDrawer(null)} onSubmit={createUser} />}
       {drawer?.type === 'editUser' && <UserDrawer title={`编辑用户 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateUser(drawer.row, payload)} />}
       {drawer?.type === 'balance' && <BalanceDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => adjustBalance(drawer.row, payload)} />}
-      {drawer?.type === 'createModel' && <ModelDrawer title="新增平台模型" onClose={() => setDrawer(null)} onSubmit={createModel} />}
-      {drawer?.type === 'model' && <ModelDrawer title={`编辑模型 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateModel(drawer.row, payload)} />}
-      {drawer?.type === 'createComponent' && <ComponentDrawer title="新增组件" onClose={() => setDrawer(null)} onSubmit={createComponent} />}
-      {drawer?.type === 'component' && <ComponentDrawer title={`编辑组件 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateComponent(drawer.row, payload)} />}
+      {drawer?.type === 'createModel' && <ModelDrawer title="新增平台模型" options={adminOptions} onClose={() => setDrawer(null)} onSubmit={createModel} />}
+      {drawer?.type === 'model' && <ModelDrawer title={`编辑模型 #${drawer.row.id}`} row={drawer.row} options={adminOptions} onClose={() => setDrawer(null)} onSubmit={(payload) => updateModel(drawer.row, payload)} />}
+      {drawer?.type === 'createComponent' && <ComponentDrawer title="新增组件" options={adminOptions} onClose={() => setDrawer(null)} onSubmit={createComponent} />}
+      {drawer?.type === 'component' && <ComponentDrawer title={`编辑组件 #${drawer.row.id}`} row={drawer.row} options={adminOptions} onClose={() => setDrawer(null)} onSubmit={(payload) => updateComponent(drawer.row, payload)} />}
       {drawer?.type === 'createProvider' && <ProviderDrawer title="新增供应方" onClose={() => setDrawer(null)} onSubmit={createProvider} />}
       {drawer?.type === 'provider' && <ProviderDrawer title={`编辑供应方 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProvider(drawer.row, payload)} />}
-      {drawer?.type === 'providerModel' && <ProviderModelDrawerV2 row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProviderModel(drawer.row, payload)} />}
+      {drawer?.type === 'providerModel' && <ProviderModelDrawerV2 row={drawer.row} options={adminOptions} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProviderModel(drawer.row, payload)} />}
       {drawer?.type === 'withdraw' && <WithdrawDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateWithdraw(drawer.row, payload)} />}
       {drawer?.type === 'refund' && <RefundDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => refundOrder(drawer.row, payload)} />}
       {drawer?.type === 'createCoupon' && <CouponDrawer title="新增优惠券" onClose={() => setDrawer(null)} onSubmit={createCoupon} />}
@@ -1306,36 +1479,118 @@ function BalanceDrawer({ row, onClose, onSubmit }) {
   );
 }
 
-function ModelDrawer({ title, row, onClose, onSubmit }) {
+function ModelDrawer({ title, row, options = {}, onClose, onSubmit }) {
+  const initialSchema = modelSchema(row);
+  const initialNodeType = initialSchema.nodeType || (row?.modality === 'video' ? 'text_to_video' : row?.modality === 'text' ? 'text_to_text' : 'text_to_image');
+  const initialDefaults = nodeTypeDefaults[initialNodeType] || nodeTypeDefaults.text_to_text;
   const [form, setForm] = useState({
     modelKey: row?.model_key || '',
     name: row?.name || '',
-    modality: row?.modality || 'image',
+    nodeType: initialNodeType,
+    modality: row?.modality || initialDefaults.modality,
     provider: row?.provider || '',
     status: row?.status || 'testing',
     priceCents: row?.price_cents || 0,
     latencyMs: row?.latency_ms || 1000,
-    schema: JSON.stringify(parseJsonish(row?.schema_json, {
+    upstreamModelName: initialSchema.upstreamModelName || initialSchema.upstream_model_name || '',
+    capabilityKey: initialSchema.capabilityKey || initialDefaults.capabilityKey,
+    schema: jsonPretty({
       protocol: 'QuantumNous/new-api-compatible',
-      nodeType: 'text_to_image',
-      capabilityKey: 'image.generate'
-    }), null, 2)
+      ...initialSchema,
+      nodeType: initialNodeType,
+      capabilityKey: initialSchema.capabilityKey || initialDefaults.capabilityKey,
+      inputModalities: initialSchema.inputModalities || initialDefaults.inputModalities,
+      outputModalities: initialSchema.outputModalities || initialDefaults.outputModalities
+    })
   });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const providers = options.providers || [];
+  const providerModels = options.providerModels || [];
+  const providerExists = providers.some((item) => item.provider_key === form.provider);
+  const upstreamOptions = providerModels.filter((item) => !form.provider || item.provider_key === form.provider);
+  const upstreamExists = upstreamOptions.some((item) => item.upstream_model_name === form.upstreamModelName);
+
+  function updateSchema(next) {
+    const currentSchema = parseJsonish(form.schema, {});
+    setForm((current) => ({ ...current, schema: jsonPretty({ ...currentSchema, ...next }) }));
+  }
+
+  function setNodeType(nodeType) {
+    const defaults = nodeTypeDefaults[nodeType] || nodeTypeDefaults.text_to_text;
+    const currentSchema = parseJsonish(form.schema, {});
+    setForm({
+      ...form,
+      nodeType,
+      modality: defaults.modality,
+      capabilityKey: currentSchema.capabilityKey === form.capabilityKey ? defaults.capabilityKey : (currentSchema.capabilityKey || defaults.capabilityKey),
+      schema: jsonPretty({
+        ...currentSchema,
+        nodeType,
+        capabilityKey: currentSchema.capabilityKey === form.capabilityKey ? defaults.capabilityKey : (currentSchema.capabilityKey || defaults.capabilityKey),
+        inputModalities: defaults.inputModalities,
+        outputModalities: defaults.outputModalities
+      })
+    });
+  }
+
+  function setProvider(provider) {
+    const nextUpstream = provider === form.provider ? form.upstreamModelName : '';
+    const currentSchema = parseJsonish(form.schema, {});
+    if (!nextUpstream) {
+      delete currentSchema.upstreamModelName;
+      delete currentSchema.upstream_model_name;
+    }
+    setForm({ ...form, provider, upstreamModelName: nextUpstream, schema: jsonPretty(currentSchema) });
+  }
+
+  function setUpstreamModel(upstreamModelName) {
+    const selected = upstreamOptions.find((item) => item.upstream_model_name === upstreamModelName);
+    const currentSchema = parseJsonish(form.schema, {});
+    const nextForm = {
+      ...form,
+      upstreamModelName,
+      name: form.name || upstreamModelName,
+      schema: jsonPretty({ ...currentSchema, upstreamModelName })
+    };
+    if (!row && selected && !form.modelKey) {
+      nextForm.modelKey = `${form.provider}.${upstreamModelName}`.replace(/[^a-z0-9._-]/gi, '-').slice(0, 80);
+    }
+    setForm(nextForm);
+  }
 
   async function submit() {
     if (saving) return;
     setError('');
     try {
+      const provider = form.provider.trim();
+      const name = form.name.trim();
+      if (!provider) throw new Error('请选择供应方');
+      if (!name) throw new Error('请填写模型名称');
+      if (!row && !form.modelKey.trim()) throw new Error('请填写模型标识');
+      const defaults = nodeTypeDefaults[form.nodeType] || nodeTypeDefaults.text_to_text;
+      const schema = {
+        protocol: 'QuantumNous/new-api-compatible',
+        ...JSON.parse(form.schema || '{}'),
+        nodeType: form.nodeType,
+        capabilityKey: form.capabilityKey || defaults.capabilityKey,
+        inputModalities: defaults.inputModalities,
+        outputModalities: defaults.outputModalities
+      };
+      if (form.upstreamModelName) {
+        schema.upstreamModelName = form.upstreamModelName;
+      } else {
+        delete schema.upstreamModelName;
+        delete schema.upstream_model_name;
+      }
       const payload = {
-        name: form.name.trim(),
+        name,
         modality: form.modality,
-        provider: form.provider.trim(),
+        provider,
         status: form.status,
         priceCents: Number(form.priceCents || 0),
         latencyMs: Number(form.latencyMs || 0),
-        schema: JSON.parse(form.schema || '{}')
+        schema
       };
       if (!row) payload.modelKey = form.modelKey.trim();
       setSaving(true);
@@ -1362,49 +1617,110 @@ function ModelDrawer({ title, row, onClose, onSubmit }) {
         <label>模型标识<input value={form.modelKey} placeholder="newapi-main.gpt-image" onChange={(event) => setForm({ ...form, modelKey: event.target.value })} /></label>
       )}
       <label>名称<input value={form.name} placeholder="模型展示名称" onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
-      <label>供应方<input value={form.provider} placeholder="例如 newapi-main" onChange={(event) => setForm({ ...form, provider: event.target.value })} /></label>
-      <label>模态<select value={form.modality} onChange={(event) => setForm({ ...form, modality: event.target.value })}>
-        {['text', 'image', 'video', 'audio', 'utility'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
+      <label>供应方<select value={form.provider} onChange={(event) => setProvider(event.target.value)}>
+        <option value="">选择供应方</option>
+        {form.provider && !providerExists && <option value={form.provider}>{form.provider}</option>}
+        {providers.map((provider) => <option key={provider.id || provider.provider_key} value={provider.provider_key}>{providerOptionLabel(provider)}</option>)}
+      </select></label>
+      <label>上游模型<select value={form.upstreamModelName} disabled={!form.provider} onChange={(event) => setUpstreamModel(event.target.value)}>
+        <option value="">{form.provider ? '不绑定上游模型 / 手动能力' : '先选择供应方'}</option>
+        {form.upstreamModelName && !upstreamExists && <option value={form.upstreamModelName}>{form.upstreamModelName}</option>}
+        {upstreamOptions.map((item) => <option key={item.id || item.upstream_model_name} value={item.upstream_model_name}>{providerModelOptionLabel(item)}</option>)}
+      </select></label>
+      <label>基础节点类型<select value={form.nodeType} onChange={(event) => setNodeType(event.target.value)}>
+        {nodeTypeOptions.map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
+      </select></label>
+      <label>输出模态<select value={form.modality} onChange={(event) => setForm({ ...form, modality: event.target.value })}>
+        {modalityOptions.map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
       <label>状态<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-        {['online', 'testing', 'offline'].map((status) => <option key={status} value={status}>{enumLabel(status)}</option>)}
+        {modelStatusOptions.map((status) => <option key={status} value={status}>{enumLabel(status)}</option>)}
       </select></label>
+      <label>能力标识<input value={form.capabilityKey} placeholder="image.generate" onChange={(event) => {
+        const capabilityKey = event.target.value;
+        setForm({ ...form, capabilityKey });
+        updateSchema({ capabilityKey });
+      }} /></label>
       <label>价格（分）<input type="number" value={form.priceCents} onChange={(event) => setForm({ ...form, priceCents: Number(event.target.value || 0) })} /></label>
       <label>延迟估计（ms）<input type="number" value={form.latencyMs} onChange={(event) => setForm({ ...form, latencyMs: Number(event.target.value || 0) })} /></label>
       <label>结构配置 JSON<textarea value={form.schema} onChange={(event) => setForm({ ...form, schema: event.target.value })} /></label>
+      <p className="field-hint">常规情况下只需要选择供应方、上游模型和基础节点类型；高级 JSON 会随选择自动写入 nodeType、capabilityKey 和输入输出模态。</p>
       <DrawerError error={error} />
     </Drawer>
   );
 }
 
-function ComponentDrawer({ title, row, onClose, onSubmit }) {
+function ComponentDrawer({ title, row, options = {}, onClose, onSubmit }) {
   const [form, setForm] = useState({
     componentKey: row?.component_key || '',
     label: row?.label || '',
     category: row?.category || 'image',
     description: row?.description || '',
     modelKey: row?.model_key || '',
+    schemaPreset: 'auto',
     inputSchema: JSON.stringify(parseJsonish(row?.input_schema_json, {}), null, 2),
     outputSchema: JSON.stringify(parseJsonish(row?.output_schema_json, {}), null, 2),
     uiSchema: JSON.stringify(parseJsonish(row?.ui_schema_json, { fields: [] }), null, 2)
   });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const models = options.models || [];
+  const selectedModel = models.find((item) => item.model_key === form.modelKey);
+  const selectedNodeType = modelNodeType(selectedModel);
+  const modelExists = models.some((item) => item.model_key === form.modelKey);
+
+  function applyComponentPreset(value, baseForm = form) {
+    const actualPreset = value === 'auto' ? (modelNodeType(models.find((item) => item.model_key === baseForm.modelKey)) || 'text_to_image') : value;
+    const preset = componentPresetFor(actualPreset);
+    setForm({
+      ...baseForm,
+      schemaPreset: value,
+      category: preset.category,
+      description: baseForm.description || preset.description,
+      inputSchema: jsonPretty(preset.inputSchema),
+      outputSchema: jsonPretty(preset.outputSchema),
+      uiSchema: jsonPretty(preset.uiSchema)
+    });
+  }
+
+  function selectModel(modelKey) {
+    const model = models.find((item) => item.model_key === modelKey);
+    const nodeType = modelNodeType(model);
+    const preset = componentPresetFor(nodeType || 'text_to_image');
+    const nextForm = {
+      ...form,
+      modelKey,
+      schemaPreset: nodeType || 'auto',
+      category: modelKey ? preset.category : form.category,
+      description: form.description || (modelKey ? preset.description : ''),
+      label: form.label || model?.name || '',
+      componentKey: !row && !form.componentKey && modelKey ? defaultComponentKeyForModel(modelKey, nodeType || 'text_to_image') : form.componentKey
+    };
+    if (modelKey) {
+      nextForm.inputSchema = jsonPretty(preset.inputSchema);
+      nextForm.outputSchema = jsonPretty(preset.outputSchema);
+      nextForm.uiSchema = jsonPretty(preset.uiSchema);
+    }
+    setForm(nextForm);
+  }
 
   async function submit() {
     if (saving) return;
     setError('');
     try {
+      if (!row && !form.componentKey.trim()) throw new Error('请填写组件标识');
+      if (!form.label.trim()) throw new Error('请填写显示名称');
+      if (!form.description.trim()) throw new Error('请填写组件描述，或先选择结构预设自动生成描述');
       const payload = {
-        label: form.label,
+        label: form.label.trim(),
         category: form.category,
-        description: form.description,
+        description: form.description.trim(),
         modelKey: form.modelKey || null,
         inputSchema: JSON.parse(form.inputSchema || '{}'),
         outputSchema: JSON.parse(form.outputSchema || '{}'),
         uiSchema: JSON.parse(form.uiSchema || '{}')
       };
-      if (!row) payload.componentKey = form.componentKey;
+      if (!row) payload.componentKey = form.componentKey.trim();
       setSaving(true);
       await onSubmit(payload);
     } catch (submitError) {
@@ -1429,13 +1745,28 @@ function ComponentDrawer({ title, row, onClose, onSubmit }) {
       {!row && <label>组件标识<input value={form.componentKey} placeholder="image.poster.custom" onChange={(event) => setForm({ ...form, componentKey: event.target.value })} /></label>}
       <label>显示名称<input value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} /></label>
       <label>类别<select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
-        {['input', 'text', 'multimodal', 'image', 'video', 'output'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
+        {componentCategoryOptions.map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
-      <label>绑定模型<input value={form.modelKey} placeholder="绑定 model_capabilities.model_key，可为空" onChange={(event) => setForm({ ...form, modelKey: event.target.value })} /></label>
+      <label>绑定模型<select value={form.modelKey} onChange={(event) => selectModel(event.target.value)}>
+        <option value="">不绑定模型（输入 / 输出类组件）</option>
+        {form.modelKey && !modelExists && <option value={form.modelKey}>{form.modelKey}</option>}
+        {models.map((model) => <option key={model.id || model.model_key} value={model.model_key}>{modelOptionLabel(model)}</option>)}
+      </select></label>
+      {selectedModel && (
+        <div className="linked-card">
+          <span>已绑定平台模型</span>
+          <strong>{selectedModel.name || selectedModel.model_key}</strong>
+          <small>{selectedModel.provider} / {enumLabel(selectedNodeType || selectedModel.modality)} / {money(selectedModel.price_cents || 0)}</small>
+        </div>
+      )}
+      <label>结构预设<select value={form.schemaPreset} onChange={(event) => applyComponentPreset(event.target.value)}>
+        {componentPresetOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select></label>
       <label>描述<input value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
       <label>输入结构 JSON<textarea value={form.inputSchema} onChange={(event) => setForm({ ...form, inputSchema: event.target.value })} /></label>
       <label>输出结构 JSON<textarea value={form.outputSchema} onChange={(event) => setForm({ ...form, outputSchema: event.target.value })} /></label>
       <label>界面结构 JSON<textarea value={form.uiSchema} onChange={(event) => setForm({ ...form, uiSchema: event.target.value })} /></label>
+      <p className="field-hint">组件是用户 workflow 画布里的拖拽节点；绑定模型后会继承平台模型的基础节点类型，运行时由后端在服务器侧调度供应方。</p>
       <DrawerError error={error} />
     </Drawer>
   );
@@ -1562,10 +1893,34 @@ function ProviderModelDrawer({ row, onClose, onSubmit }) {
   );
 }
 
-function ProviderModelDrawerV2({ row, onClose, onSubmit }) {
+function ProviderModelDrawerV2({ row, options = {}, onClose, onSubmit }) {
   const [form, setForm] = useState(() => providerModelInitial(row));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const models = options.models || [];
+  const selectedMappedModel = models.find((item) => item.model_key === form.modelKey);
+
+  function selectExistingModel(modelKey) {
+    const selected = models.find((item) => item.model_key === modelKey);
+    if (!selected) return;
+    const schema = modelSchema(selected);
+    const nodeType = schema.nodeType || form.nodeType;
+    const defaults = nodeTypeDefaults[nodeType] || nodeTypeDefaults.text_to_text;
+    setForm({
+      ...form,
+      modelKey: selected.model_key,
+      name: selected.name || form.name,
+      nodeType,
+      modality: selected.modality || defaults.modality,
+      capabilityKey: schema.capabilityKey || defaults.capabilityKey,
+      priceCents: selected.price_cents ?? form.priceCents,
+      latencyMs: selected.latency_ms ?? form.latencyMs,
+      schema: jsonPretty(providerSchemaFor(row, nodeType, {
+        ...schema,
+        upstreamModelName: row.upstream_model_name
+      }))
+    });
+  }
 
   function setNodeType(nodeType) {
     const currentSchema = parseJsonish(form.schema, {});
@@ -1612,19 +1967,17 @@ function ProviderModelDrawerV2({ row, onClose, onSubmit }) {
       <label>状态<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
         {['available', 'mapped', 'disabled'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
+      <label>复用平台模型<select value={selectedMappedModel?.model_key || ''} onChange={(event) => selectExistingModel(event.target.value)}>
+        <option value="">新建或按下方模型标识写入</option>
+        {models.map((model) => <option key={model.id || model.model_key} value={model.model_key}>{modelOptionLabel(model)}</option>)}
+      </select></label>
       <label>模型标识<input value={form.modelKey} onChange={(event) => setForm({ ...form, modelKey: event.target.value })} /></label>
       <label>模型名称<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
       <label>节点类型<select value={form.nodeType} onChange={(event) => setNodeType(event.target.value)}>
-        {[
-          ['text_to_text', '文生文'],
-          ['image_to_text', '图生文'],
-          ['text_to_image', '文生图'],
-          ['text_to_video', '文生视频'],
-          ['image_to_video', '图生视频']
-        ].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        {nodeTypeOptions.map((value) => <option key={value} value={value}>{enumLabel(value)}</option>)}
       </select></label>
       <label>输出模态<select value={form.modality} onChange={(event) => setForm({ ...form, modality: event.target.value })}>
-        {['text', 'image', 'video', 'audio', 'utility'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
+        {modalityOptions.map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
       <label>能力标识<input value={form.capabilityKey} onChange={(event) => setForm({ ...form, capabilityKey: event.target.value })} /></label>
       <label>价格（分）<input type="number" value={form.priceCents} onChange={(event) => setForm({ ...form, priceCents: event.target.value })} /></label>
