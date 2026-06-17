@@ -2167,15 +2167,22 @@ async function executeProviderCapability({ userId, model, schema, nodeType, inpu
   }
 
   if (nodeType === 'text_to_image') {
+    const body = {
+      model: upstreamModel,
+      prompt,
+      n: 1,
+      size: params.size || schema.size || `${params.width || 1024}x${params.height || 1024}`,
+      response_format: params.responseFormat || params.outputFormat || schema.responseFormat || 'url'
+    };
+    if (params.quality) body.quality = params.quality;
+    if (params.style) body.style = params.style;
+    if (params.background) body.background = params.background;
+    if (params.outputCompression) body.output_compression = Number(params.outputCompression);
+    if (params.seed !== undefined && params.seed !== '') body.seed = Number(params.seed);
+    if (params.negativePrompt) body.negative_prompt = params.negativePrompt;
     const payload = await providerJsonRequest(provider, schema.endpoint || settings.imageEndpoint || '/v1/images/generations', {
       method: 'POST',
-      body: {
-        model: upstreamModel,
-        prompt,
-        n: 1,
-        size: params.size || schema.size || `${params.width || 1024}x${params.height || 1024}`,
-        response_format: params.responseFormat || schema.responseFormat || 'url'
-      },
+      body,
       timeoutMs: params.timeoutMs || settings.timeoutMs || 120000
     });
     const asset = await saveProviderAsset(userId, {
@@ -2194,8 +2201,16 @@ async function executeProviderCapability({ userId, model, schema, nodeType, inpu
       model: upstreamModel,
       prompt,
       duration: params.duration || schema.duration || 6,
-      ratio: params.ratio || schema.ratio || '9:16'
+      ratio: params.ratio || params.aspectRatio || schema.ratio || '9:16'
     };
+    if (params.resolution) body.resolution = params.resolution;
+    if (params.width && params.height) body.size = `${params.width}x${params.height}`;
+    if (params.fps) body.fps = Number(params.fps);
+    if (params.motion) body.motion = params.motion;
+    if (params.motionStrength) body.motion_strength = params.motionStrength;
+    if (params.cameraMotion) body.camera_motion = params.cameraMotion;
+    if (params.seed !== undefined && params.seed !== '') body.seed = Number(params.seed);
+    if (params.negativePrompt) body.negative_prompt = params.negativePrompt;
     if (nodeType === 'image_to_video' && sourceAsset) body.image = publicAssetUrl(sourceAsset);
     const callbackUrl = providerCallbackUrl({ provider, settings, localRefType: inferredLocalRefType, localRefId: inferredLocalRefId });
     if (callbackUrl && settings.sendCallbackUrl !== false && schema.sendCallbackUrl !== false) {
@@ -3986,63 +4001,95 @@ app.get('/api/models/capabilities', auth, wrap(async (req, res) => {
 app.post('/api/models/test', auth, wrap(async (req, res, next) => {
   if (req.body?.__legacy) return next();
   const body = z.object({
-    modelKey: z.string(),
+    modelKey: z.string().min(1),
     prompt: z.string().min(1),
     title: z.string().optional(),
-    palette: z.string().optional()
-  }).parse(req.body);
+    palette: z.string().optional(),
+    assetId: z.coerce.number().int().positive().optional(),
+    params: z.record(z.any()).optional()
+  }).passthrough().parse(req.body);
   const rows = await query('SELECT * FROM model_capabilities WHERE model_key = :modelKey AND status = "online"', { modelKey: body.modelKey });
   if (!rows.length) return res.status(404).json({ message: '模型不存在或已下线' });
   const model = rows[0];
   const schema = json(model.schema_json, {});
+  const nodeType = schema.nodeType || (
+    model.modality === 'image' ? 'text_to_image' :
+      model.modality === 'video' ? 'text_to_video' :
+        model.modality === 'text' ? 'text_to_text' :
+          'text_to_text'
+  );
+  const params = {
+    ...(body.params || {}),
+    title: body.title || body.params?.title,
+    palette: body.palette || body.params?.palette
+  };
+  const sourceAsset = body.assetId ? await getAssetForUser(req.user.id, Number(body.assetId)) : null;
 
   if (model.provider !== 'local-runtime') {
     const result = await executeProviderCapability({
       userId: req.user.id,
       model,
       schema,
-      nodeType: schema.nodeType || 'text_to_text',
-      input: { prompt: body.prompt },
-      params: { title: body.title, palette: body.palette },
+      nodeType,
+      input: { prompt: body.prompt, text: body.prompt, assetId: body.assetId },
+      params,
+      sourceAsset,
       nodeId: `model_${nanoid(6)}`
     });
-    return res.json({ modelKey: body.modelKey, status: 'succeeded', costCents: model.price_cents, ...result });
+    return res.json({ modelKey: body.modelKey, nodeType, status: 'succeeded', costCents: model.price_cents, ...result });
   }
 
-  if ((schema.nodeType || '') === 'text_to_text') {
-    return res.json({ modelKey: body.modelKey, status: 'succeeded', costCents: model.price_cents, text: composeTextReply({ prompt: body.prompt }) });
+  if (nodeType === 'text_to_text') {
+    return res.json({
+      modelKey: body.modelKey,
+      nodeType,
+      status: 'succeeded',
+      costCents: model.price_cents,
+      text: composeTextReply({ prompt: body.prompt, instruction: params.systemPrompt || params.instruction })
+    });
   }
-  if ((schema.nodeType || '') === 'text_to_image' || body.modelKey === 'local-poster-renderer') {
+  if (nodeType === 'image_to_text') {
+    if (!sourceAsset) return res.status(422).json({ message: '图生文测试需要先选择一张图片资产' });
+    return res.json({
+      modelKey: body.modelKey,
+      nodeType,
+      status: 'succeeded',
+      costCents: model.price_cents,
+      text: composeTextReply({ prompt: body.prompt, asset: sourceAsset, mode: 'vision' })
+    });
+  }
+  if (nodeType === 'text_to_image' || body.modelKey === 'local-poster-renderer') {
     const asset = await renderPosterAsset(req.user.id, {
       title: body.title || '模型测试',
       body: body.prompt,
-      paletteName: body.palette || 'sage',
+      paletteName: params.palette || 'sage',
+      width: params.width,
+      height: params.height,
       nodeId: `model_${nanoid(6)}`
     });
-    return res.json({ modelKey: body.modelKey, status: 'succeeded', costCents: model.price_cents, asset });
+    return res.json({ modelKey: body.modelKey, nodeType, status: 'succeeded', costCents: model.price_cents, asset });
+  }
+  if (nodeType === 'text_to_video') {
+    const asset = await saveVideoBriefAsset(req.user.id, {
+      prompt: body.prompt,
+      mode: 'text_to_video',
+      params,
+      nodeId: `model_${nanoid(6)}`
+    });
+    return res.json({ modelKey: body.modelKey, nodeType, status: 'succeeded', costCents: model.price_cents, asset });
+  }
+  if (nodeType === 'image_to_video') {
+    if (!sourceAsset) return res.status(422).json({ message: '图生视频测试需要先选择一张图片资产' });
+    const asset = await saveVideoBriefAsset(req.user.id, {
+      prompt: body.prompt,
+      mode: 'image_to_video',
+      sourceAsset,
+      params,
+      nodeId: `model_${nanoid(6)}`
+    });
+    return res.json({ modelKey: body.modelKey, nodeType, status: 'succeeded', costCents: model.price_cents, asset });
   }
   res.status(422).json({ message: '该本地模型类型需要通过操练场或 workflow 输入运行' });
-}));
-
-app.post('/api/models/test', auth, wrap(async (req, res) => {
-  const body = z.object({
-    modelKey: z.string(),
-    prompt: z.string().min(1),
-    title: z.string().optional(),
-    palette: z.string().optional()
-  }).parse(req.body);
-  const rows = await query('SELECT * FROM model_capabilities WHERE model_key = :modelKey AND status = "online"', { modelKey: body.modelKey });
-  if (!rows.length) return res.status(404).json({ message: '模型不存在或不可用' });
-  if (body.modelKey !== 'local-poster-renderer') {
-    return res.status(501).json({ message: '该模型没有配置真实运行器，已被禁止模拟成功' });
-  }
-  const asset = await renderPosterAsset(req.user.id, {
-    title: body.title || '模型测试',
-    body: body.prompt,
-    paletteName: body.palette || 'sage',
-    nodeId: `model_${nanoid(6)}`
-  });
-  res.json({ modelKey: body.modelKey, status: 'succeeded', costCents: rows[0].price_cents, asset });
 }));
 
 app.get('/api/components', auth, wrap(async (req, res) => {
