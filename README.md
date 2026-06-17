@@ -6,6 +6,7 @@
 - Provider 原始模型可映射为平台模型能力，支持五类基础节点类型、价格、延迟和 schema。
 - 新增提现审核、优惠券管理、工坊举报审核入口。
 - 新增 wallet holds、workflow purchases、platform revenue、invite rewards、workshop comments/ratings/favorites/reports 等运营列表。
+- 新增 workflow versions、workflow run nodes、workflow manifests、payment refunds 资源列表，并支持微信/支付宝已支付充值订单退款记录。
 
 seeFactory Admin 是平台运营后台，用于管理用户、Provider、模型、组件、workflow、操练场、创意工坊、订单、账单、任务、资产、审核、系统设置和审计日志。它对标 new-api 的后台管理逻辑：所有列表均具备分页、搜索、筛选和资源操作入口，重要资源通过抽屉完成新增、编辑、状态调整和配置维护。
 
@@ -18,9 +19,9 @@ seeFactory Admin 是平台运营后台，用于管理用户、Provider、模型�
 - Provider 原始模型：查看上游模型同步结果，调整 available/mapped/disabled 状态。
 - 模型管理：模型能力列表、状态启停、价格、延迟和配置编辑。
 - 组件管理：查看 workflow 可用组件与 schema。
-- Workflow 管理：查看用户链条、状态、版本和图结构。
-- 创意工坊：查看已发布 workflow 样例、开源状态和使用状态。
-- 充值订单：查看订单、分页筛选、确认入账。
+- Workflow 管理：查看用户链条、状态、发布版本、导入导出 manifest 和节点级运行记录。
+- 创意工坊：查看已发布 workflow 样例、开源状态、互动数据和举报处理状态。
+- 充值订单：查看订单、分页筛选、确认入账；微信/支付宝已支付订单支持退款记录。
 - 账单流水：查看用户余额变动和模型扣费记录。
 - 操练场：查看用户会话、运行记录、模型、Provider、费用和失败原因。
 - 任务与资产：查看调度任务、产物资产和错误信息。
@@ -128,6 +129,11 @@ Admin 依赖 Backend 的以下接口能力：
 - `PATCH /api/admin/models/:id`
 - `PATCH /api/admin/settings/:key`
 - `POST /api/admin/payments/:id/confirm`
+- `POST /api/admin/payments/:id/refund`
+- `GET /api/admin/workflow-versions`
+- `GET /api/admin/workflow-run-nodes`
+- `GET /api/admin/workflow-manifests`
+- `GET /api/admin/payment-refunds`
 - `GET /api/admin/<resource>`
 
 后台列表接口需要返回统一分页结构：
