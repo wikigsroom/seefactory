@@ -1652,25 +1652,6 @@ async function renderPosterAsset(userId, { title, body, paletteName, width, heig
   });
 }
 
-async function resizeAsset(userId, source, { width, height, nodeId }) {
-  if (!source?.storagePath) {
-    const error = new Error('图片尺寸调整需要平台存储中的真实图片资产');
-    error.status = 422;
-    throw error;
-  }
-  const w = Math.max(64, Math.min(Number(width || 1024), 4096));
-  const h = Math.max(64, Math.min(Number(height || 1024), 4096));
-  const buffer = await sharp(source.storagePath).resize(w, h, { fit: 'inside', withoutEnlargement: false }).png().toBuffer();
-  return saveAssetFile(userId, {
-    assetType: 'image',
-    title: `resized-${source.id}-${nodeId}.png`,
-    buffer,
-    extension: 'png',
-    mimeType: 'image/png',
-    metadata: { width: w, height: h, sourceAssetId: source.id, generatedBy: 'local-image-resize', nodeId }
-  });
-}
-
 function composeTextReply({ prompt = '', instruction = '', asset = null, mode = 'chat' }) {
   const cleanPrompt = String(prompt || '').trim();
   const prefix = mode === 'vision'
@@ -2564,22 +2545,6 @@ async function executeNode({ userId, taskId, graph, node, outputs, runInputs }) 
       });
       output = { asset };
     }
-  } else if (node.type === 'image.resize') {
-    let asset = resolveAssetFromValue(incoming);
-    const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
-    if (!asset && assetId) asset = await getAssetForUser(userId, Number(assetId));
-    if (!asset) {
-      const error = new Error(`旧版尺寸适配节点 ${node.label} 没有收到图片资产`);
-      error.status = 422;
-      throw error;
-    }
-    output = {
-      asset: await resizeAsset(userId, asset, {
-        width: runtimeInput.width || node.config.width,
-        height: runtimeInput.height || node.config.height,
-        nodeId: node.id
-      })
-    };
   } else if (node.type === 'text.dialogue') {
     const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming) || node.config.instruction;
     const runtime = await runtimeModelForComponent(node.type);
@@ -2718,22 +2683,6 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
           nodeId: node.id
         })
       };
-  } else if (node.type === 'image.resize') {
-    let asset = resolveAssetFromValue(incoming);
-    const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
-    if (!asset && assetId) asset = await getAssetForUser(userId, Number(assetId));
-    if (!asset) {
-      const error = new Error(`Resize node ${node.label} requires image asset input.`);
-      error.status = 422;
-      throw error;
-    }
-    output = {
-      asset: await resizeAsset(userId, asset, {
-        width: runtimeInput.width || node.config.width,
-        height: runtimeInput.height || node.config.height,
-        nodeId: node.id
-      })
-    };
   } else if (node.type === 'text.dialogue') {
     const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming) || node.config.instruction;
     const runtime = await runtimeModelForComponent(node.type);
