@@ -4746,7 +4746,7 @@ app.post('/api/provider-jobs/callback', wrap(async (req, res) => {
 
 app.post('/api/admin/provider-jobs/:id/refresh', auth, adminOnly, wrap(async (req, res) => {
   const rows = await query('SELECT * FROM provider_jobs WHERE id=:id', { id: req.params.id });
-  if (!rows.length) return res.status(404).json({ message: 'Provider job not found' });
+  if (!rows.length) return res.status(404).json({ message: '上游任务不存在' });
   res.json(await refreshProviderJob(rows[0]));
 }));
 
@@ -5311,7 +5311,7 @@ app.patch('/api/admin/provider-models/:id', auth, adminOnly, wrap(async (req, re
     schema: z.record(z.any()).optional()
   }).parse(req.body);
   const rows = await query('SELECT * FROM provider_models_raw WHERE id=:id', { id: req.params.id });
-  if (!rows.length) return res.status(404).json({ message: 'Provider model not found' });
+  if (!rows.length) return res.status(404).json({ message: '上游模型不存在' });
   const providerModel = rows[0];
 
   if (body.modelKey || body.nodeType || body.capabilityKey || body.schema) {
@@ -5360,7 +5360,7 @@ app.patch('/api/admin/workshop-reports/:id', auth, adminOnly, wrap(async (req, r
     itemAction: z.enum(['none', 'hidden', 'removed']).default('none')
   }).parse(req.body || {});
   const rows = await query('SELECT * FROM workshop_reports WHERE id=:id', { id: req.params.id });
-  if (!rows.length) return res.status(404).json({ message: 'Report not found' });
+  if (!rows.length) return res.status(404).json({ message: '举报记录不存在' });
   await query(
     `UPDATE workshop_reports SET status=:status, admin_note=:adminNote WHERE id=:id`,
     { id: req.params.id, status: body.status, adminNote: body.adminNote || null }
