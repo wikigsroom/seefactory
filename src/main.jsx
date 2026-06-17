@@ -52,10 +52,14 @@ const sections = [
   ['models', '模型', Database],
   ['components', '组件', Boxes],
   ['workflows', '工作流', Workflow],
+  ['workflow-versions', 'Workflow versions', Workflow],
+  ['workflow-run-nodes', 'Run nodes', Activity],
+  ['workflow-manifests', 'Workflow manifests', FileText],
   ['playground-sessions', '操练场会话', ClipboardList],
   ['playground-runs', '操练场运行', Activity],
   ['workshop', '创意工坊', ClipboardList],
   ['orders', '充值订单', CreditCard],
+  ['payment-refunds', 'Payment refunds', ReceiptText],
   ['billing', '账单流水', WalletCards],
   ['tasks', '任务', Activity],
   ['assets', '资产', Image],
@@ -77,6 +81,9 @@ const sectionOrder = [
   'models',
   'components',
   'workflows',
+  'workflow-versions',
+  'workflow-run-nodes',
+  'workflow-manifests',
   'playground-sessions',
   'playground-runs',
   'workshop',
@@ -86,6 +93,7 @@ const sectionOrder = [
   'workshop-ratings',
   'workshop-favorites',
   'orders',
+  'payment-refunds',
   'billing',
   'withdraw-orders',
   'coupons',
@@ -207,6 +215,24 @@ const resourceConfig = {
     statusOptions: ['draft', 'published', 'archived'],
     columns: ['id', 'user_id', 'title', 'visibility', 'latest_version', 'status', 'updated_at']
   },
+  'workflow-versions': {
+    title: 'Workflow versions',
+    description: 'Immutable published workflow snapshots used by workshop runs.',
+    statusOptions: ['published', 'archived'],
+    columns: ['id', 'workflow_id', 'user_id', 'version', 'title', 'license_mode', 'price_cents', 'status', 'created_at']
+  },
+  'workflow-run-nodes': {
+    title: 'Workflow run nodes',
+    description: 'Node-level runtime state for locating failed workflow steps.',
+    statusOptions: ['queued', 'running', 'succeeded', 'failed', 'cancelled'],
+    columns: ['id', 'task_id', 'workflow_id', 'workflow_version_id', 'node_id', 'component_key', 'status', 'error_message', 'finished_at']
+  },
+  'workflow-manifests': {
+    title: 'Workflow manifests',
+    description: 'Import and export records for single-file workflow manifests.',
+    statusOptions: ['import', 'export'],
+    columns: ['id', 'workflow_id', 'workflow_version_id', 'user_id', 'direction', 'created_at']
+  },
   'playground-sessions': {
     title: '操练场会话',
     description: '查看用户在 Dashboard/Mobile 操练场中保存的多端会话、模式和累计消耗。',
@@ -223,13 +249,19 @@ const resourceConfig = {
     title: '创意工坊',
     description: '已发布到工坊的 workflow 项目。',
     statusOptions: ['open', 'closed'],
-    columns: ['id', 'workflow_id', 'user_id', 'title', 'license_mode', 'run_count', 'updated_at']
+    columns: ['id', 'workflow_id', 'workflow_version_id', 'user_id', 'title', 'license_mode', 'run_count', 'updated_at']
   },
   orders: {
     title: '充值订单',
     description: 'manual 订单需要管理员确认真实收款后才入账。',
     statusOptions: ['pending', 'paid', 'failed', 'cancelled'],
     columns: ['id', 'user_id', 'amount_cents', 'status', 'channel', 'external_no', 'created_at', 'updated_at']
+  },
+  'payment-refunds': {
+    title: 'Payment refunds',
+    description: 'Original-channel refunds for paid WeChat and Alipay recharge orders.',
+    statusOptions: ['succeeded', 'failed', 'cancelled'],
+    columns: ['id', 'payment_order_id', 'user_id', 'amount_cents', 'channel', 'status', 'admin_note', 'created_at']
   },
   billing: {
     title: '账单流水',
@@ -240,7 +272,7 @@ const resourceConfig = {
     title: '任务调度',
     description: '真实 workflow 运行产生的任务记录。',
     statusOptions: ['queued', 'running', 'succeeded', 'failed', 'cancelled'],
-    columns: ['id', 'user_id', 'workflow_id', 'workshop_item_id', 'status', 'cost_cents', 'error_message', 'created_at']
+    columns: ['id', 'user_id', 'workflow_id', 'workflow_version_id', 'workshop_item_id', 'status', 'cost_cents', 'error_message', 'created_at']
   },
   assets: {
     title: '资产库',
@@ -479,6 +511,17 @@ function App() {
   async function confirmOrder(row) {
     await api(`/api/admin/payments/${row.id}/confirm`, { method: 'POST' });
     setMessage(`订单 #${row.id} 已确认入账`);
+    await refreshWith();
+  }
+
+  async function refundOrder(row) {
+    const amount = Number(window.prompt('Refund amount in cents', String(row.amount_cents || '')) || 0);
+    if (!amount) return;
+    await api(`/api/admin/payments/${row.id}/refund`, {
+      method: 'POST',
+      body: JSON.stringify({ amountCents: amount, adminNote: 'Admin original-channel refund' })
+    });
+    setMessage(`Order #${row.id} refunded ${amount} cents`);
     await refreshWith();
   }
 
@@ -751,7 +794,7 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
               <div className="tr" key={row.id || row.setting_key} style={{ '--cols': columns.length + 1 }}>
                 {columns.map((key) => <span key={key} title={formatValue(key, row[key])}>{formatValue(key, row[key])}</span>)}
                 <span className="row-actions">
-                  <RowActions section={section} row={row} setDrawer={setDrawer} confirmOrder={confirmOrder} testProvider={testProvider} syncProvider={syncProvider} refreshProviderJob={refreshProviderJob} />
+                  <RowActions section={section} row={row} setDrawer={setDrawer} confirmOrder={confirmOrder} refundOrder={refundOrder} testProvider={testProvider} syncProvider={syncProvider} refreshProviderJob={refreshProviderJob} />
                 </span>
               </div>
             ))}
@@ -763,7 +806,7 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
   );
 }
 
-function RowActions({ section, row, setDrawer, confirmOrder, testProvider, syncProvider, refreshProviderJob }) {
+function RowActions({ section, row, setDrawer, confirmOrder, refundOrder, testProvider, syncProvider, refreshProviderJob }) {
   if (section === 'providers') {
     return (
       <>
@@ -790,7 +833,9 @@ function RowActions({ section, row, setDrawer, confirmOrder, testProvider, syncP
     );
   }
   if (section === 'orders') {
-    return row.status === 'pending' ? <button onClick={() => confirmOrder(row)}>确认入账</button> : <em>{row.status}</em>;
+    if (row.status === 'pending') return <button onClick={() => confirmOrder(row)}>确认入账</button>;
+    if (row.status === 'paid' && ['wechat', 'alipay'].includes(row.channel)) return <button onClick={() => refundOrder(row)}><RefreshCw size={14} /> Refund</button>;
+    return <em>{row.status}</em>;
   }
   if (section === 'providers') return <button onClick={() => setDrawer({ type: 'provider', row })}><Pencil size={14} /> 编辑</button>;
   if (section === 'provider-models') return <button onClick={() => setDrawer({ type: 'providerModel', row })}><Pencil size={14} /> 状态</button>;
