@@ -3090,11 +3090,27 @@ async function selectPlaygroundModel(mode, capabilityKey = '') {
     throw error;
   }
   const rows = await query(`SELECT * FROM model_capabilities WHERE status='online' ORDER BY price_cents, latency_ms, id`);
-  const selected = rows.find((row) => {
-    const schema = json(row.schema_json, {});
-    if (capabilityKey && capabilityKey !== row.model_key && capabilityKey !== schema.capabilityKey) return false;
-    return schema.nodeType === expectedNodeType;
-  }) || rows.find((row) => json(row.schema_json, {}).nodeType === expectedNodeType);
+  let selected = null;
+
+  if (capabilityKey) {
+    selected = rows.find((row) => {
+      const schema = json(row.schema_json, {});
+      return capabilityKey === row.model_key || capabilityKey === schema.capabilityKey;
+    });
+    if (!selected) {
+      const error = new Error('所选模型能力不存在或未上线');
+      error.status = 404;
+      throw error;
+    }
+    const selectedSchema = json(selected.schema_json, {});
+    if (selectedSchema.nodeType !== expectedNodeType) {
+      const error = new Error(`所选模型能力不支持当前操练模式：需要 ${expectedNodeType}，实际为 ${selectedSchema.nodeType || '未标注'}`);
+      error.status = 422;
+      throw error;
+    }
+  } else {
+    selected = rows.find((row) => json(row.schema_json, {}).nodeType === expectedNodeType);
+  }
 
   if (!selected) {
     const error = new Error(`没有可用的 ${expectedNodeType} 模型能力`);
