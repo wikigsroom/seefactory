@@ -480,7 +480,7 @@ function pagePayload({ rows, total, page, pageSize }) {
 }
 
 function wantsPage(req) {
-  return ['page', 'p', 'pageSize', 'page_size', 'size', 'q', 'keyword', 'status', 'direction', 'assetType'].some((key) => req.query[key] !== undefined);
+  return ['page', 'p', 'pageSize', 'page_size', 'size', 'q', 'keyword', 'status', 'direction', 'assetType', 'sort', 'licenseMode'].some((key) => req.query[key] !== undefined);
 }
 
 async function migrate() {
@@ -722,11 +722,17 @@ async function migrate() {
       status ENUM('pending','paid','failed','cancelled') NOT NULL DEFAULT 'pending',
       channel VARCHAR(80) NOT NULL DEFAULT 'manual',
       external_no VARCHAR(120) NOT NULL,
+      purpose VARCHAR(80) NOT NULL DEFAULT 'balance_recharge',
+      ref_type VARCHAR(80) NULL,
+      ref_id BIGINT UNSIGNED NULL,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
   `);
   await pool.query(`ALTER TABLE payment_orders MODIFY channel VARCHAR(80) NOT NULL DEFAULT 'manual'`);
+  await ensureColumn('payment_orders', 'purpose', "purpose VARCHAR(80) NOT NULL DEFAULT 'balance_recharge'");
+  await ensureColumn('payment_orders', 'ref_type', 'ref_type VARCHAR(80) NULL');
+  await ensureColumn('payment_orders', 'ref_id', 'ref_id BIGINT UNSIGNED NULL');
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS payment_refunds (
@@ -1280,9 +1286,13 @@ function normalizeGraph(graph) {
 
 async function validateGraph(graph) {
   const normalized = normalizeGraph(graph);
-  const components = await query('SELECT component_key FROM component_definitions');
+  const components = await query(
+    `SELECT cd.component_key, cd.model_key, mc.status model_status, mc.schema_json
+     FROM component_definitions cd
+     LEFT JOIN model_capabilities mc ON mc.model_key = cd.model_key`
+  );
+  const componentByKey = new Map(components.map((item) => [item.component_key, item]));
   const available = new Set(components.map((item) => item.component_key));
-  available.add('image.resize');
   const nodeIds = new Set(normalized.nodes.map((node) => node.id));
   const warnings = [];
   const errors = [];
@@ -1292,6 +1302,14 @@ async function validateGraph(graph) {
   for (const node of normalized.nodes) {
     if (!node.type) errors.push(`节点 ${node.id} 缺少组件类型`);
     if (node.type && !available.has(node.type)) errors.push(`节点 ${node.label} 使用了不可用组件 ${node.type}`);
+    const component = componentByKey.get(node.type);
+    if (component?.model_key) {
+      const schema = json(component.schema_json, {});
+      if (component.model_status !== 'online') errors.push(`节点 ${node.label} 绑定的模型能力 ${component.model_key} 未上线`);
+      if (!['text_to_text', 'image_to_text', 'text_to_image', 'text_to_video', 'image_to_video'].includes(schema.nodeType)) {
+        errors.push(`节点 ${node.label} 绑定的模型能力 ${component.model_key} 缺少合法基础节点类型`);
+      }
+    }
   }
 
   for (const edge of normalized.edges) {
@@ -2828,9 +2846,135 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
     }
     output = { output: incoming.asset ? { asset: incoming.asset } : incoming.text || incoming };
   } else {
-    const error = new Error(`Component ${node.type} has no runtime.`);
-    error.status = 501;
-    throw error;
+    const runtime = await runtimeModelForComponent(node.type);
+    const nodeType = runtime?.schema?.nodeType;
+    if (!runtime || !['text_to_text', 'image_to_text', 'text_to_image', 'text_to_video', 'image_to_video'].includes(nodeType)) {
+      const error = new Error(`Component ${node.type} has no runtime.`);
+      error.status = 501;
+      throw error;
+    }
+    if (nodeType === 'text_to_text') {
+      const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming) || node.config.instruction;
+      output = !isLocalCapability(runtime)
+        ? await executeProviderCapability({
+          userId,
+          model: runtime.model,
+          schema: runtime.schema,
+          nodeType,
+          input: { prompt: text },
+          params: { ...node.config, ...runtimeInput },
+          nodeId: node.id
+        })
+        : { text: composeTextReply({ prompt: text, instruction: runtimeInput.instruction || node.config.instruction, mode: 'chat' }) };
+    } else if (nodeType === 'image_to_text') {
+      let asset = resolveAssetFromValue(incoming);
+      const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
+      if (!asset && assetId) asset = await getAssetForUser(userId, Number(assetId));
+      if (!asset) {
+        const error = new Error(`Component ${node.type} requires image asset input.`);
+        error.status = 422;
+        throw error;
+      }
+      const prompt = runtimeInput.question || runtimeInput.prompt || runInputs.prompt || 'Describe this image.';
+      output = !isLocalCapability(runtime)
+        ? await executeProviderCapability({
+          userId,
+          model: runtime.model,
+          schema: runtime.schema,
+          nodeType,
+          input: { prompt },
+          params: { ...node.config, ...runtimeInput },
+          sourceAsset: asset,
+          nodeId: node.id
+        })
+        : { text: composeTextReply({ prompt, asset, mode: 'vision' }) };
+    } else if (nodeType === 'text_to_image') {
+      const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming);
+      if (!text || !String(text).trim()) {
+        const error = new Error(`Component ${node.type} requires text input.`);
+        error.status = 422;
+        throw error;
+      }
+      output = !isLocalCapability(runtime)
+        ? await executeProviderCapability({
+          userId,
+          model: runtime.model,
+          schema: runtime.schema,
+          nodeType,
+          input: { prompt: text },
+          params: { ...node.config, ...runtimeInput },
+          nodeId: node.id
+        })
+        : {
+          asset: await renderPosterAsset(userId, {
+            title: runtimeInput.title || node.config.title || node.label || 'seeFactory Image',
+            body: text,
+            paletteName: runtimeInput.palette || node.config.palette || 'sage',
+            width: runtimeInput.width || node.config.width,
+            height: runtimeInput.height || node.config.height,
+            nodeId: node.id
+          })
+        };
+    } else if (nodeType === 'text_to_video') {
+      const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming);
+      if (!text || !String(text).trim()) {
+        const error = new Error(`Component ${node.type} requires text input.`);
+        error.status = 422;
+        throw error;
+      }
+      output = !isLocalCapability(runtime)
+        ? await executeProviderCapability({
+          userId,
+          model: runtime.model,
+          schema: runtime.schema,
+          nodeType,
+          input: { prompt: text },
+          params: { ...node.config, ...runtimeInput },
+          nodeId: node.id,
+          localRefType: 'task',
+          localRefId: taskId
+        })
+        : {
+          asset: await saveVideoBriefAsset(userId, {
+            prompt: text,
+            mode: nodeType,
+            params: { ...node.config, ...runtimeInput },
+            nodeId: node.id
+          })
+        };
+    } else if (nodeType === 'image_to_video') {
+      let asset = resolveAssetFromValue(incoming);
+      const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
+      if (!asset && assetId) asset = await getAssetForUser(userId, Number(assetId));
+      if (!asset) {
+        const error = new Error(`Component ${node.type} requires image asset input.`);
+        error.status = 422;
+        throw error;
+      }
+      const prompt = runtimeInput.motion || runtimeInput.prompt || node.config.motion || 'Animate this image naturally.';
+      output = !isLocalCapability(runtime)
+        ? await executeProviderCapability({
+          userId,
+          model: runtime.model,
+          schema: runtime.schema,
+          nodeType,
+          input: { prompt },
+          params: { ...node.config, ...runtimeInput },
+          sourceAsset: asset,
+          nodeId: node.id,
+          localRefType: 'task',
+          localRefId: taskId
+        })
+        : {
+          asset: await saveVideoBriefAsset(userId, {
+            prompt,
+            mode: nodeType,
+            sourceAsset: asset,
+            params: { ...node.config, ...runtimeInput },
+            nodeId: node.id
+          })
+        };
+    }
   }
 
   await appendTaskEvent(taskId, 'component.succeeded', `Node succeeded: ${node.label}`, { nodeId: node.id, output });
@@ -3387,7 +3531,7 @@ app.get('/api/users/me/summary', auth, wrap(async (req, res) => {
       { userId }
     ),
     query(
-      `SELECT id, amount_cents, status, channel, external_no, created_at
+      `SELECT id, amount_cents, status, channel, external_no, purpose, ref_type, ref_id, created_at
        FROM payment_orders WHERE user_id = :userId ORDER BY id DESC LIMIT 6`,
       { userId }
     )
@@ -3557,7 +3701,7 @@ app.get('/api/payments/recharge-orders', auth, wrap(async (req, res) => {
   const params = { userId: req.user.id };
   const where = ['user_id = :userId'];
   const keyword = String(req.query.q || req.query.keyword || '').trim();
-  pushSearchWhere(where, params, keyword, ['id', 'external_no', 'channel', 'status']);
+  pushSearchWhere(where, params, keyword, ['id', 'external_no', 'channel', 'status', 'purpose', 'ref_type', 'ref_id']);
   if (req.query.status && req.query.status !== 'all') {
     where.push('status = :status');
     params.status = req.query.status;
@@ -3572,17 +3716,34 @@ app.get('/api/payments/recharge-orders', auth, wrap(async (req, res) => {
 }));
 
 app.post('/api/payments/recharge-orders', auth, wrap(async (req, res) => {
-  const body = z.object({ amountCents: z.number().int().min(100) }).parse(req.body);
-  const externalNo = `manual_${Date.now()}_${nanoid(8)}`;
+  const body = z.object({
+    amountCents: z.number().int().min(1),
+    channel: z.enum(['wechat', 'alipay', 'manual']).default('wechat'),
+    purpose: z.enum(['balance_recharge', 'workflow_run', 'playground_run', 'model_test']).default('balance_recharge'),
+    refType: z.string().max(80).optional(),
+    refId: z.number().int().positive().optional()
+  }).parse(req.body);
+  const externalNo = `${body.channel}_${Date.now()}_${nanoid(8)}`;
   const result = await query(
-    `INSERT INTO payment_orders (user_id, amount_cents, status, channel, external_no)
-     VALUES (:userId, :amount, 'pending', 'manual', :externalNo)`,
-    { userId: req.user.id, amount: body.amountCents, externalNo }
+    `INSERT INTO payment_orders (user_id, amount_cents, status, channel, external_no, purpose, ref_type, ref_id)
+     VALUES (:userId, :amount, 'pending', :channel, :externalNo, :purpose, :refType, :refId)`,
+    {
+      userId: req.user.id,
+      amount: body.amountCents,
+      channel: body.channel,
+      externalNo,
+      purpose: body.purpose,
+      refType: body.refType || null,
+      refId: body.refId || null
+    }
   );
   res.status(201).json({
     id: result.insertId,
     status: 'pending',
-    channel: 'manual',
+    channel: body.channel,
+    purpose: body.purpose,
+    refType: body.refType || null,
+    refId: body.refId || null,
     amountCents: body.amountCents,
     externalNo,
     message: '已创建真实待支付订单；余额不会在未确认收款前增加。'
@@ -3603,13 +3764,24 @@ app.post('/api/admin/payments/:id/confirm', auth, adminOnly, wrap(async (req, re
     await q('UPDATE users SET balance_cents = balance_cents + :amount WHERE id = :userId', { amount: order.amount_cents, userId: order.user_id });
     await q(
       `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
-       VALUES (:userId, :amount, 'manual_payment_confirmed', 'payment_order', :orderId)`,
+       VALUES (:userId, :amount, 'payment_confirmed', 'payment_order', :orderId)`,
       { userId: order.user_id, amount: order.amount_cents, orderId: order.id }
     );
-    const inviteReward = await grantInviteRewardIfNeeded(order.user_id, order.id, tx);
+    const inviteReward = order.purpose === 'balance_recharge'
+      ? await grantInviteRewardIfNeeded(order.user_id, order.id, tx)
+      : null;
     await q('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "payment_confirmed", :detail)', {
       actorId: req.user.id,
-      detail: toJson({ orderId: order.id, userId: order.user_id, amountCents: order.amount_cents, inviteReward })
+      detail: toJson({
+        orderId: order.id,
+        userId: order.user_id,
+        amountCents: order.amount_cents,
+        channel: order.channel,
+        purpose: order.purpose,
+        refType: order.ref_type,
+        refId: order.ref_id,
+        inviteReward
+      })
     });
     return { ok: true, inviteReward };
   });
@@ -4881,6 +5053,78 @@ app.patch('/api/admin/models/:id', auth, adminOnly, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.post('/api/admin/components', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    componentKey: z.string().min(2).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/i),
+    label: z.string().min(1).max(120),
+    category: z.enum(['input', 'text', 'multimodal', 'image', 'video', 'output']).default('image'),
+    description: z.string().min(1).max(255),
+    modelKey: z.string().max(80).nullable().optional(),
+    inputSchema: z.record(z.any()).default({}),
+    outputSchema: z.record(z.any()).default({}),
+    uiSchema: z.record(z.any()).default({})
+  }).parse(req.body);
+  const result = await query(
+    `INSERT INTO component_definitions
+      (component_key, label, category, description, model_key, input_schema_json, output_schema_json, ui_schema_json)
+     VALUES (:componentKey, :label, :category, :description, :modelKey, :inputSchema, :outputSchema, :uiSchema)`,
+    {
+      componentKey: body.componentKey,
+      label: body.label,
+      category: body.category,
+      description: body.description,
+      modelKey: body.modelKey || null,
+      inputSchema: toJson(body.inputSchema),
+      outputSchema: toJson(body.outputSchema),
+      uiSchema: toJson(body.uiSchema)
+    }
+  );
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_component_create", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ componentId: result.insertId, componentKey: body.componentKey, modelKey: body.modelKey || null })
+  });
+  res.status(201).json({ id: result.insertId, ok: true });
+}));
+
+app.patch('/api/admin/components/:id', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    label: z.string().min(1).max(120).optional(),
+    category: z.enum(['input', 'text', 'multimodal', 'image', 'video', 'output']).optional(),
+    description: z.string().min(1).max(255).optional(),
+    modelKey: z.string().max(80).nullable().optional(),
+    inputSchema: z.record(z.any()).optional(),
+    outputSchema: z.record(z.any()).optional(),
+    uiSchema: z.record(z.any()).optional()
+  }).parse(req.body);
+  await query(
+    `UPDATE component_definitions SET
+      label = COALESCE(:label, label),
+      category = COALESCE(:category, category),
+      description = COALESCE(:description, description),
+      model_key = IF(:modelKeyProvided, :modelKey, model_key),
+      input_schema_json = COALESCE(:inputSchema, input_schema_json),
+      output_schema_json = COALESCE(:outputSchema, output_schema_json),
+      ui_schema_json = COALESCE(:uiSchema, ui_schema_json)
+     WHERE id = :id`,
+    {
+      id: req.params.id,
+      label: body.label || null,
+      category: body.category || null,
+      description: body.description || null,
+      modelKeyProvided: Object.prototype.hasOwnProperty.call(body, 'modelKey'),
+      modelKey: body.modelKey ?? null,
+      inputSchema: body.inputSchema ? toJson(body.inputSchema) : null,
+      outputSchema: body.outputSchema ? toJson(body.outputSchema) : null,
+      uiSchema: body.uiSchema ? toJson(body.uiSchema) : null
+    }
+  );
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_component_update", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ componentId: req.params.id, ...body })
+  });
+  res.json({ ok: true });
+}));
+
 app.post('/api/admin/providers', auth, adminOnly, wrap(async (req, res) => {
   const body = z.object({
     providerKey: z.string().min(2).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/i),
@@ -5157,7 +5401,7 @@ const adminResources = {
   },
   orders: {
     table: 'payment_orders',
-    searchFields: ['id', 'user_id', 'external_no', 'channel', 'status'],
+    searchFields: ['id', 'user_id', 'external_no', 'channel', 'status', 'purpose', 'ref_type', 'ref_id'],
     statusField: 'status'
   },
   'payment-refunds': {

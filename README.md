@@ -172,6 +172,8 @@ curl http://localhost:18080/health
 - `POST /api/admin/payments/:id/confirm`
 - `POST /api/admin/payments/:id/refund`
 
+充值订单创建支持 `channel=wechat|alipay|manual`，默认微信支付；支持任意正金额，最小记账单位 1 分；可通过 `purpose/ref_type/ref_id` 标记余额充值、workflow 运行、操练场或模型测试的单次支付来源；余额只在真实支付回调或 Admin 确认后入账，微信/支付宝已支付订单可记录原渠道退款。
+
 ### 模型与组件
 
 - `GET /api/admin/providers`
@@ -182,6 +184,8 @@ curl http://localhost:18080/health
 - `GET /api/models/capabilities`
 - `POST /api/models/test`
 - `GET /api/components`
+- `POST /api/admin/components`
+- `PATCH /api/admin/components/:id`
 - `POST /api/billing/estimate`
 
 ### 操练场
@@ -248,6 +252,8 @@ curl http://localhost:18080/health
 - `PATCH /api/admin/providers/:id`
 - `PATCH /api/admin/provider-models/:id`
 - `PATCH /api/admin/models/:id`
+- `POST /api/admin/components`
+- `PATCH /api/admin/components/:id`
 - `PATCH /api/admin/settings/:key`
 - `GET /api/admin/<resource>`
 
@@ -274,7 +280,7 @@ Workflow graph 必须包含：
 | `video.image.animate` | 图生视频 |
 | `asset.output` | 资产输出 |
 
-历史 workflow 中的 `image.resize` 会被运行器兼容执行，但不再作为新建链路的默认基础节点。建议同时保留：
+`image.resize` 等非 AI 处理节点不再被 workflow 校验放行。历史 workflow 如包含此类节点，需要导入后改造为五类 AI 能力节点加输入/输出节点。每个节点仍建议保留：
 
 - `type`
 - `componentKey`
