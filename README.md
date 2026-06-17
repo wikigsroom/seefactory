@@ -56,6 +56,7 @@ seeFactory Backend 是平台统一 API 服务，基于 Express + MySQL 实现。
 | --- | --- | --- |
 | `PORT` | `18080` | API 监听端口。平台部署通常映射为外部 `18280`。 |
 | `JWT_SECRET` | `dev-only-change-me` | JWT 签名密钥，生产环境必须覆盖。 |
+| `PROVIDER_KEY_SECRET` | `JWT_SECRET` | Provider API Key AES-GCM 加密密钥。生产环境应单独设置且保持稳定。 |
 | `STORAGE_ROOT` | `../storage` | 资产、导出文件等本地存储根目录。 |
 | `MYSQL_HOST` | `127.0.0.1` | MySQL 主机。 |
 | `MYSQL_PORT` | `3306` | MySQL 端口。 |
@@ -119,7 +120,7 @@ FLUSH PRIVILEGES;
 
 ## 管理员初始化
 
-设置以下变量后启动服务，会自动创建或更新超级管理员：
+设置以下变量后启动服务，会自动创建或更新管理员：
 
 ```bash
 BOOTSTRAP_ADMIN_EMAIL=admin@seefactory.local
@@ -130,7 +131,7 @@ BOOTSTRAP_ADMIN_NAME="seeFactory Admin"
 管理员角色为：
 
 ```text
-super_admin
+admin
 ```
 
 ## 健康检查
@@ -321,7 +322,6 @@ Authorization: Bearer <token>
 
 ```text
 admin
-super_admin
 ```
 
 如果没有管理员账号，请使用 bootstrap 环境变量创建。

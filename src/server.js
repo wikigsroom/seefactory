@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import cors from 'cors';
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import jwt from 'jsonwebtoken';
 import mysql from 'mysql2/promise';
@@ -18,6 +19,7 @@ const storageRoot = process.env.STORAGE_ROOT || path.resolve(__dirname, '../stor
 const assetRoot = path.join(storageRoot, 'assets');
 const platformCommissionRate = Number(process.env.PLATFORM_COMMISSION_RATE || 0.15);
 const publicApiBaseUrl = String(process.env.PUBLIC_API_BASE_URL || '').replace(/\/+$/, '');
+const providerKeySecret = process.env.PROVIDER_KEY_SECRET || jwtSecret;
 const providerJobPollIntervalMs = positiveInt(process.env.PROVIDER_JOB_POLL_INTERVAL_MS, 30000);
 const providerJobPollBatchSize = positiveInt(process.env.PROVIDER_JOB_POLL_BATCH_SIZE, 10);
 const providerJobAutoPoll = process.env.PROVIDER_JOB_AUTO_POLL !== 'false';
@@ -265,6 +267,35 @@ const toJson = (value) => JSON.stringify(value ?? null);
 
 const cents = (value) => Number(value || 0);
 
+function providerKeyCryptoKey() {
+  return crypto.createHash('sha256').update(String(providerKeySecret || 'dev-provider-key-secret')).digest();
+}
+
+function encryptProviderKey(value) {
+  if (!value) return null;
+  const raw = String(value);
+  if (raw.startsWith('enc:v1:')) return raw;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', providerKeyCryptoKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(raw, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString('base64')}:${tag.toString('base64')}:${encrypted.toString('base64')}`;
+}
+
+function decryptProviderKey(value) {
+  if (!value) return '';
+  const raw = String(value);
+  if (!raw.startsWith('enc:v1:')) return raw;
+  const [, version, iv, tag, encrypted] = raw.split(':');
+  if (version !== 'v1' || !iv || !tag || !encrypted) return '';
+  const decipher = crypto.createDecipheriv('aes-256-gcm', providerKeyCryptoKey(), Buffer.from(iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(tag, 'base64'));
+  return Buffer.concat([
+    decipher.update(Buffer.from(encrypted, 'base64')),
+    decipher.final()
+  ]).toString('utf8');
+}
+
 function positiveInt(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
@@ -461,7 +492,7 @@ async function migrate() {
       email VARCHAR(190) NOT NULL UNIQUE,
       password_hash VARCHAR(255) NOT NULL,
       display_name VARCHAR(80) NOT NULL,
-      role ENUM('creator','operator','admin','super_admin') NOT NULL DEFAULT 'creator',
+      role ENUM('creator','admin') NOT NULL DEFAULT 'creator',
       status ENUM('active','disabled') NOT NULL DEFAULT 'active',
       balance_cents INT NOT NULL DEFAULT 0,
       preferences_json JSON NULL,
@@ -469,6 +500,9 @@ async function migrate() {
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
   `);
+  await pool.query(`UPDATE users SET role='creator' WHERE role='operator'`);
+  await pool.query(`UPDATE users SET role='admin' WHERE role='super_admin'`);
+  await pool.query(`ALTER TABLE users MODIFY role ENUM('creator','admin') NOT NULL DEFAULT 'creator'`);
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS providers (
@@ -476,7 +510,7 @@ async function migrate() {
       provider_key VARCHAR(80) NOT NULL UNIQUE,
       name VARCHAR(120) NOT NULL,
       endpoint_base_url VARCHAR(500) NOT NULL,
-      api_key_encrypted VARCHAR(500) NULL,
+      api_key_encrypted TEXT NULL,
       status ENUM('testing','enabled','disabled','failed') NOT NULL DEFAULT 'testing',
       weight INT NOT NULL DEFAULT 1,
       priority INT NOT NULL DEFAULT 100,
@@ -490,6 +524,16 @@ async function migrate() {
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
   `);
+  await pool.query(`ALTER TABLE providers MODIFY api_key_encrypted TEXT NULL`);
+  const providerKeyRows = await pool.query(`SELECT id, api_key_encrypted FROM providers WHERE api_key_encrypted IS NOT NULL AND api_key_encrypted <> ''`);
+  for (const row of providerKeyRows[0] || []) {
+    const current = String(row.api_key_encrypted || '');
+    if (!current || current.startsWith('enc:v1:')) continue;
+    await pool.query(
+      `UPDATE providers SET api_key_encrypted=? WHERE id=?`,
+      [encryptProviderKey(current), row.id]
+    );
+  }
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS provider_models_raw (
@@ -1132,9 +1176,9 @@ async function bootstrapAdmin() {
   const passwordHash = await bcrypt.hash(password, 10);
   await query(
     `INSERT INTO users (email, password_hash, display_name, role, status, balance_cents, preferences_json)
-     VALUES (:email, :passwordHash, :displayName, 'super_admin', 'active', 0, :preferences)
+     VALUES (:email, :passwordHash, :displayName, 'admin', 'active', 0, :preferences)
      ON DUPLICATE KEY UPDATE
-      role='super_admin',
+      role='admin',
       status='active',
       display_name=VALUES(display_name),
       password_hash=VALUES(password_hash)`,
@@ -1177,7 +1221,7 @@ async function optionalAuth(req, res, next) {
 }
 
 function adminOnly(req, res, next) {
-  if (!['admin', 'super_admin'].includes(req.user.role)) {
+  if (req.user.role !== 'admin') {
     return res.status(403).json({ message: '需要管理员权限' });
   }
   next();
@@ -1683,7 +1727,8 @@ async function providerJsonRequest(provider, requestPath, { method = 'GET', body
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const headers = { 'Content-Type': 'application/json' };
-    if (provider.api_key_encrypted) headers.Authorization = `Bearer ${provider.api_key_encrypted}`;
+  const providerApiKey = decryptProviderKey(provider.api_key_encrypted);
+  if (providerApiKey) headers.Authorization = `Bearer ${providerApiKey}`;
     const response = await fetch(url, {
       method,
       headers,
@@ -4675,13 +4720,10 @@ app.post('/api/admin/users', auth, adminOnly, wrap(async (req, res) => {
     email: z.string().email(),
     password: z.string().min(8),
     displayName: z.string().min(1).max(80),
-    role: z.enum(['creator', 'operator', 'admin', 'super_admin']).default('creator'),
+    role: z.enum(['creator', 'admin']).default('creator'),
     status: z.enum(['active', 'disabled']).default('active'),
     balanceCents: z.number().int().min(0).default(0)
   }).parse(req.body);
-  if (req.user.role !== 'super_admin' && ['admin', 'super_admin'].includes(body.role)) {
-    return res.status(403).json({ message: '只有 super_admin 可以创建管理员账号' });
-  }
   const passwordHash = await bcrypt.hash(body.password, 10);
   const result = await query(
     `INSERT INTO users (email, password_hash, display_name, role, status, balance_cents, preferences_json)
@@ -4713,13 +4755,10 @@ app.post('/api/admin/users', auth, adminOnly, wrap(async (req, res) => {
 app.patch('/api/admin/users/:id', auth, adminOnly, wrap(async (req, res) => {
   const body = z.object({
     status: z.enum(['active', 'disabled']).optional(),
-    role: z.enum(['creator', 'operator', 'admin', 'super_admin']).optional(),
+    role: z.enum(['creator', 'admin']).optional(),
     displayName: z.string().min(1).max(80).optional(),
     password: z.string().min(8).optional()
   }).parse(req.body);
-  if (req.user.role !== 'super_admin' && body.role && ['admin', 'super_admin'].includes(body.role)) {
-    return res.status(403).json({ message: '只有 super_admin 可以授予管理员角色' });
-  }
   const passwordHash = body.password ? await bcrypt.hash(body.password, 10) : null;
   await query(
     `UPDATE users SET
@@ -4863,7 +4902,7 @@ app.post('/api/admin/providers', auth, adminOnly, wrap(async (req, res) => {
       providerKey: body.providerKey,
       name: body.name,
       endpointBaseUrl: body.endpointBaseUrl,
-      apiKey: body.apiKey || null,
+      apiKey: encryptProviderKey(body.apiKey),
       status: body.status,
       weight: body.weight,
       priority: body.priority,
@@ -4906,7 +4945,7 @@ app.patch('/api/admin/providers/:id', auth, adminOnly, wrap(async (req, res) => 
       id: req.params.id,
       name: body.name || null,
       endpointBaseUrl: body.endpointBaseUrl || null,
-      apiKey: body.apiKey || null,
+      apiKey: body.apiKey ? encryptProviderKey(body.apiKey) : null,
       status: body.status || null,
       weight: body.weight ?? null,
       priority: body.priority ?? null,
