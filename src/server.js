@@ -551,6 +551,28 @@ async function migrate() {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS workflow_versions (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      workflow_id BIGINT UNSIGNED NOT NULL,
+      user_id BIGINT UNSIGNED NOT NULL,
+      version INT NOT NULL,
+      title VARCHAR(160) NOT NULL,
+      description VARCHAR(500) NOT NULL,
+      summary VARCHAR(500) NOT NULL,
+      license_mode ENUM('open','closed') NOT NULL DEFAULT 'open',
+      price_cents INT NOT NULL DEFAULT 0,
+      graph_json JSON NOT NULL,
+      component_snapshot_json JSON NULL,
+      run_form_json JSON NULL,
+      status ENUM('published','archived') NOT NULL DEFAULT 'published',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uniq_workflow_version (workflow_id, version),
+      INDEX idx_workflow_versions_user (user_id),
+      INDEX idx_workflow_versions_workflow (workflow_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS workshop_items (
       id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
       workflow_id BIGINT UNSIGNED NOT NULL,
@@ -598,6 +620,44 @@ async function migrate() {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS workflow_run_nodes (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      task_id BIGINT UNSIGNED NOT NULL,
+      workflow_id BIGINT UNSIGNED NULL,
+      workflow_version_id BIGINT UNSIGNED NULL,
+      node_id VARCHAR(120) NOT NULL,
+      component_key VARCHAR(120) NOT NULL,
+      label VARCHAR(160) NULL,
+      status ENUM('queued','running','succeeded','failed','cancelled') NOT NULL DEFAULT 'queued',
+      cost_cents INT NOT NULL DEFAULT 0,
+      input_json JSON NULL,
+      output_json JSON NULL,
+      error_message VARCHAR(500) NULL,
+      started_at TIMESTAMP NULL,
+      finished_at TIMESTAMP NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uniq_task_node (task_id, node_id),
+      INDEX idx_workflow_run_nodes_task (task_id),
+      INDEX idx_workflow_run_nodes_version (workflow_version_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS workflow_manifests (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      workflow_id BIGINT UNSIGNED NOT NULL,
+      workflow_version_id BIGINT UNSIGNED NULL,
+      user_id BIGINT UNSIGNED NOT NULL,
+      direction ENUM('import','export') NOT NULL,
+      manifest_json JSON NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_workflow_manifests_workflow (workflow_id),
+      INDEX idx_workflow_manifests_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS wallet_ledgers (
       id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
       user_id BIGINT UNSIGNED NOT NULL,
@@ -623,6 +683,21 @@ async function migrate() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
   `);
   await pool.query(`ALTER TABLE payment_orders MODIFY channel VARCHAR(80) NOT NULL DEFAULT 'manual'`);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS payment_refunds (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      payment_order_id BIGINT UNSIGNED NOT NULL,
+      user_id BIGINT UNSIGNED NOT NULL,
+      amount_cents INT NOT NULL,
+      channel ENUM('wechat','alipay') NOT NULL,
+      status ENUM('succeeded','failed','cancelled') NOT NULL DEFAULT 'succeeded',
+      admin_note VARCHAR(500) NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_payment_refunds_order (payment_order_id),
+      INDEX idx_payment_refunds_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS assets (
@@ -770,7 +845,9 @@ async function migrate() {
   await ensureColumn('workshop_items', 'creator_income_cents', 'creator_income_cents INT NOT NULL DEFAULT 0');
   await ensureColumn('workshop_items', 'platform_fee_cents', 'platform_fee_cents INT NOT NULL DEFAULT 0');
   await ensureColumn('workshop_items', 'item_status', "item_status ENUM('listed','hidden','removed') NOT NULL DEFAULT 'listed'");
+  await ensureColumn('workshop_items', 'workflow_version_id', 'workflow_version_id BIGINT UNSIGNED NULL');
   await ensureColumn('tasks', 'billing_hold_id', 'billing_hold_id BIGINT UNSIGNED NULL');
+  await ensureColumn('tasks', 'workflow_version_id', 'workflow_version_id BIGINT UNSIGNED NULL');
   await ensureColumn('playground_runs', 'billing_hold_id', 'billing_hold_id BIGINT UNSIGNED NULL');
   await ensureColumn('moderation_records', 'reviewer_type', "reviewer_type VARCHAR(80) NOT NULL DEFAULT 'llm'");
   await ensureColumn('moderation_records', 'payload_json', 'payload_json JSON NULL');
@@ -1085,6 +1162,20 @@ async function auth(req, res, next) {
   }
 }
 
+async function optionalAuth(req, res, next) {
+  try {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+    if (!token) return next();
+    const payload = jwt.verify(token, jwtSecret);
+    const rows = await query('SELECT * FROM users WHERE id = :id AND status = "active"', { id: payload.sub });
+    if (rows.length) req.user = rows[0];
+    next();
+  } catch {
+    next();
+  }
+}
+
 function adminOnly(req, res, next) {
   if (!['admin', 'super_admin'].includes(req.user.role)) {
     return res.status(403).json({ message: '需要管理员权限' });
@@ -1207,6 +1298,133 @@ async function estimateWorkflowCost(graph) {
   const params = Object.fromEntries(modelKeys.map((key, index) => [`m${index}`, key]));
   const totals = await query(`SELECT SUM(price_cents) total FROM model_capabilities WHERE model_key IN (${clauses}) AND status='online'`, params);
   return cents(totals[0]?.total);
+}
+
+async function workflowComponentSnapshot(q, graph) {
+  const normalized = normalizeGraph(graph);
+  const componentKeys = [...new Set(normalized.nodes.map((node) => node.type).filter(Boolean))];
+  if (!componentKeys.length) return [];
+  const placeholders = componentKeys.map((_, index) => `:c${index}`).join(',');
+  const params = Object.fromEntries(componentKeys.map((key, index) => [`c${index}`, key]));
+  const rows = await q(
+    `SELECT cd.component_key, cd.label, cd.category, cd.model_key,
+            mc.name model_name, mc.modality, mc.provider, mc.price_cents, mc.status model_status, mc.schema_json
+     FROM component_definitions cd
+     LEFT JOIN model_capabilities mc ON mc.model_key = cd.model_key
+     WHERE cd.component_key IN (${placeholders})`,
+    params
+  );
+  return rows.map((row) => ({
+    componentKey: row.component_key,
+    label: row.label,
+    category: row.category,
+    modelKey: row.model_key,
+    modelName: row.model_name,
+    modality: row.modality,
+    provider: row.provider,
+    priceCents: cents(row.price_cents),
+    modelStatus: row.model_status,
+    schema: json(row.schema_json, {})
+  }));
+}
+
+async function createWorkflowVersion(q, { workflow, graph, summary = '', licenseMode = 'open', priceCents = 0, runForm = null }) {
+  await q('SELECT id FROM workflows WHERE id=:workflowId FOR UPDATE', { workflowId: workflow.id });
+  const latestRows = await q(
+    `SELECT id, version FROM workflow_versions
+     WHERE workflow_id=:workflowId
+     ORDER BY version DESC LIMIT 1 FOR UPDATE`,
+    { workflowId: workflow.id }
+  );
+  const version = Number(latestRows[0]?.version || 0) + 1;
+  const snapshot = await workflowComponentSnapshot(q, graph);
+  const result = await q(
+    `INSERT INTO workflow_versions
+      (workflow_id, user_id, version, title, description, summary, license_mode, price_cents, graph_json, component_snapshot_json, run_form_json)
+     VALUES
+      (:workflowId, :userId, :version, :title, :description, :summary, :licenseMode, :priceCents, :graph, :snapshot, :runForm)`,
+    {
+      workflowId: workflow.id,
+      userId: workflow.user_id,
+      version,
+      title: workflow.title,
+      description: workflow.description,
+      summary: summary || workflow.description,
+      licenseMode,
+      priceCents,
+      graph: toJson(graph),
+      snapshot: toJson(snapshot),
+      runForm: toJson(runForm)
+    }
+  );
+  await q(
+    `UPDATE workflows
+     SET latest_version=:version, visibility=:visibility, status='published'
+     WHERE id=:workflowId`,
+    {
+      workflowId: workflow.id,
+      version,
+      visibility: licenseMode === 'open' ? 'workshop_open' : 'workshop_closed'
+    }
+  );
+  return {
+    id: result.insertId,
+    workflowId: workflow.id,
+    version,
+    graph,
+    componentSnapshot: snapshot,
+    runForm
+  };
+}
+
+function workflowManifest({ workflow, version = null, graph }) {
+  return {
+    format: 'seefactory.workflow',
+    schemaVersion: 'seeFactory.workflow.v1',
+    version: '2.1',
+    exportedAt: new Date().toISOString(),
+    workflow: {
+      id: workflow.id,
+      title: workflow.title,
+      description: workflow.description,
+      visibility: workflow.visibility,
+      latestVersion: workflow.latest_version,
+      publishedVersion: version?.version || null,
+      graph
+    },
+    versionSnapshot: version ? {
+      id: version.id,
+      version: version.version,
+      licenseMode: version.license_mode,
+      priceCents: cents(version.price_cents),
+      componentSnapshot: json(version.component_snapshot_json, []),
+      runForm: json(version.run_form_json, null)
+    } : null
+  };
+}
+
+async function estimateWorkflowBilling({ graph, workshopItem = null, userId = null }) {
+  const modelUsageCostCents = await estimateWorkflowCost(graph);
+  let workflowFeeCents = 0;
+  if (workshopItem && userId && Number(workshopItem.user_id) !== Number(userId)) {
+    const existing = await query(
+      `SELECT id FROM workflow_purchases
+       WHERE workshop_item_id=:itemId AND buyer_user_id=:userId AND status='paid'
+       LIMIT 1`,
+      { itemId: workshopItem.id, userId }
+    );
+    workflowFeeCents = existing.length ? 0 : cents(workshopItem.price_cents);
+  }
+  const platformFeeCents = Math.round(workflowFeeCents * platformCommissionRate);
+  const creatorIncomeCents = Math.max(0, workflowFeeCents - platformFeeCents);
+  return {
+    estimatedCostCents: modelUsageCostCents + workflowFeeCents,
+    modelUsageCostCents,
+    workflowFeeCents,
+    platformFeeCents,
+    creatorIncomeCents,
+    alreadyPurchased: Boolean(workshopItem && userId && !workflowFeeCents && cents(workshopItem.price_cents) > 0)
+  };
 }
 
 async function appendTaskEvent(taskId, eventType, message, payload = null) {
@@ -2574,7 +2792,7 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
   return output;
 }
 
-async function executeWorkflow({ userId, workflowId = null, workshopItemId = null, graph, input = {} }) {
+async function executeWorkflow({ userId, workflowId = null, workflowVersionId = null, workshopItemId = null, graph, input = {} }) {
   const validation = await validateGraph(graph);
   if (!validation.valid) {
     const error = new Error(validation.errors.join('；'));
@@ -2591,9 +2809,9 @@ async function executeWorkflow({ userId, workflowId = null, workshopItemId = nul
   }
 
   const taskResult = await query(
-    `INSERT INTO tasks (user_id, workflow_id, workshop_item_id, status, cost_cents, input_json)
-     VALUES (:userId, :workflowId, :workshopItemId, 'running', :cost, :input)`,
-    { userId, workflowId, workshopItemId, cost, input: toJson(input) }
+    `INSERT INTO tasks (user_id, workflow_id, workflow_version_id, workshop_item_id, status, cost_cents, input_json)
+     VALUES (:userId, :workflowId, :workflowVersionId, :workshopItemId, 'running', :cost, :input)`,
+    { userId, workflowId, workflowVersionId, workshopItemId, cost, input: toJson(input) }
   );
   const taskId = taskResult.insertId;
 
@@ -2606,7 +2824,39 @@ async function executeWorkflow({ userId, workflowId = null, workshopItemId = nul
     await appendTaskEvent(taskId, 'task.started', '工作流开始真实执行', { workflowId, nodes: normalized.nodes.length, costCents: cost });
     const outputs = {};
     for (const node of topologicalOrder(normalized)) {
-      outputs[node.id] = await executeNodeV2({ userId, taskId, graph: normalized, node, outputs, runInputs: input });
+      await query(
+        `INSERT INTO workflow_run_nodes
+          (task_id, workflow_id, workflow_version_id, node_id, component_key, label, status, input_json, started_at)
+         VALUES
+          (:taskId, :workflowId, :workflowVersionId, :nodeId, :componentKey, :label, 'running', :input, CURRENT_TIMESTAMP)
+         ON DUPLICATE KEY UPDATE status='running', input_json=VALUES(input_json), started_at=CURRENT_TIMESTAMP, error_message=NULL`,
+        {
+          taskId,
+          workflowId,
+          workflowVersionId,
+          nodeId: node.id,
+          componentKey: node.type,
+          label: node.label,
+          input: toJson({ runInputs: input, config: node.config })
+        }
+      );
+      try {
+        outputs[node.id] = await executeNodeV2({ userId, taskId, graph: normalized, node, outputs, runInputs: input });
+        await query(
+          `UPDATE workflow_run_nodes
+           SET status='succeeded', output_json=:output, finished_at=CURRENT_TIMESTAMP
+           WHERE task_id=:taskId AND node_id=:nodeId`,
+          { taskId, nodeId: node.id, output: toJson(outputs[node.id]) }
+        );
+      } catch (error) {
+        await query(
+          `UPDATE workflow_run_nodes
+           SET status='failed', error_message=:message, finished_at=CURRENT_TIMESTAMP
+           WHERE task_id=:taskId AND node_id=:nodeId`,
+          { taskId, nodeId: node.id, message: String(error.message || error).slice(0, 500) }
+        );
+        throw error;
+      }
     }
     const finalNode = [...normalized.nodes].reverse().find((node) => node.type === 'asset.output') || normalized.nodes.at(-1);
     const finalOutput = outputs[finalNode.id];
@@ -2898,56 +3148,6 @@ async function executePlaygroundRun({ userId, sessionId, mode, capabilityKey = '
       input,
       params
     });
-    if (false) {
-    let assistantContent = '';
-    let assets = [];
-    if (mode === 'chat') {
-      assistantContent = composeTextReply({ prompt: input.text || input.prompt, instruction: params.systemPrompt, mode: 'chat' });
-    } else if (mode === 'multimodal_chat') {
-      const assetId = input.assetId || input.assetIds?.[0];
-      const asset = assetId ? await getAssetForUser(userId, Number(assetId)) : null;
-      assistantContent = composeTextReply({ prompt: input.text || input.prompt || '请描述这张图片', asset, mode: 'vision' });
-    } else if (mode === 'text_to_image') {
-      const asset = await renderPosterAsset(userId, {
-        title: params.title || '操练场图片',
-        body: input.prompt || input.text || 'seeFactory image',
-        paletteName: params.palette || 'sage',
-        width: params.width,
-        height: params.height,
-        nodeId: `playground_${runId}`
-      });
-      assets = [asset];
-      assistantContent = `已生成图片资产 #${asset.id}。`;
-    } else if (mode === 'text_to_video') {
-      const asset = await saveVideoBriefAsset(userId, {
-        prompt: input.prompt || input.text || '生成一段视频',
-        mode: 'text_to_video',
-        params,
-        runId
-      });
-      assets = [asset];
-      assistantContent = `已创建文生视频任务资产 #${asset.id}。`;
-    } else if (mode === 'image_to_video') {
-      const assetId = input.assetId || input.assetIds?.[0];
-      if (!assetId) {
-        const error = new Error('图生视频需要选择图片资产');
-        error.status = 422;
-        throw error;
-      }
-      const sourceAsset = await getAssetForUser(userId, Number(assetId));
-      const asset = await saveVideoBriefAsset(userId, {
-        prompt: input.prompt || input.text || params.motion || '让图片动起来',
-        mode: 'image_to_video',
-        sourceAsset,
-        params,
-        runId
-      });
-      assets = [asset];
-      assistantContent = `已创建图生视频任务资产 #${asset.id}。`;
-    }
-
-    }
-
     const assistantMessageResult = await query(
       `INSERT INTO playground_messages (session_id, user_id, role, mode, content, input_json, asset_refs_json, status, cost_cents)
        VALUES (:sessionId, :userId, 'assistant', :mode, :content, :input, :assetRefs, 'succeeded', :cost)`,
@@ -3371,6 +3571,68 @@ app.post('/api/admin/payments/:id/confirm', auth, adminOnly, wrap(async (req, re
   res.json(result);
 }));
 
+app.post('/api/admin/payments/:id/refund', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    amountCents: z.number().int().min(1).optional(),
+    adminNote: z.string().max(500).optional()
+  }).parse(req.body || {});
+  const result = await withTransaction(async (tx) => {
+    const q = db(tx);
+    const rows = await q('SELECT * FROM payment_orders WHERE id=:id AND status="paid" FOR UPDATE', { id: req.params.id });
+    if (!rows.length) {
+      const error = new Error('Paid payment order not found');
+      error.status = 404;
+      throw error;
+    }
+    const order = rows[0];
+    if (!['wechat', 'alipay'].includes(order.channel)) {
+      const error = new Error('Only WeChat and Alipay recharge orders can be refunded through original channel');
+      error.status = 422;
+      throw error;
+    }
+    const refundedRows = await q(
+      `SELECT amount_cents
+       FROM payment_refunds
+       WHERE payment_order_id=:orderId AND status='succeeded'
+       FOR UPDATE`,
+      { orderId: order.id }
+    );
+    const refunded = refundedRows.reduce((sum, row) => sum + cents(row.amount_cents), 0);
+    const amount = body.amountCents ?? (cents(order.amount_cents) - refunded);
+    if (amount <= 0 || amount > cents(order.amount_cents) - refunded) {
+      const error = new Error('Refund amount exceeds remaining refundable amount');
+      error.status = 422;
+      throw error;
+    }
+    const balanceResult = await q(
+      `UPDATE users SET balance_cents = balance_cents - :amount
+       WHERE id=:userId AND balance_cents >= :amount`,
+      { userId: order.user_id, amount }
+    );
+    if (!balanceResult.affectedRows) {
+      const error = new Error('User balance is insufficient for refund deduction');
+      error.status = 409;
+      throw error;
+    }
+    const refund = await q(
+      `INSERT INTO payment_refunds (payment_order_id, user_id, amount_cents, channel, status, admin_note)
+       VALUES (:orderId, :userId, :amount, :channel, 'succeeded', :adminNote)`,
+      { orderId: order.id, userId: order.user_id, amount, channel: order.channel, adminNote: body.adminNote || null }
+    );
+    await q(
+      `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
+       VALUES (:userId, :amount, 'payment_refund', 'payment_refund', :refundId)`,
+      { userId: order.user_id, amount: -amount, refundId: refund.insertId }
+    );
+    await q('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "payment_refunded", :detail)', {
+      actorId: req.user.id,
+      detail: toJson({ orderId: order.id, refundId: refund.insertId, userId: order.user_id, amountCents: amount, channel: order.channel })
+    });
+    return { ok: true, refundId: refund.insertId, amountCents: amount, channel: order.channel };
+  });
+  res.json(result);
+}));
+
 app.patch('/api/admin/withdraw-orders/:id', auth, adminOnly, wrap(async (req, res) => {
   const body = z.object({
     status: z.enum(['approved', 'paid', 'rejected', 'cancelled']),
@@ -3602,7 +3864,6 @@ app.put('/api/workflows/:id/draft', auth, wrap(async (req, res) => {
       title = COALESCE(:title, title),
       description = COALESCE(:description, description),
       graph_json = COALESCE(:graph, graph_json),
-      latest_version = latest_version + 1,
       status='draft'
      WHERE id = :id`,
     {
@@ -3657,54 +3918,101 @@ app.post('/api/workflows/:id/publish', auth, wrap(async (req, res) => {
   if (!review.approved) {
     return res.status(422).json({ message: 'Workflow publish rejected by policy review.', review });
   }
-  await query(
-    `UPDATE workflows SET visibility=:visibility, status='published' WHERE id=:id`,
-    { id: workflow.id, visibility: body.licenseMode === 'open' ? 'workshop_open' : 'workshop_closed' }
-  );
-  await query(
-    `INSERT INTO workshop_items (workflow_id, user_id, title, summary, license_mode, tags_json, cover_url, price_cents, item_status)
-     VALUES (:workflowId, :userId, :title, :summary, :licenseMode, :tags, NULL, :priceCents, 'listed')
-     ON DUPLICATE KEY UPDATE summary=VALUES(summary), license_mode=VALUES(license_mode), tags_json=VALUES(tags_json), price_cents=VALUES(price_cents), item_status='listed', updated_at=CURRENT_TIMESTAMP`,
-    {
-      workflowId: workflow.id,
-      userId: req.user.id,
-      title: workflow.title,
+  const result = await withTransaction(async (tx) => {
+    const q = db(tx);
+    const version = await createWorkflowVersion(q, {
+      workflow,
+      graph: validation.graph,
       summary: body.summary || workflow.description,
       licenseMode: body.licenseMode,
-      tags: toJson(body.tags),
       priceCents: body.priceCents
-    }
-  );
-  res.json({ ok: true });
+    });
+    await q(
+      `INSERT INTO workshop_items (workflow_id, workflow_version_id, user_id, title, summary, license_mode, tags_json, cover_url, price_cents, item_status)
+       VALUES (:workflowId, :workflowVersionId, :userId, :title, :summary, :licenseMode, :tags, NULL, :priceCents, 'listed')
+       ON DUPLICATE KEY UPDATE
+         workflow_version_id=VALUES(workflow_version_id),
+         title=VALUES(title),
+         summary=VALUES(summary),
+         license_mode=VALUES(license_mode),
+         tags_json=VALUES(tags_json),
+         price_cents=VALUES(price_cents),
+         item_status='listed',
+         updated_at=CURRENT_TIMESTAMP`,
+      {
+        workflowId: workflow.id,
+        workflowVersionId: version.id,
+        userId: req.user.id,
+        title: workflow.title,
+        summary: body.summary || workflow.description,
+        licenseMode: body.licenseMode,
+        tags: toJson(body.tags),
+        priceCents: body.priceCents
+      }
+    );
+    return version;
+  });
+  res.json({ ok: true, workflowVersionId: result.id, version: result.version });
 }));
 
-app.get('/api/workflows/:id/export', auth, wrap(async (req, res) => {
+async function exportWorkflowManifest(req, res) {
   const rows = await query('SELECT * FROM workflows WHERE id = :id AND user_id = :userId', { id: req.params.id, userId: req.user.id });
   if (!rows.length) return res.status(404).json({ message: '工作流不存在' });
   const workflow = rows[0];
-  const manifest = {
-    format: 'seefactory.workflow',
-    version: '2.0',
-    exportedAt: new Date().toISOString(),
-    fakeDataAllowed: false,
-    workflow: {
-      id: workflow.id,
-      title: workflow.title,
-      description: workflow.description,
-      visibility: workflow.visibility,
-      graph: json(workflow.graph_json, {})
-    }
-  };
+  const versions = await query(
+    `SELECT * FROM workflow_versions WHERE workflow_id=:workflowId ORDER BY version DESC LIMIT 1`,
+    { workflowId: workflow.id }
+  );
+  const version = versions[0] || null;
+  const graph = version ? json(version.graph_json, {}) : json(workflow.graph_json, {});
+  const manifest = workflowManifest({ workflow, version, graph });
+  await query(
+    `INSERT INTO workflow_manifests (workflow_id, workflow_version_id, user_id, direction, manifest_json)
+     VALUES (:workflowId, :workflowVersionId, :userId, 'export', :manifest)`,
+    { workflowId: workflow.id, workflowVersionId: version?.id || null, userId: req.user.id, manifest: toJson(manifest) }
+  );
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="seefactory-workflow-${workflow.id}.json"`);
   res.send(JSON.stringify(manifest, null, 2));
+}
+
+app.get('/api/workflows/:id/export', auth, wrap(exportWorkflowManifest));
+app.post('/api/workflows/:id/export', auth, wrap(exportWorkflowManifest));
+
+app.post('/api/workflows/import', auth, wrap(async (req, res) => {
+  const manifest = req.body || {};
+  const sourceWorkflow = manifest.workflow || manifest;
+  const graph = normalizeGraph(sourceWorkflow.graph || manifest.graph || {});
+  const validation = await validateGraph(graph);
+  if (!validation.valid) return res.status(422).json(validation);
+  const title = String(sourceWorkflow.title || 'Imported workflow').slice(0, 160);
+  const description = String(sourceWorkflow.description || '').slice(0, 500);
+  const result = await query(
+    `INSERT INTO workflows (user_id, title, description, graph_json)
+     VALUES (:userId, :title, :description, :graph)`,
+    { userId: req.user.id, title, description, graph: toJson(validation.graph) }
+  );
+  await query(
+    `INSERT INTO workflow_manifests (workflow_id, user_id, direction, manifest_json)
+     VALUES (:workflowId, :userId, 'import', :manifest)`,
+    { workflowId: result.insertId, userId: req.user.id, manifest: toJson(manifest) }
+  );
+  const workflow = (await query('SELECT * FROM workflows WHERE id=:id', { id: result.insertId }))[0];
+  res.status(201).json(workflowDto(workflow));
+}));
+
+app.post('/api/workflows/:id/estimate', auth, wrap(async (req, res) => {
+  const rows = await query('SELECT * FROM workflows WHERE id = :id AND user_id = :userId', { id: req.params.id, userId: req.user.id });
+  if (!rows.length) return res.status(404).json({ message: '工作流不存在' });
+  const graph = req.body?.graph ? normalizeGraph(req.body.graph) : json(rows[0].graph_json, {});
+  res.json(await estimateWorkflowBilling({ graph, userId: req.user.id }));
 }));
 
 app.post('/api/billing/estimate', auth, wrap(async (req, res) => {
-  res.json({ estimatedCostCents: await estimateWorkflowCost(req.body.graph || { nodes: [], edges: [] }) });
+  res.json(await estimateWorkflowBilling({ graph: req.body.graph || { nodes: [], edges: [] }, userId: req.user.id }));
 }));
 
-app.get('/api/workshop/items', auth, wrap(async (req, res) => {
+app.get('/api/workshop/items', optionalAuth, wrap(async (req, res) => {
   if (wantsPage(req)) {
     const { page, pageSize, offset } = pageParams(req);
     const params = {};
@@ -3760,29 +4068,59 @@ app.get('/api/workshop/items', auth, wrap(async (req, res) => {
   res.json(rows.map((row) => ({ ...row, tags: json(row.tags_json, []) })));
 }));
 
-app.get('/api/workshop/items/:id', auth, wrap(async (req, res) => {
+app.get('/api/workshop/items/:id', optionalAuth, wrap(async (req, res) => {
   const rows = await query(
-    `SELECT wi.*, w.graph_json, w.description, u.display_name author_name
-     FROM workshop_items wi JOIN workflows w ON wi.workflow_id = w.id JOIN users u ON wi.user_id = u.id
-     WHERE wi.id = :id`,
+    `SELECT wi.*, w.graph_json workflow_graph_json, w.description workflow_description,
+            wv.id version_snapshot_id, wv.version published_version, wv.graph_json version_graph_json, wv.description version_description,
+            u.display_name author_name
+     FROM workshop_items wi
+     JOIN workflows w ON wi.workflow_id = w.id
+     LEFT JOIN workflow_versions wv ON wv.id = wi.workflow_version_id
+     JOIN users u ON wi.user_id = u.id
+     WHERE wi.id = :id AND wi.item_status <> 'removed'`,
     { id: req.params.id }
   );
   if (!rows.length) return res.status(404).json({ message: '作品不存在' });
   const row = rows[0];
-  const includeGraph = row.license_mode === 'open' || row.user_id === req.user.id;
-  res.json({ ...row, tags: json(row.tags_json, []), graph: includeGraph ? json(row.graph_json, {}) : null });
+  const includeGraph = row.license_mode === 'open' || (req.user && Number(row.user_id) === Number(req.user.id));
+  const graph = json(row.version_graph_json || row.workflow_graph_json, {});
+  res.json({
+    ...row,
+    workflow_version_id: row.version_snapshot_id || row.workflow_version_id || null,
+    description: row.version_description || row.workflow_description,
+    tags: json(row.tags_json, []),
+    graph: includeGraph ? graph : null
+  });
 }));
 
-app.get('/api/workshop/items/:id/comments', auth, wrap(async (req, res) => {
+async function ensureWorkshopItemActive(itemId) {
+  const rows = await query(
+    `SELECT id FROM workshop_items WHERE id=:id AND item_status <> 'removed'`,
+    { id: itemId }
+  );
+  if (!rows.length) {
+    const error = new Error('Workshop item not found');
+    error.status = 404;
+    throw error;
+  }
+  return rows[0];
+}
+
+app.get('/api/workshop/items/:id/comments', optionalAuth, wrap(async (req, res) => {
+  await ensureWorkshopItemActive(req.params.id);
   const { page, pageSize, offset } = pageParams(req);
   const countRows = await query(
-    `SELECT COUNT(*) total FROM workshop_comments
-     WHERE workshop_item_id=:itemId AND status='visible'`,
+    `SELECT COUNT(*) total
+     FROM workshop_comments wc
+     JOIN workshop_items wi ON wi.id = wc.workshop_item_id AND wi.item_status <> 'removed'
+     WHERE wc.workshop_item_id=:itemId AND wc.status='visible'`,
     { itemId: req.params.id }
   );
   const rows = await query(
     `SELECT wc.*, u.display_name user_name
-     FROM workshop_comments wc JOIN users u ON wc.user_id = u.id
+     FROM workshop_comments wc
+     JOIN workshop_items wi ON wi.id = wc.workshop_item_id AND wi.item_status <> 'removed'
+     JOIN users u ON wc.user_id = u.id
      WHERE wc.workshop_item_id=:itemId AND wc.status='visible'
      ORDER BY wc.id DESC LIMIT ${pageSize} OFFSET ${offset}`,
     { itemId: req.params.id }
@@ -3792,8 +4130,7 @@ app.get('/api/workshop/items/:id/comments', auth, wrap(async (req, res) => {
 
 app.post('/api/workshop/items/:id/comments', auth, wrap(async (req, res) => {
   const body = z.object({ content: z.string().min(1).max(1000) }).parse(req.body || {});
-  const item = await query(`SELECT id FROM workshop_items WHERE id=:id AND item_status <> 'removed'`, { id: req.params.id });
-  if (!item.length) return res.status(404).json({ message: 'Workshop item not found' });
+  await ensureWorkshopItemActive(req.params.id);
   const result = await query(
     `INSERT INTO workshop_comments (workshop_item_id, user_id, content)
      VALUES (:itemId, :userId, :content)`,
@@ -3804,6 +4141,7 @@ app.post('/api/workshop/items/:id/comments', auth, wrap(async (req, res) => {
 
 app.post('/api/workshop/items/:id/rating', auth, wrap(async (req, res) => {
   const body = z.object({ rating: z.number().int().min(1).max(5) }).parse(req.body || {});
+  await ensureWorkshopItemActive(req.params.id);
   await query(
     `INSERT INTO workshop_ratings (workshop_item_id, user_id, rating)
      VALUES (:itemId, :userId, :rating)
@@ -3814,6 +4152,7 @@ app.post('/api/workshop/items/:id/rating', auth, wrap(async (req, res) => {
 }));
 
 app.post('/api/workshop/items/:id/favorite', auth, wrap(async (req, res) => {
+  await ensureWorkshopItemActive(req.params.id);
   await query(
     `INSERT IGNORE INTO workshop_favorites (workshop_item_id, user_id)
      VALUES (:itemId, :userId)`,
@@ -3835,6 +4174,7 @@ app.post('/api/workshop/items/:id/report', auth, wrap(async (req, res) => {
     reason: z.string().min(1).max(120),
     detail: z.string().max(1000).optional()
   }).parse(req.body || {});
+  await ensureWorkshopItemActive(req.params.id);
   const result = await query(
     `INSERT INTO workshop_reports (workshop_item_id, reporter_user_id, reason, detail)
      VALUES (:itemId, :userId, :reason, :detail)`,
@@ -3843,9 +4183,27 @@ app.post('/api/workshop/items/:id/report', auth, wrap(async (req, res) => {
   res.status(201).json({ id: result.insertId, status: 'pending' });
 }));
 
+app.get('/api/workshop/items/:id/estimate', auth, wrap(async (req, res) => {
+  const rows = await query(
+    `SELECT wi.*, w.graph_json workflow_graph_json, wv.graph_json version_graph_json
+     FROM workshop_items wi
+     JOIN workflows w ON wi.workflow_id = w.id
+     LEFT JOIN workflow_versions wv ON wv.id = wi.workflow_version_id
+     WHERE wi.id = :id AND wi.item_status <> 'removed'`,
+    { id: req.params.id }
+  );
+  if (!rows.length) return res.status(404).json({ message: '作品不存在' });
+  const graph = json(rows[0].version_graph_json || rows[0].workflow_graph_json, {});
+  res.json(await estimateWorkflowBilling({ graph, workshopItem: rows[0], userId: req.user.id }));
+}));
+
 app.post('/api/workshop/items/:id/run', auth, wrap(async (req, res) => {
   const rows = await query(
-    `SELECT wi.*, w.graph_json FROM workshop_items wi JOIN workflows w ON wi.workflow_id = w.id WHERE wi.id = :id`,
+    `SELECT wi.*, w.graph_json workflow_graph_json, wv.graph_json version_graph_json, wv.id version_snapshot_id
+     FROM workshop_items wi
+     JOIN workflows w ON wi.workflow_id = w.id
+     LEFT JOIN workflow_versions wv ON wv.id = wi.workflow_version_id
+     WHERE wi.id = :id AND wi.item_status <> 'removed'`,
     { id: req.params.id }
   );
   if (!rows.length) return res.status(404).json({ message: '作品不存在' });
@@ -3853,9 +4211,10 @@ app.post('/api/workshop/items/:id/run', auth, wrap(async (req, res) => {
   const taskId = await executeWorkflow({
     userId: req.user.id,
     workflowId: rows[0].workflow_id,
+    workflowVersionId: rows[0].version_snapshot_id || rows[0].workflow_version_id || null,
     workshopItemId: rows[0].id,
     input: req.body || {},
-    graph: json(rows[0].graph_json, {})
+    graph: json(rows[0].version_graph_json || rows[0].workflow_graph_json, {})
   });
   await query('UPDATE workshop_items SET run_count = run_count + 1 WHERE id = :id', { id: req.params.id });
   res.status(201).json({ taskId, purchase });
@@ -3863,7 +4222,12 @@ app.post('/api/workshop/items/:id/run', auth, wrap(async (req, res) => {
 
 app.post('/api/workshop/items/:id/clone', auth, wrap(async (req, res) => {
   const rows = await query(
-    `SELECT wi.*, w.graph_json, w.description FROM workshop_items wi JOIN workflows w ON wi.workflow_id = w.id WHERE wi.id = :id AND wi.license_mode='open'`,
+    `SELECT wi.*, w.graph_json workflow_graph_json, w.description workflow_description,
+            wv.graph_json version_graph_json, wv.description version_description
+     FROM workshop_items wi
+     JOIN workflows w ON wi.workflow_id = w.id
+     LEFT JOIN workflow_versions wv ON wv.id = wi.workflow_version_id
+     WHERE wi.id = :id AND wi.license_mode='open' AND wi.item_status <> 'removed'`,
     { id: req.params.id }
   );
   if (!rows.length) return res.status(404).json({ message: '可克隆的开源作品不存在' });
@@ -3871,7 +4235,12 @@ app.post('/api/workshop/items/:id/clone', auth, wrap(async (req, res) => {
   const result = await query(
     `INSERT INTO workflows (user_id, title, description, graph_json)
      VALUES (:userId, :title, :description, :graph)`,
-    { userId: req.user.id, title: `${item.title} 副本`, description: item.description || item.summary, graph: toJson(json(item.graph_json, {})) }
+    {
+      userId: req.user.id,
+      title: `${item.title} 副本`,
+      description: item.version_description || item.workflow_description || item.summary,
+      graph: toJson(json(item.version_graph_json || item.workflow_graph_json, {}))
+    }
   );
   res.status(201).json({ workflowId: result.insertId });
 }));
@@ -3918,6 +4287,21 @@ app.get('/api/tasks/:id/events', auth, wrap(async (req, res) => {
   if (!task.length) return res.status(404).json({ message: '任务不存在' });
   const rows = await query('SELECT * FROM task_events WHERE task_id = :taskId ORDER BY id ASC', { taskId: req.params.id });
   res.json(rows.map((row) => ({ ...row, payload: json(row.payload_json, null) })));
+}));
+
+app.get('/api/tasks/:id/nodes', auth, wrap(async (req, res) => {
+  const task = await query('SELECT id FROM tasks WHERE id = :id AND user_id = :userId', { id: req.params.id, userId: req.user.id });
+  if (!task.length) return res.status(404).json({ message: '任务不存在' });
+  const rows = await query(
+    `SELECT * FROM workflow_run_nodes WHERE task_id=:taskId ORDER BY id ASC`,
+    { taskId: req.params.id }
+  );
+  res.json(rows.map((row) => ({
+    ...row,
+    node_label: row.label,
+    input: json(row.input_json, null),
+    output: json(row.output_json, null)
+  })));
 }));
 
 app.post('/api/tasks/:id/cancel', auth, wrap(async (req, res) => {
@@ -4712,6 +5096,18 @@ const adminResources = {
     searchFields: ['id', 'user_id', 'title', 'description', 'visibility', 'status'],
     statusField: 'status'
   },
+  'workflow-versions': {
+    table: 'workflow_versions',
+    select: 'id, workflow_id, user_id, version, title, summary, license_mode, price_cents, status, created_at',
+    searchFields: ['id', 'workflow_id', 'user_id', 'version', 'title', 'summary', 'license_mode', 'status'],
+    statusField: 'status'
+  },
+  'workflow-manifests': {
+    table: 'workflow_manifests',
+    select: 'id, workflow_id, workflow_version_id, user_id, direction, created_at',
+    searchFields: ['id', 'workflow_id', 'workflow_version_id', 'user_id', 'direction'],
+    statusField: 'direction'
+  },
   workshop: {
     table: 'workshop_items',
     searchFields: ['id', 'workflow_id', 'user_id', 'title', 'summary', 'license_mode'],
@@ -4720,6 +5116,11 @@ const adminResources = {
   orders: {
     table: 'payment_orders',
     searchFields: ['id', 'user_id', 'external_no', 'channel', 'status'],
+    statusField: 'status'
+  },
+  'payment-refunds': {
+    table: 'payment_refunds',
+    searchFields: ['id', 'payment_order_id', 'user_id', 'channel', 'status', 'admin_note'],
     statusField: 'status'
   },
   billing: {
@@ -4785,8 +5186,14 @@ const adminResources = {
   },
   tasks: {
     table: 'tasks',
-    select: 'id, user_id, workflow_id, workshop_item_id, status, cost_cents, error_message, created_at, updated_at',
-    searchFields: ['id', 'user_id', 'workflow_id', 'workshop_item_id', 'status', 'error_message'],
+    select: 'id, user_id, workflow_id, workflow_version_id, workshop_item_id, status, cost_cents, error_message, created_at, updated_at',
+    searchFields: ['id', 'user_id', 'workflow_id', 'workflow_version_id', 'workshop_item_id', 'status', 'error_message'],
+    statusField: 'status'
+  },
+  'workflow-run-nodes': {
+    table: 'workflow_run_nodes',
+    select: 'id, task_id, workflow_id, workflow_version_id, node_id, component_key, label, status, cost_cents, error_message, started_at, finished_at, created_at, updated_at',
+    searchFields: ['id', 'task_id', 'workflow_id', 'workflow_version_id', 'node_id', 'component_key', 'label', 'status', 'error_message'],
     statusField: 'status'
   },
   assets: {
