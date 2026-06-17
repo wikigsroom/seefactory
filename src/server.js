@@ -5496,6 +5496,61 @@ function defaultCapabilityKey(nodeType) {
   })[nodeType] || 'text.dialogue';
 }
 
+function inferProviderNodeTypeFromRaw(providerModel) {
+  const raw = json(providerModel.raw_json, {});
+  const text = [
+    providerModel.upstream_model_name,
+    raw.id,
+    raw.name,
+    raw.model,
+    raw.type,
+    raw.modality,
+    raw.capability,
+    JSON.stringify(raw.capabilities || raw.modalities || raw.output_modalities || '')
+  ].filter(Boolean).join(' ').toLowerCase();
+  const hasVideo = /video|wan|kling|sora|veo|seedance|hailuo|runway|luma/.test(text);
+  const hasImage = /image|img|vision|vl|multimodal|flux|sdxl|stable|dall|midjourney|mj/.test(text);
+  if (hasVideo && hasImage) return 'image_to_video';
+  if (hasVideo) return 'text_to_video';
+  if (/vision|vl|multimodal|image[-_ ]?to[-_ ]?text|describe/.test(text)) return 'image_to_text';
+  if (hasImage) return 'text_to_image';
+  return 'text_to_text';
+}
+
+async function mapProviderModelToCapability(providerModel, options = {}) {
+  const nodeType = options.nodeType || options.schema?.nodeType || inferProviderNodeTypeFromRaw(providerModel);
+  const modelKey = (options.modelKey || `${providerModel.provider_key}.${providerModel.upstream_model_name}`)
+    .replace(/[^a-z0-9._-]/gi, '-')
+    .slice(0, 80);
+  const schema = {
+    protocol: 'QuantumNous/new-api-compatible',
+    upstreamModelName: providerModel.upstream_model_name,
+    nodeType,
+    capabilityKey: options.capabilityKey || defaultCapabilityKey(nodeType),
+    inputModalities: nodeType === 'image_to_text' || nodeType === 'image_to_video' ? ['image', 'text'] : ['text'],
+    outputModalities: nodeType.includes('video') ? ['video'] : (nodeType === 'text_to_image' ? ['image'] : ['text']),
+    ...(options.schema || {})
+  };
+  await query(
+    `INSERT INTO model_capabilities (model_key, name, modality, provider, price_cents, latency_ms, status, schema_json)
+     VALUES (:modelKey, :name, :modality, :provider, :priceCents, :latencyMs, 'online', :schema)
+     ON DUPLICATE KEY UPDATE
+      name=VALUES(name), modality=VALUES(modality), provider=VALUES(provider),
+      price_cents=VALUES(price_cents), latency_ms=VALUES(latency_ms), status='online', schema_json=VALUES(schema_json)`,
+    {
+      modelKey,
+      name: options.name || providerModel.upstream_model_name,
+      modality: options.modality || modalityFromNodeType(nodeType),
+      provider: providerModel.provider_key,
+      priceCents: options.priceCents ?? 0,
+      latencyMs: options.latencyMs ?? 1000,
+      schema: toJson(schema)
+    }
+  );
+  await query('UPDATE provider_models_raw SET status="mapped" WHERE id=:id', { id: providerModel.id });
+  return { providerModelId: providerModel.id, modelKey, nodeType };
+}
+
 app.patch('/api/admin/provider-models/:id', auth, adminOnly, wrap(async (req, res) => {
   const body = z.object({
     status: z.enum(['available', 'mapped', 'disabled']).optional(),
@@ -5513,33 +5568,7 @@ app.patch('/api/admin/provider-models/:id', auth, adminOnly, wrap(async (req, re
   const providerModel = rows[0];
 
   if (body.modelKey || body.nodeType || body.capabilityKey || body.schema) {
-    const nodeType = body.nodeType || body.schema?.nodeType || 'text_to_text';
-    const modelKey = body.modelKey || `${providerModel.provider_key}.${providerModel.upstream_model_name}`.replace(/[^a-z0-9._-]/gi, '-').slice(0, 120);
-    const schema = {
-      protocol: 'QuantumNous/new-api-compatible',
-      upstreamModelName: providerModel.upstream_model_name,
-      nodeType,
-      capabilityKey: body.capabilityKey || defaultCapabilityKey(nodeType),
-      inputModalities: nodeType === 'image_to_text' || nodeType === 'image_to_video' ? ['image', 'text'] : ['text'],
-      outputModalities: nodeType.includes('video') ? ['video'] : (nodeType === 'text_to_image' ? ['image'] : ['text']),
-      ...(body.schema || {})
-    };
-    await query(
-      `INSERT INTO model_capabilities (model_key, name, modality, provider, price_cents, latency_ms, status, schema_json)
-       VALUES (:modelKey, :name, :modality, :provider, :priceCents, :latencyMs, 'online', :schema)
-       ON DUPLICATE KEY UPDATE
-        name=VALUES(name), modality=VALUES(modality), provider=VALUES(provider),
-        price_cents=VALUES(price_cents), latency_ms=VALUES(latency_ms), status='online', schema_json=VALUES(schema_json)`,
-      {
-        modelKey,
-        name: body.name || providerModel.upstream_model_name,
-        modality: body.modality || modalityFromNodeType(nodeType),
-        provider: providerModel.provider_key,
-        priceCents: body.priceCents ?? 0,
-        latencyMs: body.latencyMs ?? 1000,
-        schema: toJson(schema)
-      }
-    );
+    await mapProviderModelToCapability(providerModel, body);
     body.status = body.status || 'mapped';
   }
 
@@ -5549,6 +5578,32 @@ app.patch('/api/admin/provider-models/:id', auth, adminOnly, wrap(async (req, re
     detail: toJson({ providerModelId: req.params.id, ...body })
   });
   res.json({ ok: true });
+}));
+
+app.post('/api/admin/provider-models/batch-map', auth, adminOnly, wrap(async (req, res) => {
+  const body = z.object({
+    ids: z.array(z.coerce.number().int().positive()).min(1).max(100),
+    priceCents: z.number().int().min(0).optional(),
+    latencyMs: z.number().int().min(0).optional()
+  }).parse(req.body || {});
+  const ids = [...new Set(body.ids.map(Number))];
+  const idWhere = idListWhere(ids);
+  const rows = await query(
+    `SELECT * FROM provider_models_raw WHERE id IN (${idWhere.sql}) ORDER BY id DESC`,
+    idWhere.params
+  );
+  const mapped = [];
+  for (const row of rows) {
+    mapped.push(await mapProviderModelToCapability(row, {
+      priceCents: body.priceCents ?? 0,
+      latencyMs: body.latencyMs ?? 1000
+    }));
+  }
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_provider_models_batch_map", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ ids, mapped })
+  });
+  res.json({ ok: true, requested: ids.length, mapped: mapped.length, items: mapped });
 }));
 
 app.patch('/api/admin/workshop-reports/:id', auth, adminOnly, wrap(async (req, res) => {
