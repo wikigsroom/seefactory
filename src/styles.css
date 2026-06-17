@@ -223,6 +223,10 @@ nav {
   display: grid;
   gap: 7px;
   align-content: start;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
 }
 
 nav button,
@@ -298,6 +302,63 @@ nav button,
 .overview {
   display: grid;
   gap: 14px;
+}
+
+.setup-board {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow);
+  padding: 18px;
+  display: grid;
+  gap: 18px;
+}
+
+.setup-copy {
+  max-width: 780px;
+}
+
+.setup-copy h2,
+.setup-card h3 {
+  margin: 0;
+}
+
+.setup-copy p:not(.eyebrow),
+.setup-card p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.setup-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.setup-card {
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.setup-card button {
+  width: 100%;
+  margin-top: 2px;
+}
+
+.setup-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  color: var(--accent);
 }
 
 .metric-grid {
@@ -554,6 +615,10 @@ nav button,
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  .setup-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .toolbar {
     grid-template-columns: 1fr 1fr;
   }
@@ -593,6 +658,7 @@ nav button,
 
   .toolbar,
   .metric-grid,
+  .setup-grid,
   nav {
     grid-template-columns: 1fr;
   }

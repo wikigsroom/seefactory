@@ -47,10 +47,10 @@ const sections = [
   ['platform-revenue', 'Platform revenue', ReceiptText],
   ['overview', '总览', Activity],
   ['users', '用户', Users],
-  ['providers', 'Provider', Database],
-  ['provider-models', 'Provider 模型', Boxes],
-  ['models', '模型', Database],
-  ['components', '组件', Boxes],
+  ['providers', '模型接入', Database],
+  ['provider-models', '上游模型', Boxes],
+  ['models', '平台模型', Database],
+  ['components', '节点组件', Boxes],
   ['workflows', '工作流', Workflow],
   ['workflow-versions', 'Workflow versions', Workflow],
   ['workflow-run-nodes', 'Run nodes', Activity],
@@ -69,17 +69,17 @@ const sections = [
 ];
 
 const extraSections = [
-  ['provider-jobs', 'Provider jobs', Activity]
+  ['provider-jobs', '上游任务', Activity]
 ];
 
 const sectionOrder = [
   'overview',
-  'users',
   'providers',
   'provider-models',
-  'provider-jobs',
   'models',
   'components',
+  'provider-jobs',
+  'users',
   'workflows',
   'workflow-versions',
   'workflow-run-nodes',
@@ -111,6 +111,38 @@ const allSections = [...sections, ...extraSections];
 const orderedSections = [
   ...sectionOrder.map((key) => allSections.find(([sectionKey]) => sectionKey === key)).filter(Boolean),
   ...allSections.filter(([key]) => !sectionOrder.includes(key))
+];
+
+const modelAccessSteps = [
+  {
+    title: '接入 Provider',
+    body: '配置兼容 QuantumNous/new-api 的 Endpoint、API Key、权重、优先级和健康状态。',
+    action: '新增 Provider',
+    section: 'providers',
+    drawerType: 'createProvider',
+    Icon: Database
+  },
+  {
+    title: '同步上游模型',
+    body: '从 Provider 拉取原始模型清单，确认可用状态，并绑定到平台模型能力。',
+    action: '查看上游模型',
+    section: 'provider-models',
+    Icon: Boxes
+  },
+  {
+    title: '配置平台模型',
+    body: '维护文生文、图生文、文生图、文生视频、图生视频的价格、状态和调度 Provider。',
+    action: '配置平台模型',
+    section: 'models',
+    Icon: Database
+  },
+  {
+    title: '开放节点组件',
+    body: '把平台模型能力封装为无代码 workflow 画布可拖拽的基础节点。',
+    action: '管理节点组件',
+    section: 'components',
+    Icon: Workflow
+  }
 ];
 
 const defaultPage = { items: [], page: 1, pageSize: 20, total: 0, totalPages: 1, q: '', status: 'all', role: 'all' };
@@ -187,26 +219,26 @@ const resourceConfig = {
     columns: ['id', 'email', 'display_name', 'role', 'status', 'balance_cents', 'created_at', 'updated_at']
   },
   providers: {
-    title: 'Provider 管理',
-    description: '以 QuantumNous/new-api 兼容接口为基准管理上游模型供应方、权重、优先级和健康状态。',
+    title: '模型接入 / Provider 配置',
+    description: '在这里配置兼容 QuantumNous/new-api 的上游接口、Endpoint、API Key、权重、优先级和健康状态。',
     statusOptions: ['testing', 'enabled', 'disabled', 'failed'],
     columns: ['id', 'provider_key', 'name', 'endpoint_base_url', 'status', 'weight', 'priority', 'last_response_ms', 'failure_reason', 'updated_at']
   },
   'provider-models': {
-    title: 'Provider 原始模型',
-    description: '记录 Provider 同步得到的上游模型清单，并作为平台模型能力映射的来源。',
+    title: '上游模型清单',
+    description: '记录 Provider 同步得到的原始模型，并在这里映射到 seeFactory 平台模型能力。',
     statusOptions: ['available', 'mapped', 'disabled'],
     columns: ['id', 'provider_key', 'upstream_model_name', 'status', 'mapped_model_key', 'mapped_capability_status', 'mapped_price_cents', 'synced_at']
   },
   models: {
-    title: '模型能力',
-    description: '管理平台真实可调度的模型能力。未接入真实运行器的模型不应设为 online。',
+    title: '平台模型能力',
+    description: '管理用户可调度的模型能力、节点类型、价格和状态。未接入真实 Provider 的模型不应设为 online。',
     statusOptions: ['online', 'testing', 'offline'],
     columns: ['id', 'model_key', 'name', 'modality', 'provider', 'price_cents', 'latency_ms', 'status']
   },
   components: {
-    title: '组件库',
-    description: '无代码工作流画布可拖拽的组件定义。',
+    title: '节点组件库',
+    description: '管理无代码 workflow 画布可拖拽的组件定义，组件应绑定到平台模型能力。',
     columns: ['id', 'component_key', 'label', 'category', 'model_key', 'description', 'created_at']
   },
   workflows: {
@@ -672,7 +704,7 @@ function App() {
           {orderedSections.map(([key, label, Icon]) => (
             <button key={key} className={active === key ? 'active' : ''} onClick={() => setActive(key)}>
               <Icon size={17} />
-              {label}
+              <span>{label}</span>
             </button>
           ))}
         </nav>
@@ -694,7 +726,7 @@ function App() {
         {message && <div className="notice">{message}</div>}
 
         {active === 'overview' ? (
-          <Overview metrics={metrics} overview={overview} setActive={setActive} />
+          <Overview metrics={metrics} overview={overview} setActive={setActive} setDrawer={setDrawer} />
         ) : (
           <ResourcePage
             section={active}
@@ -731,7 +763,7 @@ function App() {
   );
 }
 
-function Overview({ metrics, overview, setActive }) {
+function Overview({ metrics, overview, setActive, setDrawer }) {
   return (
     <section className="overview">
       <div className="metric-grid">
@@ -743,6 +775,32 @@ function Overview({ metrics, overview, setActive }) {
           </article>
         ))}
       </div>
+      <section className="setup-board">
+        <div className="setup-copy">
+          <p className="eyebrow">Model access</p>
+          <h2>模型接入配置</h2>
+          <p>Admin 必须先完成 Provider 与平台模型映射，Dashboard、Mobile、Workflow 和操练场才能调度真实模型。</p>
+        </div>
+        <div className="setup-grid">
+          {modelAccessSteps.map(({ title, body, action, section, drawerType, Icon }) => (
+            <article className="setup-card" key={title}>
+              <div className="setup-icon"><Icon size={20} /></div>
+              <h3>{title}</h3>
+              <p>{body}</p>
+              <button
+                type="button"
+                className={drawerType ? 'primary' : ''}
+                onClick={() => {
+                  setActive(section);
+                  if (drawerType) setDrawer({ type: drawerType });
+                }}
+              >
+                {action}
+              </button>
+            </article>
+          ))}
+        </div>
+      </section>
       <div className="grid two">
         <MiniList title="最近任务" rows={overview?.recentTasks || []} fields={['id', 'user_id', 'status', 'cost_cents', 'created_at']} onMore={() => setActive('tasks')} />
         <MiniList title="最近订单" rows={overview?.recentOrders || []} fields={['id', 'user_id', 'amount_cents', 'status', 'created_at']} onMore={() => setActive('orders')} />
@@ -828,9 +886,9 @@ function RowActions({ section, row, setDrawer, confirmOrder, refundOrder, testPr
   if (section === 'providers') {
     return (
       <>
-        <button onClick={() => testProvider(row)}><Activity size={14} /> Test</button>
-        <button onClick={() => syncProvider(row)}><RefreshCw size={14} /> Sync</button>
-        <button onClick={() => setDrawer({ type: 'provider', row })}><Pencil size={14} /> Edit</button>
+        <button onClick={() => testProvider(row)}><Activity size={14} /> 测试</button>
+        <button onClick={() => syncProvider(row)}><RefreshCw size={14} /> 同步模型</button>
+        <button onClick={() => setDrawer({ type: 'provider', row })}><Pencil size={14} /> 编辑</button>
       </>
     );
   }
