@@ -1562,7 +1562,7 @@ async function syncLinkedOutputFromProviderJob(q, { job, info, statusChanged }) 
         {
           taskId: refId,
           eventType: `provider_job.${info.status}`,
-          message: info.status === 'succeeded' ? 'Provider job completed and asset URL was synced.' : `Provider job ${info.status}.`,
+          message: info.status === 'succeeded' ? '上游任务已完成，资产地址已同步。' : `上游任务状态：${info.status}。`,
           payload: toJson(providerJobResult)
         }
       );
@@ -1835,7 +1835,7 @@ async function saveProviderAsset(userId, { payload, assetType, title, metadata }
   if (assetPayload?.b64_json || String(assetPayload?.dataUrl || '').startsWith('data:')) {
     const dataUrl = assetPayload.dataUrl || `data:${metadata.mimeType || 'image/png'};base64,${assetPayload.b64_json}`;
     const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-    if (!match) throw new Error('provider returned invalid base64 asset payload');
+    if (!match) throw new Error('上游供应方返回了无效的 base64 资产内容');
     const mimeType = match[1];
     const extension = mimeType.includes('png') ? 'png' : (mimeType.includes('jpeg') || mimeType.includes('jpg') ? 'jpg' : 'bin');
     return saveAssetFile(userId, {
@@ -2162,7 +2162,7 @@ async function executeProviderCapability({ userId, model, schema, nodeType, inpu
       timeoutMs: params.timeoutMs || settings.timeoutMs || 60000
     });
     const text = extractChatText(payload);
-    if (!text) throw new Error('provider returned empty text response');
+    if (!text) throw new Error('上游供应方返回了空文本结果');
     return { text, providerPayload: payload };
   }
 
@@ -3938,7 +3938,7 @@ app.post('/api/models/test', auth, wrap(async (req, res, next) => {
     palette: z.string().optional()
   }).parse(req.body);
   const rows = await query('SELECT * FROM model_capabilities WHERE model_key = :modelKey AND status = "online"', { modelKey: body.modelKey });
-  if (!rows.length) return res.status(404).json({ message: 'Model not found or offline' });
+  if (!rows.length) return res.status(404).json({ message: '模型不存在或已下线' });
   const model = rows[0];
   const schema = json(model.schema_json, {});
 
@@ -4100,7 +4100,7 @@ app.post('/api/workflows/:id/publish', auth, wrap(async (req, res) => {
     tags: body.tags
   });
   if (!review.approved) {
-    return res.status(422).json({ message: 'Workflow publish rejected by policy review.', review });
+    return res.status(422).json({ message: '工作流发布未通过内容安全审查', review });
   }
   const result = await withTransaction(async (tx) => {
     const q = db(tx);
@@ -4731,7 +4731,7 @@ app.get('/api/provider-jobs', auth, wrap(async (req, res) => {
 
 app.post('/api/provider-jobs/:id/refresh', auth, wrap(async (req, res) => {
   const rows = await query('SELECT * FROM provider_jobs WHERE id=:id AND user_id=:userId', { id: req.params.id, userId: req.user.id });
-  if (!rows.length) return res.status(404).json({ message: 'Provider job not found' });
+  if (!rows.length) return res.status(404).json({ message: '上游任务不存在' });
   res.json(await refreshProviderJob(rows[0]));
 }));
 
