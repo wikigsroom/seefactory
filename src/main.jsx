@@ -549,6 +549,12 @@ function App() {
     await refreshWith();
   }
 
+  async function pollProviderJobs() {
+    const result = await api('/api/admin/provider-jobs/poll', { method: 'POST' });
+    setMessage(`Provider jobs polled: ${result.refreshed || 0} refreshed, ${result.failed || 0} failed`);
+    await refreshWith();
+  }
+
   async function updateProviderModel(row, payload) {
     await api(`/api/admin/provider-models/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
     setDrawer(null);
@@ -644,6 +650,7 @@ function App() {
             testProvider={testProvider}
             syncProvider={syncProvider}
             refreshProviderJob={refreshProviderJob}
+            pollProviderJobs={pollProviderJobs}
           />
         )}
       </section>
@@ -684,7 +691,7 @@ function Overview({ metrics, overview, setActive }) {
   );
 }
 
-function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, testProvider, syncProvider, refreshProviderJob }) {
+function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, testProvider, syncProvider, refreshProviderJob, pollProviderJobs }) {
   const columns = config.columns;
   const rows = pageState.items || [];
 
@@ -697,6 +704,7 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
         </div>
         <div className="resource-actions">
           {section === 'coupons' && <button className="primary" onClick={() => setDrawer({ type: 'createCoupon' })}><Plus size={15} /> Create coupon</button>}
+          {section === 'provider-jobs' && <button className="primary" onClick={pollProviderJobs}><RefreshCw size={15} /> Poll batch</button>}
           {section === 'users' && <button className="primary" onClick={() => setDrawer({ type: 'createUser' })}><Plus size={15} /> 新增用户</button>}
           {section === 'providers' && <button className="primary" onClick={() => setDrawer({ type: 'createProvider' })}><Plus size={15} /> 新增 Provider</button>}
           <button onClick={() => refreshWith()}><RefreshCw size={15} /> 刷新</button>
