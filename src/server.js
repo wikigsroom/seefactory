@@ -5834,6 +5834,19 @@ const adminBatchStatusConfig = {
   moderation: { table: 'moderation_records', field: 'status', values: ['pending', 'approved', 'rejected'] }
 };
 
+const adminBatchDeleteConfig = {
+  'provider-models': { table: 'provider_models_raw' },
+  components: { table: 'component_definitions' },
+  'workflow-manifests': { table: 'workflow_manifests' },
+  'workshop-comments': { table: 'workshop_comments' },
+  'workshop-ratings': { table: 'workshop_ratings' },
+  'workshop-favorites': { table: 'workshop_favorites' },
+  'workshop-reports': { table: 'workshop_reports' },
+  moderation: { table: 'moderation_records' },
+  assets: { table: 'assets' },
+  'provider-jobs': { table: 'provider_jobs', extraWhere: "status IN ('succeeded','failed','cancelled')" }
+};
+
 app.post('/api/admin/:resource/batch-status', auth, adminOnly, wrap(async (req, res) => {
   const resource = String(req.params.resource || '');
   const config = adminBatchStatusConfig[resource];
@@ -5856,6 +5869,27 @@ app.post('/api/admin/:resource/batch-status', auth, adminOnly, wrap(async (req, 
     detail: toJson({ resource, ids, status: body.status, updated: result.affectedRows || 0 })
   });
   res.json({ ok: true, resource, requested: ids.length, updated: result.affectedRows || 0, status: body.status });
+}));
+
+app.post('/api/admin/:resource/batch-delete', auth, adminOnly, wrap(async (req, res) => {
+  const resource = String(req.params.resource || '');
+  const config = adminBatchDeleteConfig[resource];
+  if (!config) return res.status(404).json({ message: '该资源不支持批量删除' });
+  const body = z.object({
+    ids: z.array(z.coerce.number().int().positive()).min(1).max(200)
+  }).parse(req.body || {});
+  const ids = [...new Set(body.ids.map(Number))];
+  const idWhere = idListWhere(ids);
+  const extraWhere = config.extraWhere ? ` AND ${config.extraWhere}` : '';
+  const result = await query(
+    `DELETE FROM ${config.table} WHERE id IN (${idWhere.sql})${extraWhere}`,
+    idWhere.params
+  );
+  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_batch_delete", :detail)', {
+    actorId: req.user.id,
+    detail: toJson({ resource, ids, deleted: result.affectedRows || 0 })
+  });
+  res.json({ ok: true, resource, requested: ids.length, deleted: result.affectedRows || 0 });
 }));
 
 app.get('/api/admin/playground/stats', auth, adminOnly, wrap(async (req, res) => {
