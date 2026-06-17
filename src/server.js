@@ -4072,7 +4072,10 @@ app.get('/api/workshop/items/:id', optionalAuth, wrap(async (req, res) => {
   const rows = await query(
     `SELECT wi.*, w.graph_json workflow_graph_json, w.description workflow_description,
             wv.id version_snapshot_id, wv.version published_version, wv.graph_json version_graph_json, wv.description version_description,
-            u.display_name author_name
+            u.display_name author_name,
+            (SELECT COALESCE(AVG(rating), 0) FROM workshop_ratings WHERE workshop_item_id = wi.id) avg_rating,
+            (SELECT COUNT(*) FROM workshop_favorites WHERE workshop_item_id = wi.id) favorite_count,
+            (SELECT COUNT(*) FROM workshop_comments WHERE workshop_item_id = wi.id AND status='visible') comment_count
      FROM workshop_items wi
      JOIN workflows w ON wi.workflow_id = w.id
      LEFT JOIN workflow_versions wv ON wv.id = wi.workflow_version_id

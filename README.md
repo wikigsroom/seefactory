@@ -7,6 +7,7 @@
 - 钱包新增冻结、确认、释放链路，覆盖 workflow 运行、操练场运行、付费 workflow 购买和提现。
 - 创意工坊新增付费购买、15% 平台抽佣、创作者入账、评分、收藏、评论、举报与排序。
 - 用户资金能力新增优惠券、邀请奖励、提现订单；Admin 可审核提现和举报。
+- Workflow 发布新增不可变版本快照、节点级运行明细、单文件导入/导出审计与微信/支付宝原渠道退款记录。
 
 seeFactory Backend 是平台统一 API 服务，基于 Express + MySQL 实现。它为官网、用户 Dashboard、Admin 后台、Taro H5/小程序提供用户体系、钱包账单、模型调度、workflow、创意工坊、任务记录、资产库和后台管理能力。
 
@@ -18,10 +19,10 @@ seeFactory Backend 是平台统一 API 服务，基于 Express + MySQL 实现。
 - Provider 体系：以 QuantumNous/new-api 兼容接口为基准维护上游 Provider、原始模型清单和平台模型映射。
 - 模型能力管理、模型测试调用、操练场调度和价格估算。
 - 组件定义初始化与 workflow graph 校验，基础节点覆盖文生文、图生文、文生图、文生视频、图生视频。
-- Workflow 草稿保存、校验、运行、测试运行、发布和单文件导出。
+- Workflow 草稿保存、校验、运行、测试运行、发布、版本快照、单文件导出和单文件导入。
 - 操练场：服务端保存 session/message/run，支持对话、生图、生视频、多模态、图生视频和真实账单流水。
-- 创意工坊公开样例浏览、运行和克隆。
-- 任务记录、任务事件、任务取消和输出资产关联。
+- 创意工坊公开样例浏览、排序、费用预估、运行、克隆、评分、收藏、评论和举报。
+- 任务记录、任务节点明细、任务事件、任务取消和输出资产关联。
 - 资产库与外部 URL 资产登记。
 - Admin 总览、用户管理、Provider 管理、模型管理、操练场审计、订单确认、系统设置和资源列表分页。
 
@@ -168,6 +169,7 @@ curl http://localhost:18080/health
 - `GET /api/payments/recharge-orders`
 - `POST /api/payments/recharge-orders`
 - `POST /api/admin/payments/:id/confirm`
+- `POST /api/admin/payments/:id/refund`
 
 ### 模型与组件
 
@@ -205,12 +207,22 @@ curl http://localhost:18080/health
 - `POST /api/workflows/:id/run`
 - `POST /api/workflows/:id/test-run`
 - `POST /api/workflows/:id/publish`
+- `POST /api/workflows/:id/estimate`
 - `GET /api/workflows/:id/export`
+- `POST /api/workflows/:id/export`
+- `POST /api/workflows/import`
 
 ### 创意工坊
 
 - `GET /api/workshop/items`
 - `GET /api/workshop/items/:id`
+- `GET /api/workshop/items/:id/comments`
+- `POST /api/workshop/items/:id/comments`
+- `POST /api/workshop/items/:id/rating`
+- `POST /api/workshop/items/:id/favorite`
+- `DELETE /api/workshop/items/:id/favorite`
+- `POST /api/workshop/items/:id/report`
+- `GET /api/workshop/items/:id/estimate`
 - `POST /api/workshop/items/:id/run`
 - `POST /api/workshop/items/:id/clone`
 
@@ -219,6 +231,7 @@ curl http://localhost:18080/health
 - `GET /api/tasks`
 - `GET /api/tasks/:id`
 - `GET /api/tasks/:id/events`
+- `GET /api/tasks/:id/nodes`
 - `POST /api/tasks/:id/cancel`
 - `GET /api/assets`
 - `POST /api/assets/upload`
