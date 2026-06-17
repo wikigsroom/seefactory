@@ -564,6 +564,13 @@ function App() {
     await refreshWith();
   }
 
+  async function createModel(payload) {
+    await api('/api/admin/models', { method: 'POST', body: JSON.stringify(payload) });
+    setDrawer(null);
+    setMessage('模型已创建');
+    await refreshWith({ page: 1 });
+  }
+
   async function createComponent(payload) {
     await api('/api/admin/components', { method: 'POST', body: JSON.stringify(payload) });
     setDrawer(null);
@@ -748,7 +755,8 @@ function App() {
       {drawer?.type === 'createUser' && <UserDrawer title="新增用户" onClose={() => setDrawer(null)} onSubmit={createUser} />}
       {drawer?.type === 'editUser' && <UserDrawer title={`编辑用户 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateUser(drawer.row, payload)} />}
       {drawer?.type === 'balance' && <BalanceDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => adjustBalance(drawer.row, payload)} />}
-      {drawer?.type === 'model' && <ModelDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateModel(drawer.row, payload)} />}
+      {drawer?.type === 'createModel' && <ModelDrawer title="新增平台模型" onClose={() => setDrawer(null)} onSubmit={createModel} />}
+      {drawer?.type === 'model' && <ModelDrawer title={`编辑模型 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateModel(drawer.row, payload)} />}
       {drawer?.type === 'createComponent' && <ComponentDrawer title="新增组件" onClose={() => setDrawer(null)} onSubmit={createComponent} />}
       {drawer?.type === 'component' && <ComponentDrawer title={`编辑组件 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateComponent(drawer.row, payload)} />}
       {drawer?.type === 'createProvider' && <ProviderDrawer title="新增 Provider" onClose={() => setDrawer(null)} onSubmit={createProvider} />}
@@ -825,6 +833,7 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
           {section === 'provider-jobs' && <button className="primary" onClick={pollProviderJobs}><RefreshCw size={15} /> Poll batch</button>}
           {section === 'users' && <button className="primary" onClick={() => setDrawer({ type: 'createUser' })}><Plus size={15} /> 新增用户</button>}
           {section === 'providers' && <button className="primary" onClick={() => setDrawer({ type: 'createProvider' })}><Plus size={15} /> 新增 Provider</button>}
+          {section === 'models' && <button className="primary" onClick={() => setDrawer({ type: 'createModel' })}><Plus size={15} /> 新增模型</button>}
           {section === 'components' && <button className="primary" onClick={() => setDrawer({ type: 'createComponent' })}><Plus size={15} /> 新增组件</button>}
           <button onClick={() => refreshWith()}><RefreshCw size={15} /> 刷新</button>
         </div>
@@ -1035,23 +1044,68 @@ function BalanceDrawer({ row, onClose, onSubmit }) {
   );
 }
 
-function ModelDrawer({ row, onClose, onSubmit }) {
-  const [form, setForm] = useState({ status: row.status, priceCents: row.price_cents, latencyMs: row.latency_ms });
+function ModelDrawer({ title, row, onClose, onSubmit }) {
+  const [form, setForm] = useState({
+    modelKey: row?.model_key || '',
+    name: row?.name || '',
+    modality: row?.modality || 'image',
+    provider: row?.provider || '',
+    status: row?.status || 'testing',
+    priceCents: row?.price_cents || 0,
+    latencyMs: row?.latency_ms || 1000,
+    schema: JSON.stringify(parseJsonish(row?.schema_json, {
+      protocol: 'QuantumNous/new-api-compatible',
+      nodeType: 'text_to_image',
+      capabilityKey: 'image.generate'
+    }), null, 2)
+  });
+  const [error, setError] = useState('');
+
+  function submit() {
+    setError('');
+    try {
+      const payload = {
+        name: form.name.trim(),
+        modality: form.modality,
+        provider: form.provider.trim(),
+        status: form.status,
+        priceCents: Number(form.priceCents || 0),
+        latencyMs: Number(form.latencyMs || 0),
+        schema: JSON.parse(form.schema || '{}')
+      };
+      if (!row) payload.modelKey = form.modelKey.trim();
+      onSubmit(payload);
+    } catch {
+      setError('Schema JSON 不是合法 JSON');
+    }
+  }
+
   return (
     <Drawer
-      title={`编辑模型 #${row.id}`}
+      title={title}
       onClose={onClose}
-      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={() => onSubmit(form)}>保存模型</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={submit}>保存模型</button></>}
     >
-      <div className="subject-card">
-        <strong>{row.name}</strong>
-        <span>{row.model_key}</span>
-      </div>
+      {row ? (
+        <div className="subject-card">
+          <strong>{row.model_key}</strong>
+          <span>{row.provider} / {row.modality}</span>
+        </div>
+      ) : (
+        <label>Model key<input value={form.modelKey} placeholder="newapi-main.gpt-image" onChange={(event) => setForm({ ...form, modelKey: event.target.value })} /></label>
+      )}
+      <label>名称<input value={form.name} placeholder="模型展示名称" onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
+      <label>Provider<input value={form.provider} placeholder="例如 newapi-main" onChange={(event) => setForm({ ...form, provider: event.target.value })} /></label>
+      <label>模态<select value={form.modality} onChange={(event) => setForm({ ...form, modality: event.target.value })}>
+        {['text', 'image', 'video', 'audio', 'utility'].map((item) => <option key={item} value={item}>{item}</option>)}
+      </select></label>
       <label>状态<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
         {['online', 'testing', 'offline'].map((status) => <option key={status} value={status}>{status}</option>)}
       </select></label>
       <label>价格（分）<input type="number" value={form.priceCents} onChange={(event) => setForm({ ...form, priceCents: Number(event.target.value || 0) })} /></label>
       <label>延迟估计（ms）<input type="number" value={form.latencyMs} onChange={(event) => setForm({ ...form, latencyMs: Number(event.target.value || 0) })} /></label>
+      <label>Schema JSON<textarea value={form.schema} onChange={(event) => setForm({ ...form, schema: event.target.value })} /></label>
+      {error && <div className="notice">{error}</div>}
     </Drawer>
   );
 }
