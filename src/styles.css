@@ -554,6 +554,34 @@ nav button,
   overflow-x: auto;
 }
 
+.batch-bar {
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-2) 58%, var(--surface));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.batch-bar span {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.batch-bar select {
+  width: min(180px, 100%);
+  min-height: 38px;
+}
+
+.batch-bar button {
+  min-height: 38px;
+  padding: 0 13px;
+}
+
 .tr {
   min-width: 1180px;
   display: grid;
@@ -572,11 +600,49 @@ nav button,
   min-width: 0;
 }
 
+.tr .check-cell {
+  min-width: 64px;
+  max-width: 72px;
+  justify-content: center;
+}
+
+.check-cell input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  border-radius: 6px;
+}
+
 .tr.head {
   color: var(--muted);
   font-size: 12px;
   text-transform: uppercase;
   background: var(--surface-2);
+}
+
+.sort-link {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 800;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 5px;
+}
+
+.sort-link:hover:not(:disabled),
+.sort-link.active {
+  color: var(--accent);
+  border-color: transparent;
+}
+
+.sort-link small {
+  font-size: 12px;
 }
 
 .row-actions {

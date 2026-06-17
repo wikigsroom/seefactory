@@ -113,7 +113,22 @@ const modelAccessSteps = [
   }
 ];
 
-const defaultPage = { items: [], page: 1, pageSize: 20, total: 0, totalPages: 1, q: '', status: 'all', role: 'all' };
+const defaultPage = { items: [], page: 1, pageSize: 20, total: 0, totalPages: 1, q: '', status: 'all', role: 'all', sortBy: 'id', sortDir: 'desc' };
+
+const adminBatchStatusOptions = {
+  users: ['active', 'disabled'],
+  providers: ['testing', 'enabled', 'disabled', 'failed'],
+  'provider-models': ['available', 'mapped', 'disabled'],
+  models: ['online', 'testing', 'offline'],
+  workflows: ['draft', 'published', 'archived'],
+  'workflow-versions': ['published', 'archived'],
+  coupons: ['active', 'disabled', 'expired'],
+  'workshop-comments': ['visible', 'hidden', 'removed'],
+  'workshop-reports': ['pending', 'accepted', 'rejected'],
+  'wallet-holds': ['active', 'captured', 'partially_captured', 'released'],
+  'playground-sessions': ['active', 'archived', 'deleted'],
+  moderation: ['pending', 'approved', 'rejected']
+};
 
 const resourceConfig = {
   'workflow-purchases': {
@@ -769,7 +784,13 @@ function paramsFor(pageState) {
   if (pageState.q) params.set('q', pageState.q);
   if (pageState.status && pageState.status !== 'all') params.set('status', pageState.status);
   if (pageState.role && pageState.role !== 'all') params.set('role', pageState.role);
+  if (pageState.sortBy) params.set('sortBy', pageState.sortBy);
+  if (pageState.sortDir) params.set('sortDir', pageState.sortDir);
   return params.toString();
+}
+
+function defaultPageFor(section) {
+  return { ...defaultPage, sortBy: resourceConfig[section]?.columns?.[0] || 'id' };
 }
 
 function App() {
@@ -786,7 +807,7 @@ function App() {
   const [drawer, setDrawer] = useState(null);
   const [adminOptions, setAdminOptions] = useState({ providers: [], models: [], providerModels: [] });
 
-  const pageState = pages[active] || defaultPage;
+  const pageState = pages[active] || defaultPageFor(active);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -898,7 +919,7 @@ function App() {
       setOverview(summary);
       await loadAdminOptions();
       if (section !== 'overview') {
-        const state = { ...defaultPage, ...(pages[section] || {}), ...(nextState || {}) };
+        const state = { ...defaultPageFor(section), ...(pages[section] || {}), ...(nextState || {}) };
         const result = await api(`/api/admin/${section}?${paramsFor(state)}`);
         setPages((current) => ({ ...current, [section]: { ...state, ...result } }));
       }
@@ -937,7 +958,7 @@ function App() {
   }
 
   async function refreshWith(patch = {}) {
-    const next = { ...defaultPage, ...pageState, ...patch };
+    const next = { ...defaultPageFor(active), ...pageState, ...patch };
     await load(active, next, { clearMessage: false });
   }
 
@@ -1035,6 +1056,19 @@ function App() {
 
   async function updateProviderModel(row, payload) {
     return runAction(`update-provider-model-${row.id}`, `正在保存上游模型 #${row.id}...`, () => api(`/api/admin/provider-models/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), '上游模型已更新', { closeDrawer: true, errorTitle: '保存上游模型失败', throwOnError: true, refreshOptions: true });
+  }
+
+  async function batchStatus(section, status, ids) {
+    return runAction(
+      `batch-status-${section}`,
+      `正在批量更新 ${ids.length} 条记录...`,
+      () => api(`/api/admin/${section}/batch-status`, {
+        method: 'POST',
+        body: JSON.stringify({ ids, status })
+      }),
+      (result) => `批量更新完成：${result.updated || 0} / ${result.requested || ids.length} 条已设为 ${enumLabel(status)}`,
+      { errorTitle: '批量更新失败', throwOnError: true, refreshOptions: true }
+    );
   }
 
   async function updateSetting(row, value) {
@@ -1140,6 +1174,7 @@ function App() {
             actionBusy={actionBusy}
             refreshProviderJob={refreshProviderJob}
             pollProviderJobs={pollProviderJobs}
+            batchStatus={batchStatus}
           />
         )}
       </section>
@@ -1210,10 +1245,40 @@ function Overview({ metrics, overview, setActive, setDrawer }) {
   );
 }
 
-function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, refundOrder, testProvider, syncProvider, actionBusy, refreshProviderJob, pollProviderJobs }) {
+function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, refundOrder, testProvider, syncProvider, actionBusy, refreshProviderJob, pollProviderJobs, batchStatus }) {
   const columns = config.columns;
   const rows = pageState.items || [];
   const busy = Boolean(actionBusy);
+  const batchOptions = adminBatchStatusOptions[section] || [];
+  const selectable = batchOptions.length > 0;
+  const rowIds = rows.map((row) => row.id).filter(Boolean);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [targetStatus, setTargetStatus] = useState(batchOptions[0] || '');
+  const allSelected = rowIds.length > 0 && rowIds.every((id) => selectedIds.includes(id));
+
+  useEffect(() => {
+    setSelectedIds([]);
+    setTargetStatus(batchOptions[0] || '');
+  }, [section, pageState.page, pageState.pageSize, pageState.q, pageState.status, pageState.role, pageState.sortBy, pageState.sortDir]);
+
+  function toggleRow(id) {
+    setSelectedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  }
+
+  function togglePage() {
+    setSelectedIds(allSelected ? [] : rowIds);
+  }
+
+  function sortBy(key) {
+    const nextDir = pageState.sortBy === key && pageState.sortDir === 'desc' ? 'asc' : 'desc';
+    refreshWith({ sortBy: key, sortDir: nextDir, page: 1 });
+  }
+
+  async function applyBatchStatus() {
+    if (!selectedIds.length || !targetStatus) return;
+    await batchStatus(section, targetStatus, selectedIds);
+    setSelectedIds([]);
+  }
 
   return (
     <section className="resource">
@@ -1261,16 +1326,43 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
 
       <div className="panel table-panel">
         {loading && <div className="loading-line">正在加载...</div>}
+        {selectable && (
+          <div className="batch-bar">
+            <span>已选 {selectedIds.length} / 当前页 {rowIds.length}</span>
+            <select value={targetStatus} onChange={(event) => setTargetStatus(event.target.value)}>
+              {batchOptions.map((status) => <option key={status} value={status}>{enumLabel(status)}</option>)}
+            </select>
+            <button disabled={busy || !selectedIds.length} onClick={applyBatchStatus}>批量更新状态</button>
+            <button disabled={!selectedIds.length} onClick={() => setSelectedIds([])}>清空选择</button>
+          </div>
+        )}
         {!rows.length ? (
           <div className="empty">暂无数据</div>
         ) : (
           <div className="table">
-            <div className="tr head" style={{ '--cols': columns.length + 1 }}>
-              {columns.map((key) => <span key={key}>{columnLabel(key)}</span>)}
+            <div className="tr head" style={{ '--cols': columns.length + 1 + (selectable ? 1 : 0) }}>
+              {selectable && (
+                <span className="check-cell">
+                  <input type="checkbox" checked={allSelected} onChange={togglePage} aria-label="选择当前页" />
+                </span>
+              )}
+              {columns.map((key) => (
+                <span key={key}>
+                  <button className={`sort-link ${pageState.sortBy === key ? 'active' : ''}`} onClick={() => sortBy(key)}>
+                    {columnLabel(key)}
+                    {pageState.sortBy === key && <small>{pageState.sortDir === 'asc' ? '↑' : '↓'}</small>}
+                  </button>
+                </span>
+              ))}
               <span>操作</span>
             </div>
             {rows.map((row) => (
-              <div className="tr" key={row.id || row.setting_key} style={{ '--cols': columns.length + 1 }}>
+              <div className="tr" key={row.id || row.setting_key} style={{ '--cols': columns.length + 1 + (selectable ? 1 : 0) }}>
+                {selectable && (
+                  <span className="check-cell">
+                    <input type="checkbox" checked={selectedIds.includes(row.id)} onChange={() => toggleRow(row.id)} aria-label={`选择 ${row.id}`} />
+                  </span>
+                )}
                 {columns.map((key) => <span key={key} title={formatValue(key, row[key])}>{formatValue(key, row[key])}</span>)}
                 <span className="row-actions">
                   <RowActions section={section} row={row} setDrawer={setDrawer} confirmOrder={confirmOrder} refundOrder={refundOrder} testProvider={testProvider} syncProvider={syncProvider} actionBusy={actionBusy} refreshProviderJob={refreshProviderJob} />
