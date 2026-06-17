@@ -115,19 +115,90 @@ const modelAccessSteps = [
 
 const defaultPage = { items: [], page: 1, pageSize: 20, total: 0, totalPages: 1, q: '', status: 'all', role: 'all', sortBy: 'id', sortDir: 'desc' };
 
-const adminBatchStatusOptions = {
-  users: ['active', 'disabled'],
-  providers: ['testing', 'enabled', 'disabled', 'failed'],
-  'provider-models': ['available', 'mapped', 'disabled'],
-  models: ['online', 'testing', 'offline'],
-  workflows: ['draft', 'published', 'archived'],
-  'workflow-versions': ['published', 'archived'],
-  coupons: ['active', 'disabled', 'expired'],
-  'workshop-comments': ['visible', 'hidden', 'removed'],
-  'workshop-reports': ['pending', 'accepted', 'rejected'],
-  'wallet-holds': ['active', 'captured', 'partially_captured', 'released'],
-  'playground-sessions': ['active', 'archived', 'deleted'],
-  moderation: ['pending', 'approved', 'rejected']
+const adminBatchActionConfig = {
+  users: [
+    { type: 'status', status: 'active', label: '批量启用用户' },
+    { type: 'status', status: 'disabled', label: '批量停用用户', tone: 'danger' }
+  ],
+  providers: [
+    { type: 'status', status: 'enabled', label: '启用供应方' },
+    { type: 'status', status: 'testing', label: '设为测试中' },
+    { type: 'status', status: 'disabled', label: '禁用供应方', tone: 'danger' },
+    { type: 'status', status: 'failed', label: '标记异常', tone: 'danger' }
+  ],
+  'provider-models': [
+    { type: 'map', label: '映射为平台模型', tone: 'primary' },
+    { type: 'status', status: 'available', label: '标记可用' },
+    { type: 'status', status: 'mapped', label: '标记已映射' },
+    { type: 'status', status: 'disabled', label: '禁用上游模型', tone: 'danger' },
+    { type: 'delete', label: '删除上游记录', tone: 'danger' }
+  ],
+  models: [
+    { type: 'status', status: 'online', label: '模型上线' },
+    { type: 'status', status: 'testing', label: '设为测试中' },
+    { type: 'status', status: 'offline', label: '模型下线', tone: 'danger' }
+  ],
+  components: [
+    { type: 'delete', label: '删除组件', tone: 'danger' }
+  ],
+  workflows: [
+    { type: 'status', status: 'published', label: '发布工作流' },
+    { type: 'status', status: 'draft', label: '设为草稿' },
+    { type: 'status', status: 'archived', label: '归档工作流', tone: 'danger' }
+  ],
+  'workflow-versions': [
+    { type: 'status', status: 'published', label: '发布版本' },
+    { type: 'status', status: 'archived', label: '归档版本', tone: 'danger' }
+  ],
+  'workflow-manifests': [
+    { type: 'delete', label: '删除导入记录', tone: 'danger' }
+  ],
+  coupons: [
+    { type: 'status', status: 'active', label: '启用优惠券' },
+    { type: 'status', status: 'disabled', label: '停用优惠券', tone: 'danger' },
+    { type: 'status', status: 'expired', label: '标记过期', tone: 'danger' }
+  ],
+  'workshop-comments': [
+    { type: 'status', status: 'visible', label: '显示评论' },
+    { type: 'status', status: 'hidden', label: '隐藏评论' },
+    { type: 'status', status: 'removed', label: '移除评论', tone: 'danger' },
+    { type: 'delete', label: '删除评论', tone: 'danger' }
+  ],
+  'workshop-ratings': [
+    { type: 'delete', label: '删除评分', tone: 'danger' }
+  ],
+  'workshop-favorites': [
+    { type: 'delete', label: '删除收藏记录', tone: 'danger' }
+  ],
+  'workshop-reports': [
+    { type: 'status', status: 'accepted', label: '采纳举报' },
+    { type: 'status', status: 'rejected', label: '驳回举报' },
+    { type: 'status', status: 'pending', label: '退回待处理' },
+    { type: 'delete', label: '删除举报记录', tone: 'danger' }
+  ],
+  'wallet-holds': [
+    { type: 'status', status: 'captured', label: '设为已扣费' },
+    { type: 'status', status: 'partially_captured', label: '设为部分扣费' },
+    { type: 'status', status: 'released', label: '释放冻结', tone: 'danger' },
+    { type: 'status', status: 'active', label: '恢复冻结' }
+  ],
+  'playground-sessions': [
+    { type: 'status', status: 'active', label: '恢复会话' },
+    { type: 'status', status: 'archived', label: '归档会话' },
+    { type: 'status', status: 'deleted', label: '删除会话', tone: 'danger' }
+  ],
+  moderation: [
+    { type: 'status', status: 'approved', label: '审核通过' },
+    { type: 'status', status: 'rejected', label: '审核拒绝', tone: 'danger' },
+    { type: 'status', status: 'pending', label: '退回待审' },
+    { type: 'delete', label: '删除审核记录', tone: 'danger' }
+  ],
+  assets: [
+    { type: 'delete', label: '删除资产记录', tone: 'danger' }
+  ],
+  'provider-jobs': [
+    { type: 'delete', label: '删除已结束任务', tone: 'danger' }
+  ]
 };
 
 const resourceConfig = {
@@ -1084,6 +1155,19 @@ function App() {
     );
   }
 
+  async function batchDelete(section, ids) {
+    return runAction(
+      `batch-delete-${section}`,
+      `正在批量删除 ${ids.length} 条记录...`,
+      () => api(`/api/admin/${section}/batch-delete`, {
+        method: 'POST',
+        body: JSON.stringify({ ids })
+      }),
+      (result) => `批量删除完成：${result.deleted || 0} / ${result.requested || ids.length} 条`,
+      { errorTitle: '批量删除失败', throwOnError: true, refreshOptions: true }
+    );
+  }
+
   async function updateSetting(row, value) {
     return runAction(`setting-${row.setting_key}`, `正在保存设置 ${row.setting_key}...`, () => api(`/api/admin/settings/${row.setting_key}`, { method: 'PATCH', body: JSON.stringify({ value }) }), '平台设置已保存', { closeDrawer: true, errorTitle: '保存平台设置失败', throwOnError: true });
   }
@@ -1189,6 +1273,7 @@ function App() {
             pollProviderJobs={pollProviderJobs}
             batchStatus={batchStatus}
             batchMapProviderModels={batchMapProviderModels}
+            batchDelete={batchDelete}
           />
         )}
       </section>
@@ -1259,20 +1344,18 @@ function Overview({ metrics, overview, setActive, setDrawer }) {
   );
 }
 
-function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, refundOrder, testProvider, syncProvider, actionBusy, refreshProviderJob, pollProviderJobs, batchStatus, batchMapProviderModels }) {
+function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, refundOrder, testProvider, syncProvider, actionBusy, refreshProviderJob, pollProviderJobs, batchStatus, batchMapProviderModels, batchDelete }) {
   const columns = config.columns;
   const rows = pageState.items || [];
   const busy = Boolean(actionBusy);
-  const batchOptions = adminBatchStatusOptions[section] || [];
-  const selectable = batchOptions.length > 0;
+  const batchActions = adminBatchActionConfig[section] || [];
+  const selectable = batchActions.length > 0;
   const rowIds = rows.map((row) => row.id).filter(Boolean);
   const [selectedIds, setSelectedIds] = useState([]);
-  const [targetStatus, setTargetStatus] = useState(batchOptions[0] || '');
   const allSelected = rowIds.length > 0 && rowIds.every((id) => selectedIds.includes(id));
 
   useEffect(() => {
     setSelectedIds([]);
-    setTargetStatus(batchOptions[0] || '');
   }, [section, pageState.page, pageState.pageSize, pageState.q, pageState.status, pageState.role, pageState.sortBy, pageState.sortDir]);
 
   function toggleRow(id) {
@@ -1288,15 +1371,15 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
     refreshWith({ sortBy: key, sortDir: nextDir, page: 1 });
   }
 
-  async function applyBatchStatus() {
-    if (!selectedIds.length || !targetStatus) return;
-    await batchStatus(section, targetStatus, selectedIds);
-    setSelectedIds([]);
-  }
-
-  async function applyBatchMap() {
+  async function applyBatchAction(action) {
     if (!selectedIds.length) return;
-    await batchMapProviderModels(selectedIds);
+    if (action.type === 'status') {
+      await batchStatus(section, action.status, selectedIds);
+    } else if (action.type === 'map') {
+      await batchMapProviderModels(selectedIds);
+    } else if (action.type === 'delete') {
+      await batchDelete(section, selectedIds);
+    }
     setSelectedIds([]);
   }
 
@@ -1349,15 +1432,21 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
         {selectable && (
           <div className="batch-bar">
             <span>已选 {selectedIds.length} / 当前页 {rowIds.length}</span>
-            <div className="batch-control">
-              <select value={targetStatus} onChange={(event) => setTargetStatus(event.target.value)}>
-                {batchOptions.map((status) => <option key={status} value={status}>{enumLabel(status)}</option>)}
-              </select>
-              <button disabled={busy || !selectedIds.length} onClick={applyBatchStatus}>批量更新状态</button>
+            <div className="batch-actions">
+              {batchActions.map((action) => {
+                const className = action.tone === 'primary' ? 'soft-primary' : action.tone === 'danger' ? 'danger-action' : 'soft-action';
+                return (
+                  <button
+                    key={`${action.type}-${action.status || action.label}`}
+                    className={className}
+                    disabled={busy || !selectedIds.length}
+                    onClick={() => applyBatchAction(action)}
+                  >
+                    {action.label}
+                  </button>
+                );
+              })}
             </div>
-            {section === 'provider-models' && (
-              <button className="soft-primary" disabled={busy || !selectedIds.length} onClick={applyBatchMap}>批量映射为平台模型</button>
-            )}
             <button disabled={!selectedIds.length} onClick={() => setSelectedIds([])}>清空选择</button>
           </div>
         )}
