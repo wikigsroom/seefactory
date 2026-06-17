@@ -1724,7 +1724,7 @@ function publicAssetUrl(asset) {
 
 async function providerJsonRequest(provider, requestPath, { method = 'GET', body = null, timeoutMs = 30000 } = {}) {
   if (String(provider.endpoint_base_url || '').startsWith('local://')) {
-    const error = new Error('local-runtime provider does not use HTTP requests');
+    const error = new Error('本地运行时供应方不使用 HTTP 请求');
     error.status = 422;
     throw error;
   }
@@ -1909,7 +1909,7 @@ function providerCallbackUrl({ provider, settings = {}, localRefType, localRefId
 function providerStatusPath(job, settings = {}, schema = {}) {
   if (job.polling_url) return job.polling_url;
   if (!job.upstream_job_id) {
-    const error = new Error('Provider job has no upstream job id or polling url');
+    const error = new Error('上游任务缺少任务 ID 或轮询地址');
     error.status = 422;
     throw error;
   }
@@ -1953,7 +1953,7 @@ async function refreshProviderJob(job) {
     { providerKey: job.provider_key }
   );
   if (!providerRows.length) {
-    const error = new Error(`provider ${job.provider_key} is not enabled`);
+    const error = new Error(`供应方 ${job.provider_key} 未启用`);
     error.status = 422;
     throw error;
   }
@@ -1975,7 +1975,7 @@ async function persistProviderJobUpdate({ job, payload, info }) {
     const q = db(tx);
     const lockedRows = await q('SELECT * FROM provider_jobs WHERE id=:id FOR UPDATE', { id: job.id });
     if (!lockedRows.length) {
-      const error = new Error('Provider job not found');
+      const error = new Error('上游任务不存在');
       error.status = 404;
       throw error;
     }
@@ -2020,13 +2020,13 @@ async function persistProviderJobUpdate({ job, payload, info }) {
 async function receiveProviderJobCallback({ queryParams = {}, headers = {}, payload = {} }) {
   const providerKey = String(queryParams.provider || payload.provider_key || payload.provider || '').trim();
   if (!providerKey) {
-    const error = new Error('Provider callback requires provider');
+    const error = new Error('供应方回调缺少 provider');
     error.status = 400;
     throw error;
   }
   const providerRows = await query('SELECT * FROM providers WHERE provider_key=:providerKey', { providerKey });
   if (!providerRows.length) {
-    const error = new Error('Provider not found for callback');
+    const error = new Error('供应方回调对应的供应方不存在');
     error.status = 404;
     throw error;
   }
@@ -2036,12 +2036,12 @@ async function receiveProviderJobCallback({ queryParams = {}, headers = {}, payl
   if (secret) {
     const actual = String(queryParams.token || headers['x-provider-webhook-secret'] || headers['x-seefactory-provider-secret'] || '');
     if (actual !== secret) {
-      const error = new Error('Provider callback secret mismatch');
+      const error = new Error('供应方回调密钥不匹配');
       error.status = 403;
       throw error;
     }
   } else if (settings.allowUnsignedCallback !== true) {
-    const error = new Error('Provider callback secret is not configured');
+    const error = new Error('供应方回调密钥未配置');
     error.status = 403;
     throw error;
   }
@@ -2060,7 +2060,7 @@ async function receiveProviderJobCallback({ queryParams = {}, headers = {}, payl
     params.refId = queryParams.refId;
   }
   if (!matchers.length) {
-    const error = new Error('Provider callback requires upstream job id or local ref');
+    const error = new Error('供应方回调缺少上游任务 ID 或本地引用');
     error.status = 400;
     throw error;
   }
@@ -2071,7 +2071,7 @@ async function receiveProviderJobCallback({ queryParams = {}, headers = {}, payl
     params
   );
   if (!rows.length) {
-    const error = new Error('Provider job not found for callback');
+    const error = new Error('供应方回调对应的上游任务不存在');
     error.status = 404;
     throw error;
   }
@@ -2131,7 +2131,7 @@ async function executeProviderCapability({ userId, model, schema, nodeType, inpu
     { providerKey: model.provider }
   );
   if (!providerRows.length) {
-    const error = new Error(`provider ${model.provider} is not enabled`);
+    const error = new Error(`供应方 ${model.provider} 未启用`);
     error.status = 422;
     throw error;
   }
@@ -2231,7 +2231,7 @@ async function executeProviderCapability({ userId, model, schema, nodeType, inpu
     return { asset: { ...asset, providerJobId: providerJob.id, providerJobStatus: providerJob.status }, providerPayload: payload, providerJob };
   }
 
-  const error = new Error(`unsupported provider node type: ${nodeType}`);
+  const error = new Error(`供应方不支持该节点类型：${nodeType}`);
   error.status = 501;
   throw error;
 }
@@ -2260,7 +2260,7 @@ async function runPlaygroundCapability({ userId, runId, mode, model, schema, inp
     if (mode === 'multimodal_chat' || mode === 'image_to_video') {
       const assetId = input.assetId || input.assetIds?.[0];
       if (!assetId) {
-        const error = new Error(`${mode} requires an image asset.`);
+        const error = new Error(`${mode} 需要先选择图片资产`);
         error.status = 422;
         throw error;
       }
@@ -2278,7 +2278,7 @@ async function runPlaygroundCapability({ userId, runId, mode, model, schema, inp
     });
     const assets = result.asset ? [result.asset] : [];
     return {
-      assistantContent: result.text || (assets.length ? `Generated asset #${assets[0].id}` : 'Provider run completed.'),
+      assistantContent: result.text || (assets.length ? `已生成资产 #${assets[0].id}` : '供应方运行已完成'),
       assets,
       providerPayload: result.providerPayload || null
     };
@@ -2295,52 +2295,52 @@ async function runPlaygroundCapability({ userId, runId, mode, model, schema, inp
     const assetId = input.assetId || input.assetIds?.[0];
     const asset = assetId ? await getAssetForUser(userId, Number(assetId)) : null;
     return {
-      assistantContent: composeTextReply({ prompt: input.text || input.prompt || 'Describe this image.', asset, mode: 'vision' }),
+      assistantContent: composeTextReply({ prompt: input.text || input.prompt || '请描述这张图片。', asset, mode: 'vision' }),
       assets: []
     };
   }
 
   if (mode === 'text_to_image') {
     const asset = await renderPosterAsset(userId, {
-      title: params.title || 'Playground image',
-      body: input.prompt || input.text || 'seeFactory image',
+      title: params.title || '操练场图片',
+      body: input.prompt || input.text || 'seeFactory 图片',
       paletteName: params.palette || 'sage',
       width: params.width,
       height: params.height,
       nodeId: `playground_${runId}`
     });
-    return { assistantContent: `Generated image asset #${asset.id}.`, assets: [asset] };
+    return { assistantContent: `已生成图片资产 #${asset.id}。`, assets: [asset] };
   }
 
   if (mode === 'text_to_video') {
     const asset = await saveVideoBriefAsset(userId, {
-      prompt: input.prompt || input.text || 'Generate a short video.',
+      prompt: input.prompt || input.text || '生成一段短视频。',
       mode: 'text_to_video',
       params,
       runId
     });
-    return { assistantContent: `Created text-to-video task asset #${asset.id}.`, assets: [asset] };
+    return { assistantContent: `已创建文生视频任务资产 #${asset.id}。`, assets: [asset] };
   }
 
   if (mode === 'image_to_video') {
     const assetId = input.assetId || input.assetIds?.[0];
     if (!assetId) {
-      const error = new Error('Image-to-video requires an image asset.');
+      const error = new Error('图生视频需要先选择图片资产');
       error.status = 422;
       throw error;
     }
     const sourceAsset = await getAssetForUser(userId, Number(assetId));
     const asset = await saveVideoBriefAsset(userId, {
-      prompt: input.prompt || input.text || params.motion || 'Animate this image.',
+      prompt: input.prompt || input.text || params.motion || '让这张图片自然动起来。',
       mode: 'image_to_video',
       sourceAsset,
       params,
       runId
     });
-    return { assistantContent: `Created image-to-video task asset #${asset.id}.`, assets: [asset] };
+    return { assistantContent: `已创建图生视频任务资产 #${asset.id}。`, assets: [asset] };
   }
 
-  const error = new Error(`Unsupported playground mode: ${mode}`);
+  const error = new Error(`不支持的操练场模式：${mode}`);
   error.status = 422;
   throw error;
 }
@@ -2654,13 +2654,13 @@ async function executeNode({ userId, taskId, graph, node, outputs, runInputs }) 
 async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }) {
   const runtimeInput = nodeInput(runInputs, node);
   const incoming = firstIncomingValue(graph, outputs, node.id);
-  await appendTaskEvent(taskId, 'component.started', `Start node: ${node.label}`, { nodeId: node.id, type: node.type });
+  await appendTaskEvent(taskId, 'component.started', `开始执行节点：${node.label}`, { nodeId: node.id, type: node.type });
 
   let output;
   if (node.type === 'input.text') {
     const text = runtimeInput.prompt || runtimeInput.text || runInputs.prompt || node.config.fallbackText;
     if (!text || !String(text).trim()) {
-      const error = new Error(`Text input node ${node.label} requires prompt/text.`);
+      const error = new Error(`文本输入节点 ${node.label} 缺少运行文本`);
       error.status = 422;
       throw error;
     }
@@ -2668,7 +2668,7 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
   } else if (node.type === 'input.asset') {
     const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
     if (!assetId) {
-      const error = new Error(`Asset input node ${node.label} requires assetId.`);
+      const error = new Error(`资产输入节点 ${node.label} 缺少 assetId`);
       error.status = 422;
       throw error;
     }
@@ -2676,7 +2676,7 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
   } else if (node.type === 'image.poster.render') {
     const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming);
     if (!text || !String(text).trim()) {
-      const error = new Error(`Image node ${node.label} requires text input.`);
+      const error = new Error(`图片生成节点 ${node.label} 缺少文本输入`);
       error.status = 422;
       throw error;
     }
@@ -2726,7 +2726,7 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
     const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
     if (!asset && assetId) asset = await getAssetForUser(userId, Number(assetId));
     if (!asset) {
-      const error = new Error(`Vision node ${node.label} requires image asset input.`);
+      const error = new Error(`图片理解节点 ${node.label} 缺少图片资产输入`);
       error.status = 422;
       throw error;
     }
@@ -2747,7 +2747,7 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
   } else if (node.type === 'video.storyboard.generate') {
     const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming);
     if (!text || !String(text).trim()) {
-      const error = new Error(`Text-to-video node ${node.label} requires text input.`);
+      const error = new Error(`文生视频节点 ${node.label} 缺少文本输入`);
       error.status = 422;
       throw error;
     }
@@ -2777,7 +2777,7 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
     const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
     if (!asset && assetId) asset = await getAssetForUser(userId, Number(assetId));
     if (!asset) {
-      const error = new Error(`Image-to-video node ${node.label} requires image asset input.`);
+      const error = new Error(`图生视频节点 ${node.label} 缺少图片资产输入`);
       error.status = 422;
       throw error;
     }
@@ -2807,7 +2807,7 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
       };
   } else if (node.type === 'asset.output') {
     if (!incoming) {
-      const error = new Error(`Output node ${node.label} requires upstream input.`);
+      const error = new Error(`输出节点 ${node.label} 缺少上游输入`);
       error.status = 422;
       throw error;
     }
@@ -2816,7 +2816,7 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
     const runtime = await runtimeModelForComponent(node.type);
     const nodeType = runtime?.schema?.nodeType;
     if (!runtime || !['text_to_text', 'image_to_text', 'text_to_image', 'text_to_video', 'image_to_video'].includes(nodeType)) {
-      const error = new Error(`Component ${node.type} has no runtime.`);
+      const error = new Error(`组件 ${node.type} 没有可用运行器`);
       error.status = 501;
       throw error;
     }
@@ -2838,11 +2838,11 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
       const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
       if (!asset && assetId) asset = await getAssetForUser(userId, Number(assetId));
       if (!asset) {
-        const error = new Error(`Component ${node.type} requires image asset input.`);
+        const error = new Error(`组件 ${node.type} 需要图片资产输入`);
         error.status = 422;
         throw error;
       }
-      const prompt = runtimeInput.question || runtimeInput.prompt || runInputs.prompt || 'Describe this image.';
+      const prompt = runtimeInput.question || runtimeInput.prompt || runInputs.prompt || '请描述这张图片。';
       output = !isLocalCapability(runtime)
         ? await executeProviderCapability({
           userId,
@@ -2858,7 +2858,7 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
     } else if (nodeType === 'text_to_image') {
       const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming);
       if (!text || !String(text).trim()) {
-        const error = new Error(`Component ${node.type} requires text input.`);
+        const error = new Error(`组件 ${node.type} 需要文本输入`);
         error.status = 422;
         throw error;
       }
@@ -2874,7 +2874,7 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
         })
         : {
           asset: await renderPosterAsset(userId, {
-            title: runtimeInput.title || node.config.title || node.label || 'seeFactory Image',
+            title: runtimeInput.title || node.config.title || node.label || 'seeFactory 图片',
             body: text,
             paletteName: runtimeInput.palette || node.config.palette || 'sage',
             width: runtimeInput.width || node.config.width,
@@ -2885,7 +2885,7 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
     } else if (nodeType === 'text_to_video') {
       const text = runtimeInput.prompt || runtimeInput.text || resolveTextFromValue(incoming);
       if (!text || !String(text).trim()) {
-        const error = new Error(`Component ${node.type} requires text input.`);
+        const error = new Error(`组件 ${node.type} 需要文本输入`);
         error.status = 422;
         throw error;
       }
@@ -2914,11 +2914,11 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
       const assetId = runtimeInput.assetId || runInputs.assetId || node.config.assetId;
       if (!asset && assetId) asset = await getAssetForUser(userId, Number(assetId));
       if (!asset) {
-        const error = new Error(`Component ${node.type} requires image asset input.`);
+        const error = new Error(`组件 ${node.type} 需要图片资产输入`);
         error.status = 422;
         throw error;
       }
-      const prompt = runtimeInput.motion || runtimeInput.prompt || node.config.motion || 'Animate this image naturally.';
+      const prompt = runtimeInput.motion || runtimeInput.prompt || node.config.motion || '让这张图片自然动起来。';
       output = !isLocalCapability(runtime)
         ? await executeProviderCapability({
           userId,
@@ -3117,7 +3117,7 @@ async function createWalletHold(userId, amountCents, reason, refType, refId, tx 
     { userId, amount }
   );
   if (!result.affectedRows) {
-    const error = new Error('Insufficient balance. Please recharge before running this task.');
+    const error = new Error('余额不足，请充值后再运行该任务');
     error.status = 402;
     throw error;
   }
@@ -3142,13 +3142,13 @@ async function captureWalletHold(holdId, captureCents, reason, refType, refId, t
   const q = db(tx);
   const rows = await q('SELECT * FROM wallet_holds WHERE id=:holdId FOR UPDATE', { holdId });
   if (!rows.length) {
-    const error = new Error('Wallet hold not found');
+    const error = new Error('钱包冻结记录不存在');
     error.status = 404;
     throw error;
   }
   const hold = rows[0];
   if (hold.status !== 'active') {
-    const error = new Error(`Wallet hold is ${hold.status}, cannot capture`);
+    const error = new Error(`钱包冻结记录状态为 ${hold.status}，无法扣款`);
     error.status = 409;
     throw error;
   }
@@ -3184,13 +3184,13 @@ async function releaseWalletHold(holdId, reason, refType, refId, tx = null) {
   const q = db(tx);
   const rows = await q('SELECT * FROM wallet_holds WHERE id=:holdId FOR UPDATE', { holdId });
   if (!rows.length) {
-    const error = new Error('Wallet hold not found');
+    const error = new Error('钱包冻结记录不存在');
     error.status = 404;
     throw error;
   }
   const hold = rows[0];
   if (hold.status !== 'active') {
-    const error = new Error(`Wallet hold is ${hold.status}, cannot release`);
+    const error = new Error(`钱包冻结记录状态为 ${hold.status}，无法释放`);
     error.status = 409;
     throw error;
   }
@@ -3583,14 +3583,14 @@ app.post('/api/coupons/redeem', auth, wrap(async (req, res) => {
     const q = db(tx);
     const rows = await q('SELECT * FROM coupons WHERE code=:code FOR UPDATE', { code: body.code.trim() });
     if (!rows.length) {
-      const error = new Error('Coupon is unavailable or expired');
+      const error = new Error('优惠券不可用或已过期');
       error.status = 404;
       throw error;
     }
     const coupon = rows[0];
     const expired = coupon.expires_at && new Date(coupon.expires_at).getTime() <= Date.now();
     if (coupon.status !== 'active' || expired || cents(coupon.redeemed_count) >= cents(coupon.max_redemptions)) {
-      const error = new Error('Coupon is unavailable or expired');
+      const error = new Error('优惠券不可用或已过期');
       error.status = 404;
       throw error;
     }
@@ -3600,7 +3600,7 @@ app.post('/api/coupons/redeem', auth, wrap(async (req, res) => {
       { couponId: coupon.id, userId: req.user.id, amount: coupon.amount_cents }
     );
     if (!insert.affectedRows) {
-      const error = new Error('Coupon already redeemed');
+      const error = new Error('优惠券已兑换');
       error.status = 409;
       throw error;
     }
@@ -3722,7 +3722,7 @@ app.post('/api/admin/payments/:id/confirm', auth, adminOnly, wrap(async (req, re
     const q = db(tx);
     const orders = await q('SELECT * FROM payment_orders WHERE id = :id AND status = "pending" FOR UPDATE', { id: req.params.id });
     if (!orders.length) {
-      const error = new Error('Pending payment order not found');
+      const error = new Error('待支付订单不存在');
       error.status = 404;
       throw error;
     }
@@ -3764,13 +3764,13 @@ app.post('/api/admin/payments/:id/refund', auth, adminOnly, wrap(async (req, res
     const q = db(tx);
     const rows = await q('SELECT * FROM payment_orders WHERE id=:id AND status="paid" FOR UPDATE', { id: req.params.id });
     if (!rows.length) {
-      const error = new Error('Paid payment order not found');
+      const error = new Error('已支付订单不存在');
       error.status = 404;
       throw error;
     }
     const order = rows[0];
     if (!['wechat', 'alipay'].includes(order.channel)) {
-      const error = new Error('Only WeChat and Alipay recharge orders can be refunded through original channel');
+      const error = new Error('仅微信和支付宝充值订单支持原路退款');
       error.status = 422;
       throw error;
     }
@@ -3784,7 +3784,7 @@ app.post('/api/admin/payments/:id/refund', auth, adminOnly, wrap(async (req, res
     const refunded = refundedRows.reduce((sum, row) => sum + cents(row.amount_cents), 0);
     const amount = body.amountCents ?? (cents(order.amount_cents) - refunded);
     if (amount <= 0 || amount > cents(order.amount_cents) - refunded) {
-      const error = new Error('Refund amount exceeds remaining refundable amount');
+      const error = new Error('退款金额超过剩余可退金额');
       error.status = 422;
       throw error;
     }
@@ -3794,7 +3794,7 @@ app.post('/api/admin/payments/:id/refund', auth, adminOnly, wrap(async (req, res
       { userId: order.user_id, amount }
     );
     if (!balanceResult.affectedRows) {
-      const error = new Error('User balance is insufficient for refund deduction');
+      const error = new Error('用户余额不足，无法扣减退款金额');
       error.status = 409;
       throw error;
     }
@@ -3826,13 +3826,13 @@ app.patch('/api/admin/withdraw-orders/:id', auth, adminOnly, wrap(async (req, re
     const q = db(tx);
     const rows = await q('SELECT * FROM withdraw_orders WHERE id=:id FOR UPDATE', { id: req.params.id });
     if (!rows.length) {
-      const error = new Error('Withdraw order not found');
+      const error = new Error('提现申请不存在');
       error.status = 404;
       throw error;
     }
     const order = rows[0];
     if (['paid', 'rejected', 'cancelled'].includes(order.status)) {
-      const error = new Error('Withdraw order is already closed');
+      const error = new Error('提现申请已关闭');
       error.status = 409;
       throw error;
     }
@@ -3841,12 +3841,12 @@ app.patch('/api/admin/withdraw-orders/:id', auth, adminOnly, wrap(async (req, re
       approved: ['paid', 'rejected', 'cancelled']
     };
     if (!allowed[order.status]?.includes(body.status)) {
-      const error = new Error(`Invalid withdraw status transition: ${order.status} -> ${body.status}`);
+      const error = new Error(`提现状态流转不合法：${order.status} -> ${body.status}`);
       error.status = 409;
       throw error;
     }
     if ((body.status === 'paid' || body.status === 'rejected' || body.status === 'cancelled') && !order.wallet_hold_id) {
-      const error = new Error('Withdraw order has no wallet hold');
+      const error = new Error('提现申请缺少冻结记录');
       error.status = 409;
       throw error;
     }
@@ -3960,14 +3960,14 @@ app.post('/api/models/test', auth, wrap(async (req, res, next) => {
   }
   if ((schema.nodeType || '') === 'text_to_image' || body.modelKey === 'local-poster-renderer') {
     const asset = await renderPosterAsset(req.user.id, {
-      title: body.title || 'Model Test',
+      title: body.title || '模型测试',
       body: body.prompt,
       paletteName: body.palette || 'sage',
       nodeId: `model_${nanoid(6)}`
     });
     return res.json({ modelKey: body.modelKey, status: 'succeeded', costCents: model.price_cents, asset });
   }
-  res.status(422).json({ message: 'This local model type requires playground/workflow input.' });
+  res.status(422).json({ message: '该本地模型类型需要通过操练场或 workflow 输入运行' });
 }));
 
 app.post('/api/models/test', auth, wrap(async (req, res) => {
@@ -3983,7 +3983,7 @@ app.post('/api/models/test', auth, wrap(async (req, res) => {
     return res.status(501).json({ message: '该模型没有配置真实运行器，已被禁止模拟成功' });
   }
   const asset = await renderPosterAsset(req.user.id, {
-    title: body.title || 'Model Test',
+    title: body.title || '模型测试',
     body: body.prompt,
     paletteName: body.palette || 'sage',
     nodeId: `model_${nanoid(6)}`
@@ -4286,7 +4286,7 @@ async function ensureWorkshopItemActive(itemId) {
     { id: itemId }
   );
   if (!rows.length) {
-    const error = new Error('Workshop item not found');
+    const error = new Error('创意工坊作品不存在');
     error.status = 404;
     throw error;
   }
