@@ -414,6 +414,7 @@ nav button,
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
+  align-items: stretch;
 }
 
 .setup-card {
@@ -422,13 +423,16 @@ nav button,
   border-radius: var(--radius-lg);
   padding: 16px;
   display: grid;
+  grid-template-rows: auto auto minmax(84px, 1fr) auto;
   gap: 12px;
-  align-content: start;
+  align-content: stretch;
+  min-height: 250px;
 }
 
 .setup-card button {
   width: 100%;
   margin-top: 2px;
+  align-self: end;
 }
 
 .setup-icon {
@@ -450,6 +454,9 @@ nav button,
 .metric {
   padding: 18px;
   box-shadow: var(--shadow);
+  min-height: 146px;
+  display: grid;
+  align-content: start;
 }
 
 .metric strong {
@@ -557,7 +564,7 @@ nav button,
 .batch-bar {
   padding: 12px;
   border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface-2) 58%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -577,9 +584,21 @@ nav button,
   min-height: 38px;
 }
 
+.batch-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .batch-bar button {
   min-height: 38px;
   padding: 0 13px;
+}
+
+.soft-primary {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
 }
 
 .tr {
@@ -633,16 +652,21 @@ nav button,
   justify-content: flex-start;
   text-align: left;
   gap: 5px;
+  width: 100%;
+  box-shadow: none;
 }
 
 .sort-link:hover:not(:disabled),
 .sort-link.active {
+  background: transparent;
   color: var(--accent);
   border-color: transparent;
+  box-shadow: none;
 }
 
 .sort-link small {
   font-size: 12px;
+  color: var(--accent);
 }
 
 .row-actions {

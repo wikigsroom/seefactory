@@ -1071,6 +1071,19 @@ function App() {
     );
   }
 
+  async function batchMapProviderModels(ids) {
+    return runAction(
+      'batch-map-provider-models',
+      `正在映射 ${ids.length} 个上游模型...`,
+      () => api('/api/admin/provider-models/batch-map', {
+        method: 'POST',
+        body: JSON.stringify({ ids })
+      }),
+      (result) => `批量映射完成：${result.mapped || 0} / ${result.requested || ids.length} 个上游模型已导入平台模型`,
+      { errorTitle: '批量映射失败', throwOnError: true, refreshOptions: true }
+    );
+  }
+
   async function updateSetting(row, value) {
     return runAction(`setting-${row.setting_key}`, `正在保存设置 ${row.setting_key}...`, () => api(`/api/admin/settings/${row.setting_key}`, { method: 'PATCH', body: JSON.stringify({ value }) }), '平台设置已保存', { closeDrawer: true, errorTitle: '保存平台设置失败', throwOnError: true });
   }
@@ -1175,6 +1188,7 @@ function App() {
             refreshProviderJob={refreshProviderJob}
             pollProviderJobs={pollProviderJobs}
             batchStatus={batchStatus}
+            batchMapProviderModels={batchMapProviderModels}
           />
         )}
       </section>
@@ -1245,7 +1259,7 @@ function Overview({ metrics, overview, setActive, setDrawer }) {
   );
 }
 
-function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, refundOrder, testProvider, syncProvider, actionBusy, refreshProviderJob, pollProviderJobs, batchStatus }) {
+function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, refundOrder, testProvider, syncProvider, actionBusy, refreshProviderJob, pollProviderJobs, batchStatus, batchMapProviderModels }) {
   const columns = config.columns;
   const rows = pageState.items || [];
   const busy = Boolean(actionBusy);
@@ -1277,6 +1291,12 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
   async function applyBatchStatus() {
     if (!selectedIds.length || !targetStatus) return;
     await batchStatus(section, targetStatus, selectedIds);
+    setSelectedIds([]);
+  }
+
+  async function applyBatchMap() {
+    if (!selectedIds.length) return;
+    await batchMapProviderModels(selectedIds);
     setSelectedIds([]);
   }
 
@@ -1329,10 +1349,15 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
         {selectable && (
           <div className="batch-bar">
             <span>已选 {selectedIds.length} / 当前页 {rowIds.length}</span>
-            <select value={targetStatus} onChange={(event) => setTargetStatus(event.target.value)}>
-              {batchOptions.map((status) => <option key={status} value={status}>{enumLabel(status)}</option>)}
-            </select>
-            <button disabled={busy || !selectedIds.length} onClick={applyBatchStatus}>批量更新状态</button>
+            <div className="batch-control">
+              <select value={targetStatus} onChange={(event) => setTargetStatus(event.target.value)}>
+                {batchOptions.map((status) => <option key={status} value={status}>{enumLabel(status)}</option>)}
+              </select>
+              <button disabled={busy || !selectedIds.length} onClick={applyBatchStatus}>批量更新状态</button>
+            </div>
+            {section === 'provider-models' && (
+              <button className="soft-primary" disabled={busy || !selectedIds.length} onClick={applyBatchMap}>批量映射为平台模型</button>
+            )}
             <button disabled={!selectedIds.length} onClick={() => setSelectedIds([])}>清空选择</button>
           </div>
         )}
