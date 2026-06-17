@@ -34,104 +34,71 @@ import './styles.css';
 
 const API_BASE = `http://${window.location.hostname || '192.168.31.26'}:18280`;
 
-const sections = [
-  ['workflow-purchases', 'Workflow purchases', ReceiptText],
-  ['workshop-reports', 'Workshop reports', Flag],
-  ['workshop-comments', 'Workshop comments', MessageCircle],
-  ['workshop-ratings', 'Workshop ratings', Star],
-  ['workshop-favorites', 'Workshop favorites', Heart],
-  ['withdraw-orders', 'Withdraw', HandCoins],
-  ['coupons', 'Coupons', Ticket],
-  ['invite-rewards', 'Invite rewards', BadgeCent],
-  ['wallet-holds', 'Wallet holds', WalletCards],
-  ['platform-revenue', 'Platform revenue', ReceiptText],
+const sectionEntries = [
   ['overview', '总览', Activity],
-  ['users', '用户', Users],
   ['providers', '模型接入', Database],
   ['provider-models', '上游模型', Boxes],
   ['models', '平台模型', Database],
   ['components', '节点组件', Boxes],
+  ['provider-jobs', '上游任务', Activity],
+  ['users', '用户管理', Users],
   ['workflows', '工作流', Workflow],
-  ['workflow-versions', 'Workflow versions', Workflow],
-  ['workflow-run-nodes', 'Run nodes', Activity],
-  ['workflow-manifests', 'Workflow manifests', FileText],
+  ['workflow-versions', '版本快照', Workflow],
+  ['workflow-run-nodes', '节点运行', Activity],
+  ['workflow-manifests', '导入导出', FileText],
   ['playground-sessions', '操练场会话', ClipboardList],
   ['playground-runs', '操练场运行', Activity],
+  ['tasks', '任务调度', Activity],
+  ['assets', '资产库', Image],
   ['workshop', '创意工坊', ClipboardList],
+  ['workflow-purchases', '付费购买', ReceiptText],
+  ['workshop-reports', '工坊举报', Flag],
+  ['workshop-comments', '工坊评论', MessageCircle],
+  ['workshop-ratings', '工坊评分', Star],
+  ['workshop-favorites', '工坊收藏', Heart],
+  ['moderation', '审核记录', ShieldCheck],
   ['orders', '充值订单', CreditCard],
-  ['payment-refunds', 'Payment refunds', ReceiptText],
+  ['payment-refunds', '退款记录', ReceiptText],
   ['billing', '账单流水', WalletCards],
-  ['tasks', '任务', Activity],
-  ['assets', '资产', Image],
-  ['moderation', '审核', ShieldCheck],
+  ['withdraw-orders', '提现订单', HandCoins],
+  ['coupons', '优惠券', Ticket],
+  ['invite-rewards', '邀请奖励', BadgeCent],
+  ['wallet-holds', '余额冻结', WalletCards],
+  ['platform-revenue', '平台收入', ReceiptText],
   ['settings', '平台设置', SlidersHorizontal],
   ['audit-logs', '审计日志', FileText]
 ];
 
-const extraSections = [
-  ['provider-jobs', '上游任务', Activity]
-];
+const sectionMap = new Map(sectionEntries.map((entry) => [entry[0], entry]));
 
-const sectionOrder = [
-  'overview',
-  'providers',
-  'provider-models',
-  'models',
-  'components',
-  'provider-jobs',
-  'users',
-  'workflows',
-  'workflow-versions',
-  'workflow-run-nodes',
-  'workflow-manifests',
-  'playground-sessions',
-  'playground-runs',
-  'workshop',
-  'workflow-purchases',
-  'workshop-reports',
-  'workshop-comments',
-  'workshop-ratings',
-  'workshop-favorites',
-  'orders',
-  'payment-refunds',
-  'billing',
-  'withdraw-orders',
-  'coupons',
-  'invite-rewards',
-  'wallet-holds',
-  'platform-revenue',
-  'tasks',
-  'assets',
-  'moderation',
-  'settings',
-  'audit-logs'
-];
-
-const allSections = [...sections, ...extraSections];
-const orderedSections = [
-  ...sectionOrder.map((key) => allSections.find(([sectionKey]) => sectionKey === key)).filter(Boolean),
-  ...allSections.filter(([key]) => !sectionOrder.includes(key))
+const navGroups = [
+  { key: 'overview', label: '总览', Icon: Activity, sections: ['overview'] },
+  { key: 'model', label: '模型', Icon: Database, sections: ['providers', 'provider-models', 'models', 'components', 'provider-jobs'] },
+  { key: 'user', label: '用户', Icon: Users, sections: ['users'] },
+  { key: 'production', label: '生产', Icon: Workflow, sections: ['workflows', 'workflow-versions', 'workflow-run-nodes', 'workflow-manifests', 'playground-sessions', 'playground-runs', 'tasks', 'assets'] },
+  { key: 'workshop', label: '工坊', Icon: ClipboardList, sections: ['workshop', 'workflow-purchases', 'workshop-reports', 'workshop-comments', 'workshop-ratings', 'workshop-favorites', 'moderation'] },
+  { key: 'finance-system', label: '财务系统', Icon: WalletCards, sections: ['orders', 'payment-refunds', 'billing', 'withdraw-orders', 'coupons', 'invite-rewards', 'wallet-holds', 'platform-revenue', 'settings', 'audit-logs'] }
 ];
 
 const modelAccessSteps = [
   {
-    title: '接入 Provider',
-    body: '配置兼容 QuantumNous/new-api 的 Endpoint、API Key、权重、优先级和健康状态。',
-    action: '新增 Provider',
+    title: '接入供应方',
+    body: '配置兼容 QuantumNous/new-api 的接口地址、接口密钥、权重、优先级和健康状态。',
+    action: '新增供应方',
     section: 'providers',
     drawerType: 'createProvider',
     Icon: Database
   },
   {
     title: '同步上游模型',
-    body: '从 Provider 拉取原始模型清单，确认可用状态，并绑定到平台模型能力。',
+    body: '从供应方拉取原始模型清单，确认可用状态，并绑定到平台模型能力。',
     action: '查看上游模型',
     section: 'provider-models',
     Icon: Boxes
   },
   {
     title: '配置平台模型',
-    body: '维护文生文、图生文、文生图、文生视频、图生视频的价格、状态和调度 Provider。',
+    body: '维护文生文、图生文、文生图、文生视频、图生视频的价格、状态和调度供应方。',
     action: '新增平台模型',
     section: 'models',
     drawerType: 'createModel',
@@ -150,65 +117,65 @@ const defaultPage = { items: [], page: 1, pageSize: 20, total: 0, totalPages: 1,
 
 const resourceConfig = {
   'workflow-purchases': {
-    title: 'Workflow purchases',
-    description: 'Paid workflow purchase records with 15% platform commission and creator income.',
+    title: '付费购买',
+    description: '工坊付费工作流购买记录，包含 15% 平台抽佣和创作者收入。',
     statusOptions: ['paid', 'refunded', 'cancelled'],
     columns: ['id', 'workshop_item_id', 'workflow_id', 'buyer_user_id', 'creator_user_id', 'amount_cents', 'platform_fee_cents', 'creator_income_cents', 'status', 'created_at']
   },
   'workshop-reports': {
-    title: 'Workshop reports',
-    description: 'User reports for workshop items. Admin can accept reports and hide or remove items.',
+    title: '工坊举报',
+    description: '用户对创意工坊作品的举报。管理员可处理举报，并隐藏或下架作品。',
     statusOptions: ['pending', 'accepted', 'rejected'],
     columns: ['id', 'workshop_item_id', 'reporter_user_id', 'reason', 'status', 'admin_note', 'created_at']
   },
   'workshop-comments': {
-    title: 'Workshop comments',
-    description: 'Visible, hidden, and removed workshop comments.',
+    title: '工坊评论',
+    description: '创意工坊评论列表，包含可见、隐藏和移除状态。',
     statusOptions: ['visible', 'hidden', 'removed'],
     columns: ['id', 'workshop_item_id', 'user_id', 'content', 'status', 'created_at']
   },
   'workshop-ratings': {
-    title: 'Workshop ratings',
-    description: 'Workshop scoring records used by rating sort.',
+    title: '工坊评分',
+    description: '创意工坊评分记录，用于评分排序和质量统计。',
     columns: ['id', 'workshop_item_id', 'user_id', 'rating', 'updated_at']
   },
   'workshop-favorites': {
-    title: 'Workshop favorites',
-    description: 'Workshop favorite relationships.',
+    title: '工坊收藏',
+    description: '用户收藏创意工坊作品的关系记录。',
     columns: ['id', 'workshop_item_id', 'user_id', 'created_at']
   },
   'withdraw-orders': {
-    title: 'Withdraw orders',
-    description: 'Creator balance withdrawals. Paid confirms the frozen balance; rejected releases it.',
+    title: '提现订单',
+    description: '创作者余额提现记录。打款成功扣减冻结余额，驳回会释放冻结金额。',
     statusOptions: ['pending', 'approved', 'paid', 'rejected', 'cancelled'],
     columns: ['id', 'user_id', 'amount_cents', 'fee_cents', 'arrival_cents', 'channel', 'account_name', 'account_no_masked', 'status', 'created_at']
   },
   coupons: {
-    title: 'Coupons',
-    description: 'Balance coupons that users can redeem into platform credit.',
+    title: '优惠券',
+    description: '用户可兑换到平台余额的优惠券。',
     statusOptions: ['active', 'disabled', 'expired'],
     columns: ['id', 'code', 'title', 'amount_cents', 'max_redemptions', 'redeemed_count', 'status', 'expires_at', 'created_at']
   },
   'invite-rewards': {
-    title: 'Invite rewards',
-    description: 'Invitation rewards granted after the invitee completes a real recharge.',
+    title: '邀请奖励',
+    description: '被邀请用户完成真实充值后发放的邀请奖励。',
     statusOptions: ['pending', 'granted', 'cancelled'],
     columns: ['id', 'inviter_user_id', 'invitee_user_id', 'reward_cents', 'status', 'created_at']
   },
   'wallet-holds': {
-    title: 'Wallet holds',
-    description: 'Frozen balance records for workflow runs, playground runs, purchases, and withdrawals.',
+    title: '余额冻结',
+    description: '工作流运行、操练场运行、购买和提现产生的冻结余额记录。',
     statusOptions: ['active', 'captured', 'partially_captured', 'released'],
     columns: ['id', 'user_id', 'amount_cents', 'captured_cents', 'reason', 'ref_type', 'ref_id', 'status', 'created_at']
   },
   'platform-revenue': {
-    title: 'Platform revenue',
-    description: 'Platform-side income ledger such as workflow purchase commission.',
+    title: '平台收入',
+    description: '平台侧收入流水，例如付费工作流抽佣。',
     columns: ['id', 'amount_cents', 'reason', 'ref_type', 'ref_id', 'created_at']
   },
   'provider-jobs': {
-    title: 'Provider jobs',
-    description: 'Track provider-side async video jobs, upstream status, polling URL, and linked assets.',
+    title: '上游任务',
+    description: '追踪供应方异步任务、上游状态、轮询地址和关联资产。',
     statusOptions: ['queued', 'running', 'waiting_callback', 'succeeded', 'failed', 'cancelled'],
     columns: ['id', 'user_id', 'provider_key', 'model_key', 'upstream_job_id', 'mode', 'status', 'asset_id', 'error_message', 'updated_at']
   },
@@ -220,20 +187,20 @@ const resourceConfig = {
     columns: ['id', 'email', 'display_name', 'role', 'status', 'balance_cents', 'created_at', 'updated_at']
   },
   providers: {
-    title: '模型接入 / Provider 配置',
-    description: '在这里配置兼容 QuantumNous/new-api 的上游接口、Endpoint、API Key、权重、优先级和健康状态。',
+    title: '模型接入 / 供应方配置',
+    description: '在这里配置兼容 QuantumNous/new-api 的上游接口、接口地址、接口密钥、权重、优先级和健康状态。',
     statusOptions: ['testing', 'enabled', 'disabled', 'failed'],
     columns: ['id', 'provider_key', 'name', 'endpoint_base_url', 'status', 'weight', 'priority', 'last_response_ms', 'failure_reason', 'updated_at']
   },
   'provider-models': {
     title: '上游模型清单',
-    description: '记录 Provider 同步得到的原始模型，并在这里映射到 seeFactory 平台模型能力。',
+    description: '记录供应方同步得到的原始模型，并在这里映射到 seeFactory 平台模型能力。',
     statusOptions: ['available', 'mapped', 'disabled'],
     columns: ['id', 'provider_key', 'upstream_model_name', 'status', 'mapped_model_key', 'mapped_capability_status', 'mapped_price_cents', 'synced_at']
   },
   models: {
     title: '平台模型能力',
-    description: '管理用户可调度的模型能力、节点类型、价格和状态。未接入真实 Provider 的模型不应设为 online。',
+    description: '管理用户可调度的模型能力、节点类型、价格和状态。未接入真实供应方的模型不应设为在线。',
     statusOptions: ['online', 'testing', 'offline'],
     columns: ['id', 'model_key', 'name', 'modality', 'provider', 'price_cents', 'latency_ms', 'status']
   },
@@ -249,20 +216,20 @@ const resourceConfig = {
     columns: ['id', 'user_id', 'title', 'visibility', 'latest_version', 'status', 'updated_at']
   },
   'workflow-versions': {
-    title: 'Workflow versions',
-    description: 'Immutable published workflow snapshots used by workshop runs.',
+    title: '版本快照',
+    description: '已发布工作流的不可变版本快照，用于工坊运行和历史追溯。',
     statusOptions: ['published', 'archived'],
     columns: ['id', 'workflow_id', 'user_id', 'version', 'title', 'license_mode', 'price_cents', 'status', 'created_at']
   },
   'workflow-run-nodes': {
-    title: 'Workflow run nodes',
-    description: 'Node-level runtime state for locating failed workflow steps.',
+    title: '节点运行',
+    description: '工作流运行时的节点级状态，用于定位失败步骤和成本。',
     statusOptions: ['queued', 'running', 'succeeded', 'failed', 'cancelled'],
     columns: ['id', 'task_id', 'workflow_id', 'workflow_version_id', 'node_id', 'component_key', 'status', 'error_message', 'finished_at']
   },
   'workflow-manifests': {
-    title: 'Workflow manifests',
-    description: 'Import and export records for single-file workflow manifests.',
+    title: '导入导出',
+    description: '单文件工作流清单的导入和导出记录。',
     statusOptions: ['import', 'export'],
     columns: ['id', 'workflow_id', 'workflow_version_id', 'user_id', 'direction', 'created_at']
   },
@@ -274,7 +241,7 @@ const resourceConfig = {
   },
   'playground-runs': {
     title: '操练场运行',
-    description: '追踪操练场每一次模型调度，包含模式、模型、Provider、预估费用、实扣费用和失败原因。',
+    description: '追踪操练场每一次模型调度，包含模式、模型、供应方、预估费用、实扣费用和失败原因。',
     statusOptions: ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'waiting_callback'],
     columns: ['id', 'session_id', 'message_id', 'user_id', 'mode', 'model_key', 'provider_key', 'status', 'estimated_cost_cents', 'actual_cost_cents', 'error_message', 'created_at']
   },
@@ -291,8 +258,8 @@ const resourceConfig = {
     columns: ['id', 'user_id', 'amount_cents', 'status', 'channel', 'purpose', 'ref_type', 'ref_id', 'external_no', 'created_at', 'updated_at']
   },
   'payment-refunds': {
-    title: 'Payment refunds',
-    description: 'Original-channel refunds for paid WeChat and Alipay recharge orders.',
+    title: '退款记录',
+    description: '微信、支付宝充值订单的原渠道退款记录。',
     statusOptions: ['succeeded', 'failed', 'cancelled'],
     columns: ['id', 'payment_order_id', 'user_id', 'amount_cents', 'channel', 'status', 'admin_note', 'created_at']
   },
@@ -331,6 +298,159 @@ const resourceConfig = {
   }
 };
 
+const columnLabels = {
+  id: '编号',
+  user_id: '用户',
+  actor_id: '操作者',
+  provider_key: '供应方',
+  name: '名称',
+  endpoint_base_url: '接口地址',
+  status: '状态',
+  weight: '权重',
+  priority: '优先级',
+  last_response_ms: '响应耗时',
+  failure_reason: '失败原因',
+  updated_at: '更新时间',
+  created_at: '创建时间',
+  upstream_model_name: '上游模型',
+  mapped_model_key: '平台模型',
+  mapped_capability_status: '映射状态',
+  mapped_price_cents: '映射价格',
+  synced_at: '同步时间',
+  model_key: '模型',
+  modality: '模态',
+  provider: '供应方',
+  price_cents: '价格',
+  latency_ms: '延迟',
+  component_key: '组件',
+  label: '标签',
+  category: '类别',
+  description: '描述',
+  workflow_id: '工作流',
+  workflow_version_id: '版本',
+  version: '版本号',
+  visibility: '可见性',
+  latest_version: '最新版本',
+  task_id: '任务',
+  node_id: '节点',
+  error_message: '错误信息',
+  finished_at: '完成时间',
+  title: '标题',
+  summary: '摘要',
+  license_mode: '发布模式',
+  session_id: '会话',
+  message_id: '消息',
+  session_type: '会话类型',
+  last_mode: '最近模式',
+  last_capability_key: '最近能力',
+  total_cost_cents: '累计消耗',
+  mode: '模式',
+  capability_key: '能力',
+  estimated_cost_cents: '预估费用',
+  actual_cost_cents: '实扣费用',
+  workshop_item_id: '工坊作品',
+  buyer_user_id: '购买用户',
+  creator_user_id: '创作者',
+  amount_cents: '金额',
+  platform_fee_cents: '平台抽佣',
+  creator_income_cents: '创作者收入',
+  reporter_user_id: '举报用户',
+  reason: '原因',
+  admin_note: '管理员备注',
+  content: '内容',
+  rating: '评分',
+  payment_order_id: '充值订单',
+  channel: '渠道',
+  purpose: '用途',
+  ref_type: '关联类型',
+  ref_id: '关联编号',
+  external_no: '外部单号',
+  cost_cents: '费用',
+  asset_type: '资产类型',
+  url: '地址',
+  target_type: '目标类型',
+  target_id: '目标编号',
+  setting_key: '设置项',
+  setting_value: '设置值',
+  detail_json: '详情',
+  action: '动作',
+  fee_cents: '手续费',
+  arrival_cents: '到账金额',
+  account_name: '账户名',
+  account_no_masked: '账号',
+  code: '券码',
+  max_redemptions: '最多兑换',
+  redeemed_count: '已兑换',
+  expires_at: '过期时间',
+  inviter_user_id: '邀请人',
+  invitee_user_id: '被邀请人',
+  reward_cents: '奖励',
+  captured_cents: '已扣金额',
+  upstream_job_id: '上游任务号'
+};
+
+const enumLabels = {
+  active: '启用',
+  disabled: '停用',
+  enabled: '启用',
+  failed: '失败',
+  testing: '测试中',
+  available: '可用',
+  mapped: '已映射',
+  online: '在线',
+  offline: '离线',
+  draft: '草稿',
+  published: '已发布',
+  archived: '已归档',
+  queued: '排队中',
+  running: '运行中',
+  waiting_callback: '等待回调',
+  succeeded: '成功',
+  cancelled: '已取消',
+  pending: '待处理',
+  paid: '已支付',
+  refunded: '已退款',
+  approved: '已批准',
+  rejected: '已驳回',
+  granted: '已发放',
+  captured: '已扣款',
+  partially_captured: '部分扣款',
+  released: '已释放',
+  visible: '可见',
+  hidden: '已隐藏',
+  removed: '已移除',
+  accepted: '已接受',
+  open: '公开',
+  closed: '关闭',
+  creator: '创作者',
+  admin: '管理员',
+  image: '图片',
+  video: '视频',
+  audio: '音频',
+  text: '文本',
+  utility: '工具',
+  input: '输入',
+  output: '输出',
+  multimodal: '多模态',
+  import: '导入',
+  export: '导出',
+  wechat: '微信',
+  alipay: '支付宝',
+  manual: '手动',
+  poster: '海报',
+  banner: '横幅',
+  file: '文件',
+  none: '不处理'
+};
+
+function columnLabel(key) {
+  return columnLabels[key] || key;
+}
+
+function enumLabel(value) {
+  return enumLabels[value] || value;
+}
+
 function money(cents = 0) {
   return `¥${(Number(cents) / 100).toFixed(2)}`;
 }
@@ -344,6 +464,7 @@ function compact(value) {
 function formatValue(key, value) {
   if (key.endsWith('_cents')) return money(value);
   if (key.includes('_json') || typeof value === 'object') return compact(value);
+  if (['status', 'role', 'modality', 'category', 'channel', 'asset_type', 'direction', 'visibility', 'license_mode', 'mode', 'session_type', 'target_type'].includes(key)) return enumLabel(value);
   return compact(value);
 }
 
@@ -548,13 +669,13 @@ function App() {
   }
 
   async function refundOrder(row) {
-    const amount = Number(window.prompt('Refund amount in cents', String(row.amount_cents || '')) || 0);
+    const amount = Number(window.prompt('请输入退款金额（分）', String(row.amount_cents || '')) || 0);
     if (!amount) return;
     await api(`/api/admin/payments/${row.id}/refund`, {
       method: 'POST',
-      body: JSON.stringify({ amountCents: amount, adminNote: 'Admin original-channel refund' })
+      body: JSON.stringify({ amountCents: amount, adminNote: '管理员原渠道退款' })
     });
-    setMessage(`Order #${row.id} refunded ${amount} cents`);
+    setMessage(`订单 #${row.id} 已退款 ${amount} 分`);
     await refreshWith();
   }
 
@@ -589,73 +710,73 @@ function App() {
   async function createProvider(payload) {
     await api('/api/admin/providers', { method: 'POST', body: JSON.stringify(payload) });
     setDrawer(null);
-    setMessage('Provider 已创建');
+    setMessage('供应方已创建');
     await refreshWith({ page: 1 });
   }
 
   async function updateProvider(row, payload) {
     await api(`/api/admin/providers/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
     setDrawer(null);
-    setMessage('Provider 已更新');
+    setMessage('供应方已更新');
     await refreshWith();
   }
 
   async function testProvider(row) {
     const result = await api(`/api/admin/providers/${row.id}/test`, { method: 'POST' });
-    setMessage(`Provider #${row.id} test OK, ${result.modelCount || 0} models, ${result.responseMs || 0}ms`);
+    setMessage(`供应方 #${row.id} 测试通过：${result.modelCount || 0} 个模型，${result.responseMs || 0}ms`);
     await refreshWith();
   }
 
   async function syncProvider(row) {
     const result = await api(`/api/admin/providers/${row.id}/sync-models`, { method: 'POST' });
-    setMessage(`Provider #${row.id} synced ${result.syncedCount || 0} models`);
+    setMessage(`供应方 #${row.id} 已同步 ${result.syncedCount || 0} 个模型`);
     await refreshWith();
   }
 
   async function updateWithdraw(row, payload) {
     await api(`/api/admin/withdraw-orders/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
     setDrawer(null);
-    setMessage(`Withdraw #${row.id} updated`);
+    setMessage(`提现单 #${row.id} 已更新`);
     await refreshWith();
   }
 
   async function createCoupon(payload) {
     await api('/api/admin/coupons', { method: 'POST', body: JSON.stringify(payload) });
     setDrawer(null);
-    setMessage('Coupon created');
+    setMessage('优惠券已创建');
     await refreshWith({ page: 1 });
   }
 
   async function updateCoupon(row, payload) {
     await api(`/api/admin/coupons/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
     setDrawer(null);
-    setMessage(`Coupon #${row.id} updated`);
+    setMessage(`优惠券 #${row.id} 已更新`);
     await refreshWith();
   }
 
   async function reviewWorkshopReport(row, payload) {
     await api(`/api/admin/workshop-reports/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
     setDrawer(null);
-    setMessage(`Report #${row.id} reviewed`);
+    setMessage(`举报 #${row.id} 已处理`);
     await refreshWith();
   }
 
   async function refreshProviderJob(row) {
     const result = await api(`/api/admin/provider-jobs/${row.id}/refresh`, { method: 'POST' });
-    setMessage(`Provider job #${row.id} refreshed: ${result.status || row.status}`);
+    setMessage(`上游任务 #${row.id} 已刷新：${enumLabel(result.status || row.status)}`);
     await refreshWith();
   }
 
   async function pollProviderJobs() {
     const result = await api('/api/admin/provider-jobs/poll', { method: 'POST' });
-    setMessage(`Provider jobs polled: ${result.refreshed || 0} refreshed, ${result.failed || 0} failed`);
+    setMessage(`上游任务批量刷新完成：成功 ${result.refreshed || 0} 个，失败 ${result.failed || 0} 个`);
     await refreshWith();
   }
 
   async function updateProviderModel(row, payload) {
     await api(`/api/admin/provider-models/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
     setDrawer(null);
-    setMessage('Provider 原始模型已更新');
+    setMessage('上游模型已更新');
     await refreshWith();
   }
 
@@ -677,12 +798,16 @@ function App() {
     ];
   }, [overview]);
 
+  const currentGroup = navGroups.find((group) => group.sections.includes(active)) || navGroups[0];
+  const currentSubSections = currentGroup.sections.map((key) => sectionMap.get(key)).filter(Boolean);
+  const activeLabel = sectionMap.get(active)?.[1] || '总览';
+
   if (!token) {
     return (
       <main className="auth-page">
         <form className="auth-card" onSubmit={login}>
           <img src="/brand/logo-icon.png" alt="seeFactory" />
-          <h1>seeFactory Admin</h1>
+          <h1>seeFactory 管理后台</h1>
           <p>面向运营与平台管理员的完整控制台。</p>
           <label>
             邮箱
@@ -708,9 +833,9 @@ function App() {
           <img src="/brand/logo-icon.png" alt="seeFactory" />
           <span>seeFactory</span>
         </a>
-        <nav>
-          {orderedSections.map(([key, label, Icon]) => (
-            <button key={key} className={active === key ? 'active' : ''} onClick={() => setActive(key)}>
+        <nav aria-label="后台主模块">
+          {navGroups.map(({ key, label, Icon, sections: groupSections }) => (
+            <button key={key} className={currentGroup.key === key ? 'active' : ''} onClick={() => setActive(groupSections[0])}>
               <Icon size={17} />
               <span>{label}</span>
             </button>
@@ -725,13 +850,24 @@ function App() {
       <section className="content">
         <header className="topbar">
           <div>
-            <p className="eyebrow">Admin console</p>
-            <h1>{orderedSections.find(([key]) => key === active)?.[1]}</h1>
+            <p className="eyebrow">管理后台</p>
+            <h1>{active === 'overview' ? '运营总览' : activeLabel}</h1>
           </div>
-          <div className="account-role">{user?.displayName}<span>{user?.role}</span></div>
+          <div className="account-role">{user?.displayName}<span>{enumLabel(user?.role)}</span></div>
         </header>
 
         {message && <div className="notice">{message}</div>}
+
+        {currentSubSections.length > 1 && (
+          <div className="section-tabs" role="tablist" aria-label={`${currentGroup.label}二级页面`}>
+            {currentSubSections.map(([key, label, Icon]) => (
+              <button key={key} className={active === key ? 'active' : ''} onClick={() => setActive(key)}>
+                <Icon size={15} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {active === 'overview' ? (
           <Overview metrics={metrics} overview={overview} setActive={setActive} setDrawer={setDrawer} />
@@ -760,12 +896,12 @@ function App() {
       {drawer?.type === 'model' && <ModelDrawer title={`编辑模型 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateModel(drawer.row, payload)} />}
       {drawer?.type === 'createComponent' && <ComponentDrawer title="新增组件" onClose={() => setDrawer(null)} onSubmit={createComponent} />}
       {drawer?.type === 'component' && <ComponentDrawer title={`编辑组件 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateComponent(drawer.row, payload)} />}
-      {drawer?.type === 'createProvider' && <ProviderDrawer title="新增 Provider" onClose={() => setDrawer(null)} onSubmit={createProvider} />}
-      {drawer?.type === 'provider' && <ProviderDrawer title={`编辑 Provider #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProvider(drawer.row, payload)} />}
+      {drawer?.type === 'createProvider' && <ProviderDrawer title="新增供应方" onClose={() => setDrawer(null)} onSubmit={createProvider} />}
+      {drawer?.type === 'provider' && <ProviderDrawer title={`编辑供应方 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProvider(drawer.row, payload)} />}
       {drawer?.type === 'providerModel' && <ProviderModelDrawerV2 row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProviderModel(drawer.row, payload)} />}
       {drawer?.type === 'withdraw' && <WithdrawDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateWithdraw(drawer.row, payload)} />}
-      {drawer?.type === 'createCoupon' && <CouponDrawer title="Create coupon" onClose={() => setDrawer(null)} onSubmit={createCoupon} />}
-      {drawer?.type === 'coupon' && <CouponDrawer title={`Edit coupon #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateCoupon(drawer.row, payload)} />}
+      {drawer?.type === 'createCoupon' && <CouponDrawer title="新增优惠券" onClose={() => setDrawer(null)} onSubmit={createCoupon} />}
+      {drawer?.type === 'coupon' && <CouponDrawer title={`编辑优惠券 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateCoupon(drawer.row, payload)} />}
       {drawer?.type === 'workshopReport' && <WorkshopReportDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => reviewWorkshopReport(drawer.row, payload)} />}
       {drawer?.type === 'setting' && <SettingDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(value) => updateSetting(drawer.row, value)} />}
     </main>
@@ -786,9 +922,9 @@ function Overview({ metrics, overview, setActive, setDrawer }) {
       </div>
       <section className="setup-board">
         <div className="setup-copy">
-          <p className="eyebrow">Model access</p>
+          <p className="eyebrow">模型接入</p>
           <h2>模型接入配置</h2>
-          <p>Admin 必须先完成 Provider 与平台模型映射，Dashboard、Mobile、Workflow 和操练场才能调度真实模型。</p>
+          <p>管理员必须先完成供应方、上游模型、平台模型和节点组件配置，用户控制台、移动端、工作流和操练场才能调度真实模型。</p>
         </div>
         <div className="setup-grid">
           {modelAccessSteps.map(({ title, body, action, section, drawerType, Icon }) => (
@@ -830,10 +966,10 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
           <p>{config.description}</p>
         </div>
         <div className="resource-actions">
-          {section === 'coupons' && <button className="primary" onClick={() => setDrawer({ type: 'createCoupon' })}><Plus size={15} /> Create coupon</button>}
-          {section === 'provider-jobs' && <button className="primary" onClick={pollProviderJobs}><RefreshCw size={15} /> Poll batch</button>}
+          {section === 'coupons' && <button className="primary" onClick={() => setDrawer({ type: 'createCoupon' })}><Plus size={15} /> 新增优惠券</button>}
+          {section === 'provider-jobs' && <button className="primary" onClick={pollProviderJobs}><RefreshCw size={15} /> 批量刷新</button>}
           {section === 'users' && <button className="primary" onClick={() => setDrawer({ type: 'createUser' })}><Plus size={15} /> 新增用户</button>}
-          {section === 'providers' && <button className="primary" onClick={() => setDrawer({ type: 'createProvider' })}><Plus size={15} /> 新增 Provider</button>}
+          {section === 'providers' && <button className="primary" onClick={() => setDrawer({ type: 'createProvider' })}><Plus size={15} /> 新增供应方</button>}
           {section === 'models' && <button className="primary" onClick={() => setDrawer({ type: 'createModel' })}><Plus size={15} /> 新增模型</button>}
           {section === 'components' && <button className="primary" onClick={() => setDrawer({ type: 'createComponent' })}><Plus size={15} /> 新增组件</button>}
           <button onClick={() => refreshWith()}><RefreshCw size={15} /> 刷新</button>
@@ -852,13 +988,13 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
         {config.statusOptions && (
           <select value={pageState.status || 'all'} onChange={(event) => refreshWith({ status: event.target.value, page: 1 })}>
             <option value="all">全部状态</option>
-            {config.statusOptions.map((status) => <option key={status} value={status}>{status}</option>)}
+            {config.statusOptions.map((status) => <option key={status} value={status}>{enumLabel(status)}</option>)}
           </select>
         )}
         {section === 'users' && (
           <select value={pageState.role || 'all'} onChange={(event) => refreshWith({ role: event.target.value, page: 1 })}>
             <option value="all">全部角色</option>
-            {config.roleOptions.map((role) => <option key={role} value={role}>{role}</option>)}
+            {config.roleOptions.map((role) => <option key={role} value={role}>{enumLabel(role)}</option>)}
           </select>
         )}
         <select value={pageState.pageSize} onChange={(event) => refreshWith({ pageSize: Number(event.target.value), page: 1 })}>
@@ -873,8 +1009,8 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
         ) : (
           <div className="table">
             <div className="tr head" style={{ '--cols': columns.length + 1 }}>
-              {columns.map((key) => <span key={key}>{key}</span>)}
-              <span>action</span>
+              {columns.map((key) => <span key={key}>{columnLabel(key)}</span>)}
+              <span>操作</span>
             </div>
             {rows.map((row) => (
               <div className="tr" key={row.id || row.setting_key} style={{ '--cols': columns.length + 1 }}>
@@ -902,13 +1038,13 @@ function RowActions({ section, row, setDrawer, confirmOrder, refundOrder, testPr
       </>
     );
   }
-  if (section === 'withdraw-orders') return <button onClick={() => setDrawer({ type: 'withdraw', row })}><Pencil size={14} /> Review</button>;
-  if (section === 'coupons') return <button onClick={() => setDrawer({ type: 'coupon', row })}><Pencil size={14} /> Edit</button>;
-  if (section === 'workshop-reports') return <button onClick={() => setDrawer({ type: 'workshopReport', row })}><ShieldCheck size={14} /> Review</button>;
+  if (section === 'withdraw-orders') return <button onClick={() => setDrawer({ type: 'withdraw', row })}><Pencil size={14} /> 审核</button>;
+  if (section === 'coupons') return <button onClick={() => setDrawer({ type: 'coupon', row })}><Pencil size={14} /> 编辑</button>;
+  if (section === 'workshop-reports') return <button onClick={() => setDrawer({ type: 'workshopReport', row })}><ShieldCheck size={14} /> 处理</button>;
   if (section === 'provider-jobs') {
     return ['queued', 'running', 'waiting_callback'].includes(row.status)
-      ? <button onClick={() => refreshProviderJob(row)}><RefreshCw size={14} /> Refresh</button>
-      : <em>{row.status}</em>;
+      ? <button onClick={() => refreshProviderJob(row)}><RefreshCw size={14} /> 刷新</button>
+      : <em>{enumLabel(row.status)}</em>;
   }
   if (section === 'users') {
     return (
@@ -920,15 +1056,15 @@ function RowActions({ section, row, setDrawer, confirmOrder, refundOrder, testPr
   }
   if (section === 'orders') {
     if (row.status === 'pending') return <button onClick={() => confirmOrder(row)}>确认入账</button>;
-    if (row.status === 'paid' && ['wechat', 'alipay'].includes(row.channel)) return <button onClick={() => refundOrder(row)}><RefreshCw size={14} /> Refund</button>;
-    return <em>{row.status}</em>;
+    if (row.status === 'paid' && ['wechat', 'alipay'].includes(row.channel)) return <button onClick={() => refundOrder(row)}><RefreshCw size={14} /> 退款</button>;
+    return <em>{enumLabel(row.status)}</em>;
   }
   if (section === 'providers') return <button onClick={() => setDrawer({ type: 'provider', row })}><Pencil size={14} /> 编辑</button>;
-  if (section === 'provider-models') return <button onClick={() => setDrawer({ type: 'providerModel', row })}><Pencil size={14} /> 状态</button>;
+  if (section === 'provider-models') return <button onClick={() => setDrawer({ type: 'providerModel', row })}><Pencil size={14} /> 映射</button>;
   if (section === 'models') return <button onClick={() => setDrawer({ type: 'model', row })}><Pencil size={14} /> 编辑</button>;
   if (section === 'components') return <button onClick={() => setDrawer({ type: 'component', row })}><Pencil size={14} /> 编辑</button>;
   if (section === 'settings') return <button onClick={() => setDrawer({ type: 'setting', row })}><Pencil size={14} /> 编辑</button>;
-  return <em>只读</em>;
+  return <em>查看</em>;
 }
 
 function Pagination({ pageState, refreshWith }) {
@@ -1011,10 +1147,10 @@ function UserDrawer({ title, row, onClose, onSubmit }) {
       {!row && <label>邮箱<input value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label>}
       <label>显示名称<input value={form.displayName} onChange={(event) => setForm({ ...form, displayName: event.target.value })} /></label>
       <label>角色<select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
-        {['creator', 'admin'].map((role) => <option key={role} value={role}>{role}</option>)}
+        {['creator', 'admin'].map((role) => <option key={role} value={role}>{enumLabel(role)}</option>)}
       </select></label>
       <label>状态<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-        {['active', 'disabled'].map((status) => <option key={status} value={status}>{status}</option>)}
+        {['active', 'disabled'].map((status) => <option key={status} value={status}>{enumLabel(status)}</option>)}
       </select></label>
       <label>密码<input type="password" value={form.password} placeholder={row ? '留空则不修改' : '至少 8 位'} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label>
       {!row && <label>初始余额（分）<input type="number" value={form.balanceCents} onChange={(event) => setForm({ ...form, balanceCents: Number(event.target.value || 0) })} /></label>}
@@ -1077,7 +1213,7 @@ function ModelDrawer({ title, row, onClose, onSubmit }) {
       if (!row) payload.modelKey = form.modelKey.trim();
       onSubmit(payload);
     } catch {
-      setError('Schema JSON 不是合法 JSON');
+      setError('结构配置 JSON 不是合法 JSON');
     }
   }
 
@@ -1093,19 +1229,19 @@ function ModelDrawer({ title, row, onClose, onSubmit }) {
           <span>{row.provider} / {row.modality}</span>
         </div>
       ) : (
-        <label>Model key<input value={form.modelKey} placeholder="newapi-main.gpt-image" onChange={(event) => setForm({ ...form, modelKey: event.target.value })} /></label>
+        <label>模型标识<input value={form.modelKey} placeholder="newapi-main.gpt-image" onChange={(event) => setForm({ ...form, modelKey: event.target.value })} /></label>
       )}
       <label>名称<input value={form.name} placeholder="模型展示名称" onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
-      <label>Provider<input value={form.provider} placeholder="例如 newapi-main" onChange={(event) => setForm({ ...form, provider: event.target.value })} /></label>
+      <label>供应方<input value={form.provider} placeholder="例如 newapi-main" onChange={(event) => setForm({ ...form, provider: event.target.value })} /></label>
       <label>模态<select value={form.modality} onChange={(event) => setForm({ ...form, modality: event.target.value })}>
-        {['text', 'image', 'video', 'audio', 'utility'].map((item) => <option key={item} value={item}>{item}</option>)}
+        {['text', 'image', 'video', 'audio', 'utility'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
       <label>状态<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-        {['online', 'testing', 'offline'].map((status) => <option key={status} value={status}>{status}</option>)}
+        {['online', 'testing', 'offline'].map((status) => <option key={status} value={status}>{enumLabel(status)}</option>)}
       </select></label>
       <label>价格（分）<input type="number" value={form.priceCents} onChange={(event) => setForm({ ...form, priceCents: Number(event.target.value || 0) })} /></label>
       <label>延迟估计（ms）<input type="number" value={form.latencyMs} onChange={(event) => setForm({ ...form, latencyMs: Number(event.target.value || 0) })} /></label>
-      <label>Schema JSON<textarea value={form.schema} onChange={(event) => setForm({ ...form, schema: event.target.value })} /></label>
+      <label>结构配置 JSON<textarea value={form.schema} onChange={(event) => setForm({ ...form, schema: event.target.value })} /></label>
       {error && <div className="notice">{error}</div>}
     </Drawer>
   );
@@ -1139,7 +1275,7 @@ function ComponentDrawer({ title, row, onClose, onSubmit }) {
       if (!row) payload.componentKey = form.componentKey;
       onSubmit(payload);
     } catch {
-      setError('Schema JSON 不是合法 JSON');
+      setError('结构配置 JSON 不是合法 JSON');
     }
   }
 
@@ -1155,16 +1291,16 @@ function ComponentDrawer({ title, row, onClose, onSubmit }) {
           <span>{row.model_key || '无绑定模型'}</span>
         </div>
       )}
-      {!row && <label>Component key<input value={form.componentKey} placeholder="image.poster.custom" onChange={(event) => setForm({ ...form, componentKey: event.target.value })} /></label>}
-      <label>Label<input value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} /></label>
-      <label>Category<select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
-        {['input', 'text', 'multimodal', 'image', 'video', 'output'].map((item) => <option key={item} value={item}>{item}</option>)}
+      {!row && <label>组件标识<input value={form.componentKey} placeholder="image.poster.custom" onChange={(event) => setForm({ ...form, componentKey: event.target.value })} /></label>}
+      <label>显示名称<input value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} /></label>
+      <label>类别<select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
+        {['input', 'text', 'multimodal', 'image', 'video', 'output'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
-      <label>Model key<input value={form.modelKey} placeholder="绑定 model_capabilities.model_key，可为空" onChange={(event) => setForm({ ...form, modelKey: event.target.value })} /></label>
-      <label>Description<input value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
-      <label>Input schema JSON<textarea value={form.inputSchema} onChange={(event) => setForm({ ...form, inputSchema: event.target.value })} /></label>
-      <label>Output schema JSON<textarea value={form.outputSchema} onChange={(event) => setForm({ ...form, outputSchema: event.target.value })} /></label>
-      <label>UI schema JSON<textarea value={form.uiSchema} onChange={(event) => setForm({ ...form, uiSchema: event.target.value })} /></label>
+      <label>绑定模型<input value={form.modelKey} placeholder="绑定 model_capabilities.model_key，可为空" onChange={(event) => setForm({ ...form, modelKey: event.target.value })} /></label>
+      <label>描述<input value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
+      <label>输入结构 JSON<textarea value={form.inputSchema} onChange={(event) => setForm({ ...form, inputSchema: event.target.value })} /></label>
+      <label>输出结构 JSON<textarea value={form.outputSchema} onChange={(event) => setForm({ ...form, outputSchema: event.target.value })} /></label>
+      <label>界面结构 JSON<textarea value={form.uiSchema} onChange={(event) => setForm({ ...form, uiSchema: event.target.value })} /></label>
       {error && <div className="notice">{error}</div>}
     </Drawer>
   );
@@ -1211,7 +1347,7 @@ function ProviderDrawer({ title, row, onClose, onSubmit }) {
     <Drawer
       title={title}
       onClose={onClose}
-      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={submit}>保存 Provider</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={submit}>保存供应方</button></>}
     >
       {row ? (
         <div className="subject-card">
@@ -1219,18 +1355,18 @@ function ProviderDrawer({ title, row, onClose, onSubmit }) {
           <span>{row.endpoint_base_url}</span>
         </div>
       ) : (
-        <label>Provider Key<input value={form.providerKey} placeholder="newapi-main" onChange={(event) => setForm({ ...form, providerKey: event.target.value })} /></label>
+      <label>供应方标识<input value={form.providerKey} placeholder="newapi-main" onChange={(event) => setForm({ ...form, providerKey: event.target.value })} /></label>
       )}
       <label>名称<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
-      <label>Endpoint<input value={form.endpointBaseUrl} placeholder="https://api.example.com" onChange={(event) => setForm({ ...form, endpointBaseUrl: event.target.value })} /></label>
-      <label>API Key<input type="password" value={form.apiKey} placeholder={row ? '留空则不修改' : '可选'} onChange={(event) => setForm({ ...form, apiKey: event.target.value })} /></label>
+      <label>接口地址<input value={form.endpointBaseUrl} placeholder="https://api.example.com" onChange={(event) => setForm({ ...form, endpointBaseUrl: event.target.value })} /></label>
+      <label>接口密钥<input type="password" value={form.apiKey} placeholder={row ? '留空则不修改' : '可选'} onChange={(event) => setForm({ ...form, apiKey: event.target.value })} /></label>
       <label>状态<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-        {['testing', 'enabled', 'disabled', 'failed'].map((status) => <option key={status} value={status}>{status}</option>)}
+        {['testing', 'enabled', 'disabled', 'failed'].map((status) => <option key={status} value={status}>{enumLabel(status)}</option>)}
       </select></label>
       <label>权重<input type="number" value={form.weight} onChange={(event) => setForm({ ...form, weight: Number(event.target.value || 1) })} /></label>
       <label>优先级<input type="number" value={form.priority} onChange={(event) => setForm({ ...form, priority: Number(event.target.value || 100) })} /></label>
       <label>失败原因<input value={form.failureReason} onChange={(event) => setForm({ ...form, failureReason: event.target.value })} /></label>
-      <label>Settings JSON<textarea value={form.settings} onChange={(event) => setForm({ ...form, settings: event.target.value })} /></label>
+      <label>高级设置 JSON<textarea value={form.settings} onChange={(event) => setForm({ ...form, settings: event.target.value })} /></label>
       <label>模型映射 JSON<textarea value={form.modelMapping} onChange={(event) => setForm({ ...form, modelMapping: event.target.value })} /></label>
       {error && <div className="notice">{error}</div>}
     </Drawer>
@@ -1241,7 +1377,7 @@ function ProviderModelDrawer({ row, onClose, onSubmit }) {
   const [status, setStatus] = useState(row.status || 'available');
   return (
     <Drawer
-      title={`Provider 模型 #${row.id}`}
+      title={`上游模型 #${row.id}`}
       onClose={onClose}
       footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={() => onSubmit({ status })}>保存状态</button></>}
     >
@@ -1250,7 +1386,7 @@ function ProviderModelDrawer({ row, onClose, onSubmit }) {
         <span>{row.provider_key}</span>
       </div>
       <label>状态<select value={status} onChange={(event) => setStatus(event.target.value)}>
-        {['available', 'mapped', 'disabled'].map((item) => <option key={item} value={item}>{item}</option>)}
+        {['available', 'mapped', 'disabled'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
       <textarea className="json-editor" readOnly value={compact(row.raw_json)} />
     </Drawer>
@@ -1285,35 +1421,41 @@ function ProviderModelDrawerV2({ row, onClose, onSubmit }) {
         schema: JSON.parse(form.schema || '{}')
       });
     } catch {
-      setError('Schema JSON is invalid');
+      setError('结构配置 JSON 不是合法 JSON');
     }
   }
 
   return (
     <Drawer
-      title={`Map provider model #${row.id}`}
+      title={`映射上游模型 #${row.id}`}
       onClose={onClose}
-      footer={<><button onClick={onClose}>Cancel</button><button className="primary" onClick={submit}>Save mapping</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={submit}>保存映射</button></>}
     >
       <div className="subject-card">
         <strong>{row.upstream_model_name}</strong>
         <span>{row.provider_key}</span>
       </div>
-      <label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-        {['available', 'mapped', 'disabled'].map((item) => <option key={item} value={item}>{item}</option>)}
+      <label>状态<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+        {['available', 'mapped', 'disabled'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
-      <label>Model key<input value={form.modelKey} onChange={(event) => setForm({ ...form, modelKey: event.target.value })} /></label>
-      <label>Name<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
-      <label>Node type<select value={form.nodeType} onChange={(event) => setNodeType(event.target.value)}>
-        {['text_to_text', 'image_to_text', 'text_to_image', 'text_to_video', 'image_to_video'].map((item) => <option key={item} value={item}>{item}</option>)}
+      <label>模型标识<input value={form.modelKey} onChange={(event) => setForm({ ...form, modelKey: event.target.value })} /></label>
+      <label>模型名称<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
+      <label>节点类型<select value={form.nodeType} onChange={(event) => setNodeType(event.target.value)}>
+        {[
+          ['text_to_text', '文生文'],
+          ['image_to_text', '图生文'],
+          ['text_to_image', '文生图'],
+          ['text_to_video', '文生视频'],
+          ['image_to_video', '图生视频']
+        ].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
-      <label>Modality<select value={form.modality} onChange={(event) => setForm({ ...form, modality: event.target.value })}>
-        {['text', 'image', 'video', 'audio', 'utility'].map((item) => <option key={item} value={item}>{item}</option>)}
+      <label>输出模态<select value={form.modality} onChange={(event) => setForm({ ...form, modality: event.target.value })}>
+        {['text', 'image', 'video', 'audio', 'utility'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
-      <label>Capability key<input value={form.capabilityKey} onChange={(event) => setForm({ ...form, capabilityKey: event.target.value })} /></label>
-      <label>Price cents<input type="number" value={form.priceCents} onChange={(event) => setForm({ ...form, priceCents: event.target.value })} /></label>
-      <label>Latency ms<input type="number" value={form.latencyMs} onChange={(event) => setForm({ ...form, latencyMs: event.target.value })} /></label>
-      <label>Schema JSON<textarea value={form.schema} onChange={(event) => setForm({ ...form, schema: event.target.value })} /></label>
+      <label>能力标识<input value={form.capabilityKey} onChange={(event) => setForm({ ...form, capabilityKey: event.target.value })} /></label>
+      <label>价格（分）<input type="number" value={form.priceCents} onChange={(event) => setForm({ ...form, priceCents: event.target.value })} /></label>
+      <label>延迟估计（ms）<input type="number" value={form.latencyMs} onChange={(event) => setForm({ ...form, latencyMs: event.target.value })} /></label>
+      <label>结构配置 JSON<textarea value={form.schema} onChange={(event) => setForm({ ...form, schema: event.target.value })} /></label>
       <textarea className="json-editor" readOnly value={compact(row.raw_json)} />
       {error && <div className="notice">{error}</div>}
     </Drawer>
@@ -1324,18 +1466,18 @@ function WithdrawDrawer({ row, onClose, onSubmit }) {
   const [form, setForm] = useState({ status: row.status === 'pending' ? 'approved' : row.status, rejectReason: '' });
   return (
     <Drawer
-      title={`Withdraw #${row.id}`}
+      title={`提现审核 #${row.id}`}
       onClose={onClose}
-      footer={<><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => onSubmit(form)}>Save</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={() => onSubmit(form)}>保存审核</button></>}
     >
       <div className="subject-card">
         <strong>{money(row.amount_cents)}</strong>
         <span>{row.channel} / {row.account_no_masked}</span>
       </div>
-      <label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-        {['approved', 'paid', 'rejected', 'cancelled'].map((item) => <option key={item} value={item}>{item}</option>)}
+      <label>状态<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+        {['approved', 'paid', 'rejected', 'cancelled'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
-      <label>Reject reason<textarea value={form.rejectReason} onChange={(event) => setForm({ ...form, rejectReason: event.target.value })} /></label>
+      <label>驳回原因<textarea value={form.rejectReason} onChange={(event) => setForm({ ...form, rejectReason: event.target.value })} /></label>
     </Drawer>
   );
 }
@@ -1361,16 +1503,16 @@ function CouponDrawer({ title, row, onClose, onSubmit }) {
     <Drawer
       title={title}
       onClose={onClose}
-      footer={<><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => onSubmit(payload())}>Save coupon</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={() => onSubmit(payload())}>保存优惠券</button></>}
     >
-      {!row && <label>Code<input value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} /></label>}
-      <label>Title<input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} /></label>
-      <label>Amount cents<input type="number" value={form.amountCents} onChange={(event) => setForm({ ...form, amountCents: event.target.value })} /></label>
-      <label>Max redemptions<input type="number" value={form.maxRedemptions} onChange={(event) => setForm({ ...form, maxRedemptions: event.target.value })} /></label>
-      <label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-        {['active', 'disabled', 'expired'].map((item) => <option key={item} value={item}>{item}</option>)}
+      {!row && <label>券码<input value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} /></label>}
+      <label>标题<input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} /></label>
+      <label>金额（分）<input type="number" value={form.amountCents} onChange={(event) => setForm({ ...form, amountCents: event.target.value })} /></label>
+      <label>最多兑换次数<input type="number" value={form.maxRedemptions} onChange={(event) => setForm({ ...form, maxRedemptions: event.target.value })} /></label>
+      <label>状态<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+        {['active', 'disabled', 'expired'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
-      <label>Expires at<input value={form.expiresAt || ''} placeholder="2026-12-31 23:59:59" onChange={(event) => setForm({ ...form, expiresAt: event.target.value })} /></label>
+      <label>过期时间<input value={form.expiresAt || ''} placeholder="2026-12-31 23:59:59" onChange={(event) => setForm({ ...form, expiresAt: event.target.value })} /></label>
     </Drawer>
   );
 }
@@ -1379,21 +1521,21 @@ function WorkshopReportDrawer({ row, onClose, onSubmit }) {
   const [form, setForm] = useState({ status: 'accepted', itemAction: 'hidden', adminNote: '' });
   return (
     <Drawer
-      title={`Workshop report #${row.id}`}
+      title={`工坊举报 #${row.id}`}
       onClose={onClose}
-      footer={<><button onClick={onClose}>Cancel</button><button className="primary" onClick={() => onSubmit(form)}>Save review</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={() => onSubmit(form)}>保存处理</button></>}
     >
       <div className="subject-card">
         <strong>{row.reason}</strong>
-        <span>item #{row.workshop_item_id} / reporter #{row.reporter_user_id}</span>
+        <span>作品 #{row.workshop_item_id} / 举报人 #{row.reporter_user_id}</span>
       </div>
-      <label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-        {['accepted', 'rejected'].map((item) => <option key={item} value={item}>{item}</option>)}
+      <label>处理结果<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+        {['accepted', 'rejected'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
-      <label>Item action<select value={form.itemAction} onChange={(event) => setForm({ ...form, itemAction: event.target.value })}>
-        {['none', 'hidden', 'removed'].map((item) => <option key={item} value={item}>{item}</option>)}
+      <label>作品处理<select value={form.itemAction} onChange={(event) => setForm({ ...form, itemAction: event.target.value })}>
+        {['none', 'hidden', 'removed'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
-      <label>Admin note<textarea value={form.adminNote} onChange={(event) => setForm({ ...form, adminNote: event.target.value })} /></label>
+      <label>管理员备注<textarea value={form.adminNote} onChange={(event) => setForm({ ...form, adminNote: event.target.value })} /></label>
     </Drawer>
   );
 }

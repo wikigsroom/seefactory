@@ -261,7 +261,7 @@ nav button,
 }
 
 .topbar {
-  margin-bottom: 20px;
+  margin-bottom: 14px;
 }
 
 .eyebrow {
@@ -297,6 +297,26 @@ nav button,
 .notice {
   padding: 12px 14px;
   margin-bottom: 16px;
+}
+
+.section-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.section-tabs button {
+  min-height: 40px;
+  padding: 0 14px;
+  background: var(--surface);
+}
+
+.section-tabs button.active {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
 }
 
 .overview {

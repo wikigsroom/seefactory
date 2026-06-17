@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 18184",
     "build": "vite build",
-    "preview": "vite preview --host 0.0.0.0 --port 18184"
+    "preview": "vite preview --host 0.0.0.0 --port 18184",
+    "smoke": "node scripts/admin-smoke.mjs"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.3.1",
@@ -17,4 +18,3 @@
   },
   "devDependencies": {}
 }
-
