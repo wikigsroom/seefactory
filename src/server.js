@@ -1701,6 +1701,16 @@ function providerBaseUrl(provider) {
   return String(provider.endpoint_base_url || '').replace(/\/+$/, '');
 }
 
+function providerRequestUrl(provider, requestPath) {
+  if (requestPath.startsWith('http')) return requestPath;
+  const base = providerBaseUrl(provider);
+  let path = requestPath.startsWith('/') ? requestPath : `/${requestPath}`;
+  if (/\/v1$/i.test(base) && /^\/v1(\/|$)/i.test(path)) {
+    path = path.replace(/^\/v1/i, '') || '/';
+  }
+  return `${base}${path}`;
+}
+
 function providerSettings(provider) {
   return json(provider.settings_json, {});
 }
@@ -1719,9 +1729,7 @@ async function providerJsonRequest(provider, requestPath, { method = 'GET', body
     throw error;
   }
 
-  const url = requestPath.startsWith('http')
-    ? requestPath
-    : `${providerBaseUrl(provider)}${requestPath.startsWith('/') ? requestPath : `/${requestPath}`}`;
+  const url = providerRequestUrl(provider, requestPath);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -1742,9 +1750,10 @@ async function providerJsonRequest(provider, requestPath, { method = 'GET', body
       payload = { raw: text };
     }
     if (!response.ok) {
-      const error = new Error(payload?.error?.message || payload?.message || `provider HTTP ${response.status}`);
+      const error = new Error(payload?.error?.message || payload?.message || `上游供应方请求失败：HTTP ${response.status}`);
       error.status = 502;
       error.payload = payload;
+      error.upstreamUrl = url;
       throw error;
     }
     return payload;
@@ -5217,7 +5226,7 @@ app.patch('/api/admin/providers/:id', auth, adminOnly, wrap(async (req, res) => 
 
 app.post('/api/admin/providers/:id/test', auth, adminOnly, wrap(async (req, res) => {
   const rows = await query('SELECT * FROM providers WHERE id=:id', { id: req.params.id });
-  if (!rows.length) return res.status(404).json({ message: 'Provider not found' });
+  if (!rows.length) return res.status(404).json({ message: '供应方不存在' });
   try {
     const result = await testProvider(rows[0]);
     await query(
@@ -5235,23 +5244,33 @@ app.post('/api/admin/providers/:id/test', auth, adminOnly, wrap(async (req, res)
     });
     res.json({ ok: true, responseMs: result.responseMs, modelCount: result.models.length, sampleModels: result.models.slice(0, 12) });
   } catch (error) {
+    const message = `供应方测试失败：${error.message}`;
     await query(
       `UPDATE providers SET status='failed', last_test_at=CURRENT_TIMESTAMP, failure_reason=:reason WHERE id=:id`,
-      { id: req.params.id, reason: error.message.slice(0, 500) }
+      { id: req.params.id, reason: message.slice(0, 500) }
     );
-    throw error;
+    return res.status(error.status || 502).json({ message, upstreamUrl: error.upstreamUrl });
   }
 }));
 
 app.post('/api/admin/providers/:id/sync-models', auth, adminOnly, wrap(async (req, res) => {
   const rows = await query('SELECT * FROM providers WHERE id=:id', { id: req.params.id });
-  if (!rows.length) return res.status(404).json({ message: 'Provider not found' });
-  const result = await syncProviderModels(rows[0]);
-  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_provider_sync_models", :detail)', {
-    actorId: req.user.id,
-    detail: toJson({ providerId: req.params.id, syncedCount: result.syncedCount, responseMs: result.responseMs })
-  });
-  res.json({ ok: true, syncedCount: result.syncedCount, responseMs: result.responseMs });
+  if (!rows.length) return res.status(404).json({ message: '供应方不存在' });
+  try {
+    const result = await syncProviderModels(rows[0]);
+    await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "admin_provider_sync_models", :detail)', {
+      actorId: req.user.id,
+      detail: toJson({ providerId: req.params.id, syncedCount: result.syncedCount, responseMs: result.responseMs })
+    });
+    res.json({ ok: true, syncedCount: result.syncedCount, responseMs: result.responseMs });
+  } catch (error) {
+    const message = `同步上游模型失败：${error.message}`;
+    await query(
+      `UPDATE providers SET status='failed', last_test_at=CURRENT_TIMESTAMP, failure_reason=:reason WHERE id=:id`,
+      { id: req.params.id, reason: message.slice(0, 500) }
+    );
+    res.status(error.status || 502).json({ message, upstreamUrl: error.upstreamUrl });
+  }
 }));
 
 function modalityFromNodeType(nodeType) {
