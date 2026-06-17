@@ -17,6 +17,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const storageRoot = process.env.STORAGE_ROOT || path.resolve(__dirname, '../storage');
 const assetRoot = path.join(storageRoot, 'assets');
 const platformCommissionRate = Number(process.env.PLATFORM_COMMISSION_RATE || 0.15);
+const publicApiBaseUrl = String(process.env.PUBLIC_API_BASE_URL || '').replace(/\/+$/, '');
+const providerJobPollIntervalMs = positiveInt(process.env.PROVIDER_JOB_POLL_INTERVAL_MS, 30000);
+const providerJobPollBatchSize = positiveInt(process.env.PROVIDER_JOB_POLL_BATCH_SIZE, 10);
+const providerJobAutoPoll = process.env.PROVIDER_JOB_AUTO_POLL !== 'false';
 
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '25mb' }));
@@ -260,6 +264,11 @@ const json = (value, fallback = null) => {
 const toJson = (value) => JSON.stringify(value ?? null);
 
 const cents = (value) => Number(value || 0);
+
+function positiveInt(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
 
 function publicUser(user) {
   return {
@@ -1208,6 +1217,91 @@ async function appendTaskEvent(taskId, eventType, message, payload = null) {
   );
 }
 
+function hydrateAssetUrlInOutput(value, assetId, url) {
+  if (!assetId || !url || value == null) return value;
+  if (Array.isArray(value)) return value.map((item) => hydrateAssetUrlInOutput(item, assetId, url));
+  if (typeof value !== 'object') return value;
+  const next = {};
+  for (const [key, item] of Object.entries(value)) {
+    next[key] = hydrateAssetUrlInOutput(item, assetId, url);
+  }
+  const looksLikeAsset = Object.prototype.hasOwnProperty.call(next, 'url')
+    || Object.prototype.hasOwnProperty.call(next, 'asset_type')
+    || Object.prototype.hasOwnProperty.call(next, 'metadata');
+  if (looksLikeAsset && Number(next.id) === Number(assetId)) {
+    next.url = url;
+  }
+  return next;
+}
+
+function providerJobOutputSummary(rows, currentJobId, currentStatus) {
+  const statuses = rows.map((row) => (Number(row.id) === Number(currentJobId) ? currentStatus : row.status));
+  return {
+    total: statuses.length,
+    pending: statuses.filter((status) => ['queued', 'running', 'waiting_callback'].includes(status)).length,
+    succeeded: statuses.filter((status) => status === 'succeeded').length,
+    failed: statuses.filter((status) => status === 'failed').length,
+    cancelled: statuses.filter((status) => status === 'cancelled').length
+  };
+}
+
+async function syncLinkedOutputFromProviderJob(q, { job, info, statusChanged }) {
+  const refType = job.local_ref_type;
+  const refId = Number(job.local_ref_id || 0);
+  if (!refId || !['task', 'playground_run'].includes(refType)) return;
+
+  const providerJobResult = {
+    providerJobId: Number(job.id),
+    status: info.status,
+    upstreamJobId: info.upstreamJobId || job.upstream_job_id || null,
+    assetId: job.asset_id ? Number(job.asset_id) : null,
+    url: info.resultUrl || null,
+    errorMessage: info.errorMessage || null
+  };
+  const jobRows = await q(
+    `SELECT id, status FROM provider_jobs WHERE local_ref_type=:refType AND local_ref_id=:refId FOR UPDATE`,
+    { refType, refId }
+  );
+  const asyncJobs = providerJobOutputSummary(jobRows, job.id, info.status);
+  const terminal = ['succeeded', 'failed', 'cancelled'].includes(info.status);
+
+  if (refType === 'task') {
+    const rows = await q('SELECT * FROM tasks WHERE id=:taskId FOR UPDATE', { taskId: refId });
+    if (!rows.length) return;
+    const currentOutput = json(rows[0].output_json, {}) || {};
+    const hydratedOutput = hydrateAssetUrlInOutput(currentOutput, job.asset_id, info.resultUrl);
+    const providerJobs = { ...(hydratedOutput.providerJobs || {}), [job.id]: providerJobResult };
+    await q(
+      `UPDATE tasks SET output_json=:output WHERE id=:taskId`,
+      { taskId: refId, output: toJson({ ...hydratedOutput, providerJobs, asyncJobs }) }
+    );
+    if (terminal && statusChanged) {
+      await q(
+        `INSERT INTO task_events (task_id, event_type, message, payload_json)
+         VALUES (:taskId, :eventType, :message, :payload)`,
+        {
+          taskId: refId,
+          eventType: `provider_job.${info.status}`,
+          message: info.status === 'succeeded' ? 'Provider job completed and asset URL was synced.' : `Provider job ${info.status}.`,
+          payload: toJson(providerJobResult)
+        }
+      );
+    }
+  }
+
+  if (refType === 'playground_run') {
+    const rows = await q('SELECT * FROM playground_runs WHERE id=:runId FOR UPDATE', { runId: refId });
+    if (!rows.length) return;
+    const currentOutput = json(rows[0].output_json, {}) || {};
+    const hydratedOutput = hydrateAssetUrlInOutput(currentOutput, job.asset_id, info.resultUrl);
+    const providerJobs = { ...(hydratedOutput.providerJobs || {}), [job.id]: providerJobResult };
+    await q(
+      `UPDATE playground_runs SET output_json=:output WHERE id=:runId`,
+      { runId: refId, output: toJson({ ...hydratedOutput, providerJobs, asyncJobs }) }
+    );
+  }
+}
+
 function palette(name = 'sage') {
   const palettes = {
     sage: { bg: '#f7f5f0', ink: '#171814', accent: '#3b6f68', soft: '#dcebdc' },
@@ -1506,11 +1600,30 @@ function providerJobStatus(value) {
 function extractProviderJobInfo(payload, fallbackStatus = 'running') {
   const assetPayload = firstAssetPayload(payload) || {};
   const upstreamJobId = payload?.id || payload?.task_id || payload?.taskId || payload?.job_id || payload?.jobId || payload?.request_id || assetPayload.id || assetPayload.task_id || null;
-  const status = providerJobStatus(payload?.status || payload?.state || assetPayload.status || assetPayload.state || (assetPayload.url || assetPayload.video_url ? 'succeeded' : fallbackStatus));
   const pollingUrl = payload?.polling_url || payload?.status_url || payload?.statusUrl || payload?.links?.status || payload?.urls?.status || null;
   const resultUrl = assetPayload?.url || assetPayload?.video_url || payload?.video_url || payload?.output?.url || payload?.output?.video_url || null;
+  const status = providerJobStatus(payload?.status || payload?.state || assetPayload.status || assetPayload.state || (resultUrl ? 'succeeded' : (upstreamJobId || pollingUrl ? fallbackStatus : 'waiting_callback')));
   const errorMessage = payload?.error?.message || payload?.error_message || payload?.message || null;
   return { upstreamJobId: upstreamJobId ? String(upstreamJobId) : null, status, pollingUrl, resultUrl, errorMessage };
+}
+
+function providerCallbackSecret(provider, settings = {}) {
+  return settings.callbackSecret || settings.webhookSecret || process.env.PROVIDER_CALLBACK_SECRET || '';
+}
+
+function providerCallbackUrl({ provider, settings = {}, localRefType, localRefId, upstreamJobId = '' }) {
+  const baseUrl = String(settings.publicBaseUrl || publicApiBaseUrl || '').replace(/\/+$/, '');
+  if (!baseUrl) return '';
+  const params = new URLSearchParams({
+    provider: provider.provider_key,
+    refType: localRefType || '',
+    refId: localRefId ? String(localRefId) : '',
+    upstreamJobId: upstreamJobId || ''
+  });
+  const secret = providerCallbackSecret(provider, settings);
+  if (!secret && settings.allowUnsignedCallback !== true) return '';
+  if (secret) params.set('token', secret);
+  return `${baseUrl}/api/provider-jobs/callback?${params.toString()}`;
 }
 
 function providerStatusPath(job, settings = {}, schema = {}) {
@@ -1573,41 +1686,166 @@ async function refreshProviderJob(job) {
     timeoutMs: settings.videoStatusTimeoutMs || settings.timeoutMs || 60000
   });
   const info = extractProviderJobInfo(payload, job.status);
-  if (info.resultUrl && job.asset_id) {
-    const assetRows = await query('SELECT * FROM assets WHERE id=:assetId', { assetId: job.asset_id });
-    const currentMetadata = json(assetRows[0]?.metadata_json, {});
-    await query(
-      `UPDATE assets SET url=:url, metadata_json=:metadata WHERE id=:assetId`,
-      {
-        assetId: job.asset_id,
-        url: info.resultUrl,
-        metadata: toJson({ ...currentMetadata, external: true, providerJobId: job.id, providerPayload: payload })
-      }
-    );
-  }
-  await query(
-    `UPDATE provider_jobs
-     SET status=:status,
-         upstream_job_id=COALESCE(:upstreamJobId, upstream_job_id),
-         polling_url=COALESCE(:pollingUrl, polling_url),
-         response_json=:responseJson,
-         result_json=:resultJson,
-         error_message=:errorMessage
-     WHERE id=:id`,
-    {
-      id: job.id,
-      status: info.status,
-      upstreamJobId: info.upstreamJobId,
-      pollingUrl: info.pollingUrl,
-      responseJson: toJson(payload),
-      resultJson: toJson(info.resultUrl ? { url: info.resultUrl } : payload?.output || null),
-      errorMessage: info.errorMessage ? String(info.errorMessage).slice(0, 500) : null
-    }
-  );
+  await persistProviderJobUpdate({ job, payload, info });
   return (await query('SELECT * FROM provider_jobs WHERE id=:id', { id: job.id }))[0];
 }
 
-async function executeProviderCapability({ userId, model, schema, nodeType, input = {}, params = {}, sourceAsset = null, nodeId = null, runId = null }) {
+async function persistProviderJobUpdate({ job, payload, info }) {
+  return withTransaction(async (tx) => {
+    const q = db(tx);
+    const lockedRows = await q('SELECT * FROM provider_jobs WHERE id=:id FOR UPDATE', { id: job.id });
+    if (!lockedRows.length) {
+      const error = new Error('Provider job not found');
+      error.status = 404;
+      throw error;
+    }
+    const lockedJob = lockedRows[0];
+    if (info.resultUrl && lockedJob.asset_id) {
+      const assetRows = await q('SELECT * FROM assets WHERE id=:assetId FOR UPDATE', { assetId: lockedJob.asset_id });
+      const currentMetadata = json(assetRows[0]?.metadata_json, {});
+      await q(
+        `UPDATE assets SET url=:url, metadata_json=:metadata WHERE id=:assetId`,
+        {
+          assetId: lockedJob.asset_id,
+          url: info.resultUrl,
+          metadata: toJson({ ...currentMetadata, external: true, providerJobId: lockedJob.id, providerPayload: payload })
+        }
+      );
+    }
+    const statusChanged = lockedJob.status !== info.status;
+    await q(
+      `UPDATE provider_jobs
+       SET status=:status,
+           upstream_job_id=COALESCE(:upstreamJobId, upstream_job_id),
+           polling_url=COALESCE(:pollingUrl, polling_url),
+           response_json=:responseJson,
+           result_json=:resultJson,
+           error_message=:errorMessage
+       WHERE id=:id`,
+      {
+        id: lockedJob.id,
+        status: info.status,
+        upstreamJobId: info.upstreamJobId,
+        pollingUrl: info.pollingUrl,
+        responseJson: toJson(payload),
+        resultJson: toJson(info.resultUrl ? { url: info.resultUrl } : payload?.output || null),
+        errorMessage: info.errorMessage ? String(info.errorMessage).slice(0, 500) : null
+      }
+    );
+    await syncLinkedOutputFromProviderJob(q, { job: lockedJob, info, statusChanged });
+    return true;
+  });
+}
+
+async function receiveProviderJobCallback({ queryParams = {}, headers = {}, payload = {} }) {
+  const providerKey = String(queryParams.provider || payload.provider_key || payload.provider || '').trim();
+  if (!providerKey) {
+    const error = new Error('Provider callback requires provider');
+    error.status = 400;
+    throw error;
+  }
+  const providerRows = await query('SELECT * FROM providers WHERE provider_key=:providerKey', { providerKey });
+  if (!providerRows.length) {
+    const error = new Error('Provider not found for callback');
+    error.status = 404;
+    throw error;
+  }
+  const provider = providerRows[0];
+  const settings = providerSettings(provider);
+  const secret = providerCallbackSecret(provider, settings);
+  if (secret) {
+    const actual = String(queryParams.token || headers['x-provider-webhook-secret'] || headers['x-seefactory-provider-secret'] || '');
+    if (actual !== secret) {
+      const error = new Error('Provider callback secret mismatch');
+      error.status = 403;
+      throw error;
+    }
+  } else if (settings.allowUnsignedCallback !== true) {
+    const error = new Error('Provider callback secret is not configured');
+    error.status = 403;
+    throw error;
+  }
+
+  const info = extractProviderJobInfo(payload, 'running');
+  if (!info.upstreamJobId && queryParams.upstreamJobId) info.upstreamJobId = String(queryParams.upstreamJobId);
+  const params = { providerKey };
+  const matchers = [];
+  if (info.upstreamJobId) {
+    matchers.push('upstream_job_id=:upstreamJobId');
+    params.upstreamJobId = info.upstreamJobId;
+  }
+  if (queryParams.refType && queryParams.refId) {
+    matchers.push('(local_ref_type=:refType AND local_ref_id=:refId)');
+    params.refType = queryParams.refType;
+    params.refId = queryParams.refId;
+  }
+  if (!matchers.length) {
+    const error = new Error('Provider callback requires upstream job id or local ref');
+    error.status = 400;
+    throw error;
+  }
+  const rows = await query(
+    `SELECT * FROM provider_jobs
+     WHERE provider_key=:providerKey AND (${matchers.join(' OR ')})
+     ORDER BY id DESC LIMIT 1`,
+    params
+  );
+  if (!rows.length) {
+    const error = new Error('Provider job not found for callback');
+    error.status = 404;
+    throw error;
+  }
+  const job = rows[0];
+  await persistProviderJobUpdate({ job, payload, info });
+  return (await query('SELECT * FROM provider_jobs WHERE id=:id', { id: job.id }))[0];
+}
+
+let providerJobPollerActive = false;
+
+async function pollProviderJobsOnce() {
+  if (providerJobPollerActive) return { skipped: true };
+  providerJobPollerActive = true;
+  try {
+    const rows = await query(
+      `SELECT * FROM provider_jobs
+       WHERE status IN ('queued','running','waiting_callback')
+         AND (polling_url IS NOT NULL OR upstream_job_id IS NOT NULL)
+       ORDER BY updated_at ASC, id ASC
+       LIMIT ${Math.max(1, Math.min(providerJobPollBatchSize, 100))}`
+    );
+    let refreshed = 0;
+    let failed = 0;
+    for (const job of rows) {
+      try {
+        await refreshProviderJob(job);
+        refreshed += 1;
+      } catch (error) {
+        failed += 1;
+        await query(
+          `UPDATE provider_jobs
+           SET error_message=:message
+           WHERE id=:id AND status IN ('queued','running','waiting_callback')`,
+          { id: job.id, message: String(error.message || error).slice(0, 500) }
+        );
+      }
+    }
+    return { scanned: rows.length, refreshed, failed };
+  } finally {
+    providerJobPollerActive = false;
+  }
+}
+
+function startProviderJobPoller() {
+  if (!providerJobAutoPoll || providerJobPollIntervalMs <= 0) return null;
+  const timer = setInterval(() => {
+    pollProviderJobsOnce().catch((error) => console.error('Provider job poller failed', error));
+  }, providerJobPollIntervalMs);
+  timer.unref?.();
+  pollProviderJobsOnce().catch((error) => console.error('Provider job initial poll failed', error));
+  return timer;
+}
+
+async function executeProviderCapability({ userId, model, schema, nodeType, input = {}, params = {}, sourceAsset = null, nodeId = null, runId = null, localRefType = null, localRefId = null }) {
   const providerRows = await query(
     `SELECT * FROM providers WHERE provider_key=:providerKey AND status IN ('enabled','testing')`,
     { providerKey: model.provider }
@@ -1670,6 +1908,8 @@ async function executeProviderCapability({ userId, model, schema, nodeType, inpu
   }
 
   if (nodeType === 'text_to_video' || nodeType === 'image_to_video') {
+    const inferredLocalRefType = localRefType || (runId ? 'playground_run' : (String(nodeId || '').startsWith('model_') ? 'model_test' : 'task'));
+    const inferredLocalRefId = localRefId ?? runId ?? null;
     const body = {
       model: upstreamModel,
       prompt,
@@ -1677,6 +1917,10 @@ async function executeProviderCapability({ userId, model, schema, nodeType, inpu
       ratio: params.ratio || schema.ratio || '9:16'
     };
     if (nodeType === 'image_to_video' && sourceAsset) body.image = publicAssetUrl(sourceAsset);
+    const callbackUrl = providerCallbackUrl({ provider, settings, localRefType: inferredLocalRefType, localRefId: inferredLocalRefId });
+    if (callbackUrl && settings.sendCallbackUrl !== false && schema.sendCallbackUrl !== false) {
+      body[schema.callbackField || settings.callbackField || 'callback_url'] = callbackUrl;
+    }
     const payload = await providerJsonRequest(provider, schema.endpoint || settings.videoEndpoint || '/v1/video/generations', {
       method: 'POST',
       body,
@@ -1697,8 +1941,8 @@ async function executeProviderCapability({ userId, model, schema, nodeType, inpu
       payload,
       requestBody: body,
       asset,
-      localRefType: nodeId ? 'task' : 'playground_run',
-      localRefId: runId || null
+      localRefType: inferredLocalRefType,
+      localRefId: inferredLocalRefId
     });
     await query('UPDATE assets SET metadata_json=:metadata WHERE id=:assetId', {
       assetId: asset.id,
@@ -2268,7 +2512,9 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
         nodeType: 'text_to_video',
         input: { prompt: text },
         params: { ...node.config, ...runtimeInput },
-        nodeId: node.id
+        nodeId: node.id,
+        localRefType: 'task',
+        localRefId: taskId
       })
       : {
         asset: await saveVideoBriefAsset(userId, {
@@ -2298,7 +2544,9 @@ async function executeNodeV2({ userId, taskId, graph, node, outputs, runInputs }
         input: { prompt },
         params: { ...node.config, ...runtimeInput },
         sourceAsset: asset,
-        nodeId: node.id
+        nodeId: node.id,
+        localRefType: 'task',
+        localRefId: taskId
       })
       : {
         asset: await saveVideoBriefAsset(userId, {
@@ -3121,23 +3369,6 @@ app.post('/api/admin/payments/:id/confirm', auth, adminOnly, wrap(async (req, re
     return { ok: true, inviteReward };
   });
   res.json(result);
-  return;
-  const orders = await query('SELECT * FROM payment_orders WHERE id = :id AND status = "pending"', { id: req.params.id });
-  if (!orders.length) return res.status(404).json({ message: '待确认订单不存在' });
-  const order = orders[0];
-  await query('UPDATE payment_orders SET status="paid" WHERE id=:id', { id: order.id });
-  await query('UPDATE users SET balance_cents = balance_cents + :amount WHERE id = :userId', { amount: order.amount_cents, userId: order.user_id });
-  await query(
-    `INSERT INTO wallet_ledgers (user_id, amount_cents, reason, ref_type, ref_id)
-     VALUES (:userId, :amount, 'manual_payment_confirmed', 'payment_order', :orderId)`,
-    { userId: order.user_id, amount: order.amount_cents, orderId: order.id }
-  );
-  const inviteReward = await grantInviteRewardIfNeeded(order.user_id, order.id);
-  await query('INSERT INTO audit_logs (actor_id, action, detail_json) VALUES (:actorId, "payment_confirmed", :detail)', {
-    actorId: req.user.id,
-    detail: toJson({ orderId: order.id, userId: order.user_id, amountCents: order.amount_cents, inviteReward })
-  });
-  res.json({ ok: true });
 }));
 
 app.patch('/api/admin/withdraw-orders/:id', auth, adminOnly, wrap(async (req, res) => {
@@ -3933,10 +4164,23 @@ app.post('/api/provider-jobs/:id/refresh', auth, wrap(async (req, res) => {
   res.json(await refreshProviderJob(rows[0]));
 }));
 
+app.post('/api/provider-jobs/callback', wrap(async (req, res) => {
+  const job = await receiveProviderJobCallback({
+    queryParams: req.query || {},
+    headers: req.headers || {},
+    payload: req.body || {}
+  });
+  res.json({ ok: true, jobId: job.id, status: job.status });
+}));
+
 app.post('/api/admin/provider-jobs/:id/refresh', auth, adminOnly, wrap(async (req, res) => {
   const rows = await query('SELECT * FROM provider_jobs WHERE id=:id', { id: req.params.id });
   if (!rows.length) return res.status(404).json({ message: 'Provider job not found' });
   res.json(await refreshProviderJob(rows[0]));
+}));
+
+app.post('/api/admin/provider-jobs/poll', auth, adminOnly, wrap(async (req, res) => {
+  res.json(await pollProviderJobsOnce());
 }));
 
 app.get('/api/admin/overview', auth, adminOnly, wrap(async (req, res) => {
@@ -4632,6 +4876,7 @@ await migrate();
 await cleanupPreviousMockData();
 await bootstrapCatalog();
 await bootstrapAdmin();
+startProviderJobPoller();
 
 app.listen(port, '0.0.0.0', () => {
   console.log(`seeFactory API listening on ${port}`);
