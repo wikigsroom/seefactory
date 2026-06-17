@@ -9,6 +9,9 @@
   --accent: #2f6f66;
   --accent-2: #426d9c;
   --warn: #ad6652;
+  --error: #b84242;
+  --success: #2e7d57;
+  --info: #426d9c;
   --shadow: 0 18px 46px rgba(28, 45, 38, 0.08);
   --radius-xl: 30px;
   --radius-lg: 24px;
@@ -31,6 +34,9 @@
   --accent: #8ac8bc;
   --accent-2: #8faed8;
   --warn: #d8957f;
+  --error: #f0a09a;
+  --success: #9ad9b7;
+  --info: #a9c4ee;
   --shadow: 0 20px 56px rgba(0, 0, 0, 0.28);
 }
 
@@ -70,6 +76,11 @@ button {
   text-align: center;
   white-space: nowrap;
   cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 button svg {
@@ -174,7 +185,6 @@ label > .search-box {
 }
 
 .auth-card p,
-.notice,
 .empty,
 .metric span,
 .metric p,
@@ -297,6 +307,56 @@ nav button,
 .notice {
   padding: 12px 14px;
   margin-bottom: 16px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.notice strong {
+  display: block;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.notice p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.notice button {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.notice.info {
+  border-color: color-mix(in srgb, var(--info) 34%, var(--line));
+  background: color-mix(in srgb, var(--info) 8%, var(--surface));
+}
+
+.notice.success {
+  border-color: color-mix(in srgb, var(--success) 34%, var(--line));
+  background: color-mix(in srgb, var(--success) 8%, var(--surface));
+}
+
+.notice.error {
+  border-color: color-mix(in srgb, var(--error) 36%, var(--line));
+  background: color-mix(in srgb, var(--error) 8%, var(--surface));
+}
+
+.notice.error strong {
+  color: var(--error);
+}
+
+.notice.success strong {
+  color: var(--success);
+}
+
+.drawer .notice {
+  margin: 2px 0 0;
 }
 
 .section-tabs {

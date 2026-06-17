@@ -468,6 +468,53 @@ function formatValue(key, value) {
   return compact(value);
 }
 
+function messageOf(type, title, detail = '') {
+  return { type, title, detail };
+}
+
+function fieldLabel(path) {
+  const key = Array.isArray(path) ? path.join('.') : String(path || '');
+  return {
+    email: '邮箱',
+    password: '密码',
+    displayName: '显示名称',
+    role: '角色',
+    status: '状态',
+    providerKey: '供应方标识',
+    name: '名称',
+    endpointBaseUrl: '接口地址',
+    apiKey: '接口密钥',
+    weight: '权重',
+    priority: '优先级',
+    modelKey: '模型标识',
+    componentKey: '组件标识',
+    amountCents: '金额',
+    maxRedemptions: '最多兑换次数',
+    expiresAt: '过期时间',
+    value: '设置值'
+  }[key] || columnLabel(key) || key || '参数';
+}
+
+function issueText(issue) {
+  const name = fieldLabel(issue.path);
+  if (issue.code === 'invalid_type') return `${name} 类型不正确或未填写`;
+  if (issue.code === 'too_small') return `${name} 数值过小或长度不足`;
+  if (issue.code === 'too_big') return `${name} 数值过大或长度超限`;
+  if (issue.code === 'invalid_enum_value') return `${name} 不在允许范围内`;
+  if (issue.code === 'invalid_string') return `${name} 格式不正确`;
+  return `${name}：${issue.message || '参数不正确'}`;
+}
+
+function userError(error, fallback = '操作失败') {
+  if (!error) return fallback;
+  if (error.issues?.length) {
+    return `${error.message || '参数校验失败'}：${error.issues.slice(0, 3).map(issueText).join('；')}`;
+  }
+  if (error.upstreamUrl) return `${error.message || fallback}（上游地址：${error.upstreamUrl}）`;
+  if (error.status) return `${error.message || fallback}（HTTP ${error.status}）`;
+  return error.message || fallback;
+}
+
 function jsonInputValue(value) {
   if (value === null || value === undefined || value === '') return '{}';
   if (typeof value === 'string') {
@@ -550,6 +597,20 @@ function providerModelInitial(row) {
   };
 }
 
+function MessageBanner({ message, onClose }) {
+  if (!message) return null;
+  const item = typeof message === 'string' ? messageOf('info', message) : message;
+  return (
+    <div className={`notice ${item.type || 'info'}`} role={item.type === 'error' ? 'alert' : 'status'}>
+      <div>
+        <strong>{item.title}</strong>
+        {item.detail && <p>{item.detail}</p>}
+      </div>
+      {onClose && <button type="button" onClick={onClose}>关闭</button>}
+    </div>
+  );
+}
+
 function paramsFor(pageState) {
   const params = new URLSearchParams();
   params.set('page', pageState.page);
@@ -581,18 +642,70 @@ function App() {
   }, [theme]);
 
   async function api(path, options = {}) {
-    const response = await fetch(`${API_BASE}${path}`, {
-      ...options,
-      headers: {
-        'content-type': 'application/json',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-        ...(options.headers || {})
-      }
-    });
+    const url = `${API_BASE}${path}`;
+    let response;
+    try {
+      response = await fetch(url, {
+        ...options,
+        headers: {
+          'content-type': 'application/json',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          ...(options.headers || {})
+        }
+      });
+    } catch (networkError) {
+      const error = new Error(`无法连接后端服务，请检查 API 是否可访问：${API_BASE}`);
+      error.cause = networkError;
+      throw error;
+    }
     const text = await response.text();
-    const body = text ? JSON.parse(text) : null;
-    if (!response.ok) throw new Error(body?.message || text || `HTTP ${response.status}`);
+    let body = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      body = { message: text };
+    }
+    if (!response.ok) {
+      const error = new Error(body?.message || text || `请求失败`);
+      error.status = response.status;
+      error.issues = body?.issues || null;
+      error.upstreamUrl = body?.upstreamUrl || '';
+      error.path = path;
+      throw error;
+    }
     return body;
+  }
+
+  function showInfo(title, detail = '') {
+    setMessage(messageOf('info', title, detail));
+  }
+
+  function showSuccess(title, detail = '') {
+    setMessage(messageOf('success', title, detail));
+  }
+
+  function showError(title, error, detail = '') {
+    setMessage(messageOf('error', title, detail || userError(error, title)));
+  }
+
+  async function runAction(key, pendingTitle, action, successTitle, options = {}) {
+    if (key && actionBusy) return null;
+    if (key) setActionBusy(key);
+    if (pendingTitle) showInfo(pendingTitle);
+    try {
+      const result = await action();
+      if (options.closeDrawer) setDrawer(null);
+      const nextTitle = typeof successTitle === 'function' ? successTitle(result) : successTitle;
+      if (nextTitle) showSuccess(nextTitle);
+      if (options.refresh !== false) await refreshWith(options.refreshPatch || {});
+      return result;
+    } catch (error) {
+      showError(options.errorTitle || '操作失败', error);
+      if (options.throwOnError) throw error;
+      return null;
+    } finally {
+      if (key) setActionBusy('');
+    }
   }
 
   async function load(section = active, nextState = null, options = {}) {
@@ -603,7 +716,7 @@ function App() {
       const me = await api('/api/users/me');
       setUser(me);
       if (me.role !== 'admin') {
-        setMessage('当前账号没有管理员权限');
+        showError('当前账号没有管理员权限');
         return;
       }
       const summary = await api('/api/admin/overview');
@@ -614,7 +727,7 @@ function App() {
         setPages((current) => ({ ...current, [section]: { ...state, ...result } }));
       }
     } catch (error) {
-      setMessage(error.message);
+      showError('加载失败', error);
     } finally {
       setLoading(false);
     }
@@ -638,8 +751,9 @@ function App() {
       localStorage.setItem('sf-admin-token', body.token);
       setToken(body.token);
       setUser(body.user);
+      showSuccess('登录成功');
     } catch (error) {
-      setMessage(error.message);
+      showError('登录失败', error);
     }
   }
 
@@ -655,171 +769,104 @@ function App() {
   }
 
   async function createUser(payload) {
-    await api('/api/admin/users', { method: 'POST', body: JSON.stringify(payload) });
-    setDrawer(null);
-    setMessage('用户已创建');
-    await refreshWith({ page: 1 });
+    return runAction('create-user', '正在创建用户...', () => api('/api/admin/users', { method: 'POST', body: JSON.stringify(payload) }), '用户已创建', { closeDrawer: true, refreshPatch: { page: 1 }, errorTitle: '创建用户失败', throwOnError: true });
   }
 
   async function updateUser(row, payload) {
-    await api(`/api/admin/users/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
-    setDrawer(null);
-    setMessage('用户已更新');
-    await refreshWith();
+    return runAction(`update-user-${row.id}`, `正在更新用户 #${row.id}...`, () => api(`/api/admin/users/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), '用户已更新', { closeDrawer: true, errorTitle: '更新用户失败', throwOnError: true });
   }
 
   async function adjustBalance(row, payload) {
-    await api(`/api/admin/users/${row.id}/balance`, { method: 'POST', body: JSON.stringify(payload) });
-    setDrawer(null);
-    setMessage('余额已调整');
-    await refreshWith();
+    return runAction(`balance-${row.id}`, `正在调整用户 #${row.id} 余额...`, () => api(`/api/admin/users/${row.id}/balance`, { method: 'POST', body: JSON.stringify(payload) }), '余额已调整', { closeDrawer: true, errorTitle: '调整余额失败', throwOnError: true });
   }
 
   async function confirmOrder(row) {
-    await api(`/api/admin/payments/${row.id}/confirm`, { method: 'POST' });
-    setMessage(`订单 #${row.id} 已确认入账`);
-    await refreshWith();
+    return runAction(`confirm-order-${row.id}`, `正在确认订单 #${row.id}...`, () => api(`/api/admin/payments/${row.id}/confirm`, { method: 'POST' }), `订单 #${row.id} 已确认入账`, { errorTitle: '确认入账失败' });
   }
 
   async function refundOrder(row) {
     const amount = Number(window.prompt('请输入退款金额（分）', String(row.amount_cents || '')) || 0);
     if (!amount) return;
-    await api(`/api/admin/payments/${row.id}/refund`, {
+    return runAction(`refund-order-${row.id}`, `正在退款订单 #${row.id}...`, () => api(`/api/admin/payments/${row.id}/refund`, {
       method: 'POST',
       body: JSON.stringify({ amountCents: amount, adminNote: '管理员原渠道退款' })
-    });
-    setMessage(`订单 #${row.id} 已退款 ${amount} 分`);
-    await refreshWith();
+    }), `订单 #${row.id} 已退款 ${amount} 分`, { errorTitle: '退款失败' });
   }
 
   async function updateModel(row, payload) {
-    await api(`/api/admin/models/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
-    setDrawer(null);
-    setMessage('模型配置已更新');
-    await refreshWith();
+    return runAction(`update-model-${row.id}`, `正在保存模型 #${row.id}...`, () => api(`/api/admin/models/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), '模型配置已更新', { closeDrawer: true, errorTitle: '保存模型失败', throwOnError: true });
   }
 
   async function createModel(payload) {
-    await api('/api/admin/models', { method: 'POST', body: JSON.stringify(payload) });
-    setDrawer(null);
-    setMessage('模型已创建');
-    await refreshWith({ page: 1 });
+    return runAction('create-model', '正在创建模型...', () => api('/api/admin/models', { method: 'POST', body: JSON.stringify(payload) }), '模型已创建', { closeDrawer: true, refreshPatch: { page: 1 }, errorTitle: '创建模型失败', throwOnError: true });
   }
 
   async function createComponent(payload) {
-    await api('/api/admin/components', { method: 'POST', body: JSON.stringify(payload) });
-    setDrawer(null);
-    setMessage('组件已创建');
-    await refreshWith({ page: 1 });
+    return runAction('create-component', '正在创建组件...', () => api('/api/admin/components', { method: 'POST', body: JSON.stringify(payload) }), '组件已创建', { closeDrawer: true, refreshPatch: { page: 1 }, errorTitle: '创建组件失败', throwOnError: true });
   }
 
   async function updateComponent(row, payload) {
-    await api(`/api/admin/components/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
-    setDrawer(null);
-    setMessage('组件已更新');
-    await refreshWith();
+    return runAction(`update-component-${row.id}`, `正在保存组件 #${row.id}...`, () => api(`/api/admin/components/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), '组件已更新', { closeDrawer: true, errorTitle: '保存组件失败', throwOnError: true });
   }
 
   async function createProvider(payload) {
-    await api('/api/admin/providers', { method: 'POST', body: JSON.stringify(payload) });
-    setDrawer(null);
-    setMessage('供应方已创建');
-    await refreshWith({ page: 1 });
+    return runAction('create-provider', '正在创建供应方...', () => api('/api/admin/providers', { method: 'POST', body: JSON.stringify(payload) }), '供应方已创建', { closeDrawer: true, refreshPatch: { page: 1 }, errorTitle: '创建供应方失败', throwOnError: true });
   }
 
   async function updateProvider(row, payload) {
-    await api(`/api/admin/providers/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
-    setDrawer(null);
-    setMessage('供应方已更新');
-    await refreshWith();
+    return runAction(`update-provider-${row.id}`, `正在保存供应方 #${row.id}...`, () => api(`/api/admin/providers/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), '供应方已更新', { closeDrawer: true, errorTitle: '保存供应方失败', throwOnError: true });
   }
 
   async function testProvider(row) {
-    const key = `provider-test-${row.id}`;
-    if (actionBusy) return;
-    setActionBusy(key);
-    setMessage(`正在测试供应方 #${row.id}...`);
-    try {
-      const result = await api(`/api/admin/providers/${row.id}/test`, { method: 'POST' });
-      setMessage(`供应方 #${row.id} 测试通过：${result.modelCount || 0} 个模型，${result.responseMs || 0}ms`);
-      await refreshWith();
-    } catch (error) {
-      setMessage(`供应方 #${row.id} 测试失败：${error.message}`);
-      await refreshWith();
-    } finally {
-      setActionBusy('');
-    }
+    return runAction(
+      `provider-test-${row.id}`,
+      `正在测试供应方 #${row.id}...`,
+      () => api(`/api/admin/providers/${row.id}/test`, { method: 'POST' }),
+      (result) => `供应方 #${row.id} 测试通过：${result.modelCount || 0} 个模型，${result.responseMs || 0}ms`,
+      { errorTitle: `供应方 #${row.id} 测试失败` }
+    );
   }
 
   async function syncProvider(row) {
-    const key = `provider-sync-${row.id}`;
-    if (actionBusy) return;
-    setActionBusy(key);
-    setMessage(`正在同步供应方 #${row.id} 的上游模型...`);
-    try {
-      const result = await api(`/api/admin/providers/${row.id}/sync-models`, { method: 'POST' });
-      setMessage(`供应方 #${row.id} 已同步 ${result.syncedCount || 0} 个模型`);
-      await refreshWith();
-    } catch (error) {
-      setMessage(`供应方 #${row.id} 同步失败：${error.message}`);
-      await refreshWith();
-    } finally {
-      setActionBusy('');
-    }
+    return runAction(
+      `provider-sync-${row.id}`,
+      `正在同步供应方 #${row.id} 的上游模型...`,
+      () => api(`/api/admin/providers/${row.id}/sync-models`, { method: 'POST' }),
+      (result) => `供应方 #${row.id} 已同步 ${result.syncedCount || 0} 个模型`,
+      { errorTitle: `供应方 #${row.id} 同步失败` }
+    );
   }
 
   async function updateWithdraw(row, payload) {
-    await api(`/api/admin/withdraw-orders/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
-    setDrawer(null);
-    setMessage(`提现单 #${row.id} 已更新`);
-    await refreshWith();
+    return runAction(`withdraw-${row.id}`, `正在处理提现单 #${row.id}...`, () => api(`/api/admin/withdraw-orders/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), `提现单 #${row.id} 已更新`, { closeDrawer: true, errorTitle: '保存提现审核失败', throwOnError: true });
   }
 
   async function createCoupon(payload) {
-    await api('/api/admin/coupons', { method: 'POST', body: JSON.stringify(payload) });
-    setDrawer(null);
-    setMessage('优惠券已创建');
-    await refreshWith({ page: 1 });
+    return runAction('create-coupon', '正在创建优惠券...', () => api('/api/admin/coupons', { method: 'POST', body: JSON.stringify(payload) }), '优惠券已创建', { closeDrawer: true, refreshPatch: { page: 1 }, errorTitle: '创建优惠券失败', throwOnError: true });
   }
 
   async function updateCoupon(row, payload) {
-    await api(`/api/admin/coupons/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
-    setDrawer(null);
-    setMessage(`优惠券 #${row.id} 已更新`);
-    await refreshWith();
+    return runAction(`update-coupon-${row.id}`, `正在保存优惠券 #${row.id}...`, () => api(`/api/admin/coupons/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), `优惠券 #${row.id} 已更新`, { closeDrawer: true, errorTitle: '保存优惠券失败', throwOnError: true });
   }
 
   async function reviewWorkshopReport(row, payload) {
-    await api(`/api/admin/workshop-reports/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
-    setDrawer(null);
-    setMessage(`举报 #${row.id} 已处理`);
-    await refreshWith();
+    return runAction(`review-report-${row.id}`, `正在处理举报 #${row.id}...`, () => api(`/api/admin/workshop-reports/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), `举报 #${row.id} 已处理`, { closeDrawer: true, errorTitle: '处理举报失败', throwOnError: true });
   }
 
   async function refreshProviderJob(row) {
-    const result = await api(`/api/admin/provider-jobs/${row.id}/refresh`, { method: 'POST' });
-    setMessage(`上游任务 #${row.id} 已刷新：${enumLabel(result.status || row.status)}`);
-    await refreshWith();
+    return runAction(`provider-job-${row.id}`, `正在刷新上游任务 #${row.id}...`, () => api(`/api/admin/provider-jobs/${row.id}/refresh`, { method: 'POST' }), (result) => `上游任务 #${row.id} 已刷新：${enumLabel(result.status || row.status)}`, { errorTitle: '刷新上游任务失败' });
   }
 
   async function pollProviderJobs() {
-    const result = await api('/api/admin/provider-jobs/poll', { method: 'POST' });
-    setMessage(`上游任务批量刷新完成：成功 ${result.refreshed || 0} 个，失败 ${result.failed || 0} 个`);
-    await refreshWith();
+    return runAction('poll-provider-jobs', '正在批量刷新上游任务...', () => api('/api/admin/provider-jobs/poll', { method: 'POST' }), (result) => `上游任务批量刷新完成：成功 ${result.refreshed || 0} 个，失败 ${result.failed || 0} 个`, { errorTitle: '批量刷新上游任务失败' });
   }
 
   async function updateProviderModel(row, payload) {
-    await api(`/api/admin/provider-models/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
-    setDrawer(null);
-    setMessage('上游模型已更新');
-    await refreshWith();
+    return runAction(`update-provider-model-${row.id}`, `正在保存上游模型 #${row.id}...`, () => api(`/api/admin/provider-models/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) }), '上游模型已更新', { closeDrawer: true, errorTitle: '保存上游模型失败', throwOnError: true });
   }
 
   async function updateSetting(row, value) {
-    await api(`/api/admin/settings/${row.setting_key}`, { method: 'PATCH', body: JSON.stringify({ value }) });
-    setDrawer(null);
-    setMessage('平台设置已保存');
-    await refreshWith();
+    return runAction(`setting-${row.setting_key}`, `正在保存设置 ${row.setting_key}...`, () => api(`/api/admin/settings/${row.setting_key}`, { method: 'PATCH', body: JSON.stringify({ value }) }), '平台设置已保存', { closeDrawer: true, errorTitle: '保存平台设置失败', throwOnError: true });
   }
 
   const metrics = useMemo(() => {
@@ -853,7 +900,7 @@ function App() {
             <input type="password" value={loginForm.password} onChange={(event) => setLoginForm({ ...loginForm, password: event.target.value })} />
           </label>
           <button className="primary">登录后台</button>
-          {message && <div className="notice">{message}</div>}
+          {message && <MessageBanner message={message} onClose={() => setMessage('')} />}
         </form>
       </main>
     );
@@ -891,7 +938,7 @@ function App() {
           <div className="account-role">{user?.displayName}<span>{enumLabel(user?.role)}</span></div>
         </header>
 
-        {message && <div className="notice">{message}</div>}
+        {message && <MessageBanner message={message} onClose={() => setMessage('')} />}
 
         {currentSubSections.length > 1 && (
           <div className="section-tabs" role="tablist" aria-label={`${currentGroup.label}二级页面`}>
@@ -1162,6 +1209,11 @@ function Drawer({ title, onClose, children, footer }) {
   );
 }
 
+function DrawerError({ error }) {
+  if (!error) return null;
+  return <MessageBanner message={messageOf('error', '保存失败', error)} />;
+}
+
 function UserDrawer({ title, row, onClose, onSubmit }) {
   const [form, setForm] = useState({
     email: row?.email || '',
@@ -1171,17 +1223,32 @@ function UserDrawer({ title, row, onClose, onSubmit }) {
     status: row?.status || 'active',
     balanceCents: 0
   });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    if (saving) return;
+    setError('');
+    setSaving(true);
+    try {
+      await onSubmit(row ? {
+        displayName: form.displayName,
+        role: form.role,
+        status: form.status,
+        ...(form.password ? { password: form.password } : {})
+      } : form);
+    } catch (submitError) {
+      setError(userError(submitError, '保存用户失败'));
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <Drawer
       title={title}
       onClose={onClose}
-      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={() => onSubmit(row ? {
-        displayName: form.displayName,
-        role: form.role,
-        status: form.status,
-        ...(form.password ? { password: form.password } : {})
-      } : form)}>保存</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" disabled={saving} onClick={save}>{saving ? '保存中...' : '保存'}</button></>}
     >
       {!row && <label>邮箱<input value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label>}
       <label>显示名称<input value={form.displayName} onChange={(event) => setForm({ ...form, displayName: event.target.value })} /></label>
@@ -1193,17 +1260,34 @@ function UserDrawer({ title, row, onClose, onSubmit }) {
       </select></label>
       <label>密码<input type="password" value={form.password} placeholder={row ? '留空则不修改' : '至少 8 位'} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label>
       {!row && <label>初始余额（分）<input type="number" value={form.balanceCents} onChange={(event) => setForm({ ...form, balanceCents: Number(event.target.value || 0) })} /></label>}
+      <DrawerError error={error} />
     </Drawer>
   );
 }
 
 function BalanceDrawer({ row, onClose, onSubmit }) {
   const [form, setForm] = useState({ mode: 'add', amountCents: 0, reason: 'admin_balance_adjust' });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    if (saving) return;
+    setError('');
+    setSaving(true);
+    try {
+      await onSubmit(form);
+    } catch (submitError) {
+      setError(userError(submitError, '调整余额失败'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <Drawer
       title={`调整余额 #${row.id}`}
       onClose={onClose}
-      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={() => onSubmit(form)}>确认调整</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" disabled={saving} onClick={save}>{saving ? '处理中...' : '确认调整'}</button></>}
     >
       <div className="subject-card">
         <strong>{row.email}</strong>
@@ -1216,6 +1300,7 @@ function BalanceDrawer({ row, onClose, onSubmit }) {
       </select></label>
       <label>金额（分）<input type="number" value={form.amountCents} onChange={(event) => setForm({ ...form, amountCents: Number(event.target.value || 0) })} /></label>
       <label>原因<input value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })} /></label>
+      <DrawerError error={error} />
     </Drawer>
   );
 }
@@ -1236,8 +1321,10 @@ function ModelDrawer({ title, row, onClose, onSubmit }) {
     }), null, 2)
   });
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  function submit() {
+  async function submit() {
+    if (saving) return;
     setError('');
     try {
       const payload = {
@@ -1250,9 +1337,12 @@ function ModelDrawer({ title, row, onClose, onSubmit }) {
         schema: JSON.parse(form.schema || '{}')
       };
       if (!row) payload.modelKey = form.modelKey.trim();
-      onSubmit(payload);
-    } catch {
-      setError('结构配置 JSON 不是合法 JSON');
+      setSaving(true);
+      await onSubmit(payload);
+    } catch (submitError) {
+      setError(submitError instanceof SyntaxError ? '结构配置 JSON 不是合法 JSON' : userError(submitError, '保存模型失败'));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -1260,7 +1350,7 @@ function ModelDrawer({ title, row, onClose, onSubmit }) {
     <Drawer
       title={title}
       onClose={onClose}
-      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={submit}>保存模型</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" disabled={saving} onClick={submit}>{saving ? '保存中...' : '保存模型'}</button></>}
     >
       {row ? (
         <div className="subject-card">
@@ -1281,7 +1371,7 @@ function ModelDrawer({ title, row, onClose, onSubmit }) {
       <label>价格（分）<input type="number" value={form.priceCents} onChange={(event) => setForm({ ...form, priceCents: Number(event.target.value || 0) })} /></label>
       <label>延迟估计（ms）<input type="number" value={form.latencyMs} onChange={(event) => setForm({ ...form, latencyMs: Number(event.target.value || 0) })} /></label>
       <label>结构配置 JSON<textarea value={form.schema} onChange={(event) => setForm({ ...form, schema: event.target.value })} /></label>
-      {error && <div className="notice">{error}</div>}
+      <DrawerError error={error} />
     </Drawer>
   );
 }
@@ -1298,8 +1388,10 @@ function ComponentDrawer({ title, row, onClose, onSubmit }) {
     uiSchema: JSON.stringify(parseJsonish(row?.ui_schema_json, { fields: [] }), null, 2)
   });
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  function submit() {
+  async function submit() {
+    if (saving) return;
     setError('');
     try {
       const payload = {
@@ -1312,9 +1404,12 @@ function ComponentDrawer({ title, row, onClose, onSubmit }) {
         uiSchema: JSON.parse(form.uiSchema || '{}')
       };
       if (!row) payload.componentKey = form.componentKey;
-      onSubmit(payload);
-    } catch {
-      setError('结构配置 JSON 不是合法 JSON');
+      setSaving(true);
+      await onSubmit(payload);
+    } catch (submitError) {
+      setError(submitError instanceof SyntaxError ? '结构配置 JSON 不是合法 JSON' : userError(submitError, '保存组件失败'));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -1322,7 +1417,7 @@ function ComponentDrawer({ title, row, onClose, onSubmit }) {
     <Drawer
       title={title}
       onClose={onClose}
-      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={submit}>保存组件</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" disabled={saving} onClick={submit}>{saving ? '保存中...' : '保存组件'}</button></>}
     >
       {row && (
         <div className="subject-card">
@@ -1340,7 +1435,7 @@ function ComponentDrawer({ title, row, onClose, onSubmit }) {
       <label>输入结构 JSON<textarea value={form.inputSchema} onChange={(event) => setForm({ ...form, inputSchema: event.target.value })} /></label>
       <label>输出结构 JSON<textarea value={form.outputSchema} onChange={(event) => setForm({ ...form, outputSchema: event.target.value })} /></label>
       <label>界面结构 JSON<textarea value={form.uiSchema} onChange={(event) => setForm({ ...form, uiSchema: event.target.value })} /></label>
-      {error && <div className="notice">{error}</div>}
+      <DrawerError error={error} />
     </Drawer>
   );
 }
@@ -1393,7 +1488,7 @@ function ProviderDrawer({ title, row, onClose, onSubmit }) {
         modelMapping
       });
     } catch (submitError) {
-      setError(submitError.message || '保存供应方失败');
+      setError(userError(submitError, '保存供应方失败'));
     } finally {
       setSaving(false);
     }
@@ -1424,18 +1519,34 @@ function ProviderDrawer({ title, row, onClose, onSubmit }) {
       <label>失败原因<input value={form.failureReason} onChange={(event) => setForm({ ...form, failureReason: event.target.value })} /></label>
       <label>高级设置 JSON<textarea value={form.settings} onChange={(event) => setForm({ ...form, settings: event.target.value })} /></label>
       <label>模型映射 JSON<textarea value={form.modelMapping} onChange={(event) => setForm({ ...form, modelMapping: event.target.value })} /></label>
-      {error && <div className="notice">{error}</div>}
+      <DrawerError error={error} />
     </Drawer>
   );
 }
 
 function ProviderModelDrawer({ row, onClose, onSubmit }) {
   const [status, setStatus] = useState(row.status || 'available');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    if (saving) return;
+    setError('');
+    setSaving(true);
+    try {
+      await onSubmit({ status });
+    } catch (submitError) {
+      setError(userError(submitError, '保存上游模型失败'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <Drawer
       title={`上游模型 #${row.id}`}
       onClose={onClose}
-      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={() => onSubmit({ status })}>保存状态</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" disabled={saving} onClick={save}>{saving ? '保存中...' : '保存状态'}</button></>}
     >
       <div className="subject-card">
         <strong>{row.upstream_model_name}</strong>
@@ -1445,6 +1556,7 @@ function ProviderModelDrawer({ row, onClose, onSubmit }) {
         {['available', 'mapped', 'disabled'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
       <textarea className="json-editor" readOnly value={compact(row.raw_json)} />
+      <DrawerError error={error} />
     </Drawer>
   );
 }
@@ -1452,6 +1564,7 @@ function ProviderModelDrawer({ row, onClose, onSubmit }) {
 function ProviderModelDrawerV2({ row, onClose, onSubmit }) {
   const [form, setForm] = useState(() => providerModelInitial(row));
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   function setNodeType(nodeType) {
     const currentSchema = parseJsonish(form.schema, {});
@@ -1466,18 +1579,22 @@ function ProviderModelDrawerV2({ row, onClose, onSubmit }) {
     });
   }
 
-  function submit() {
+  async function submit() {
+    if (saving) return;
     setError('');
     try {
-      onSubmit({
+      setSaving(true);
+      await onSubmit({
         ...form,
         priceCents: Number(form.priceCents || 0),
         latencyMs: Number(form.latencyMs || 0),
         modality: form.modality,
         schema: JSON.parse(form.schema || '{}')
       });
-    } catch {
-      setError('结构配置 JSON 不是合法 JSON');
+    } catch (submitError) {
+      setError(submitError instanceof SyntaxError ? '结构配置 JSON 不是合法 JSON' : userError(submitError, '保存映射失败'));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -1485,7 +1602,7 @@ function ProviderModelDrawerV2({ row, onClose, onSubmit }) {
     <Drawer
       title={`映射上游模型 #${row.id}`}
       onClose={onClose}
-      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={submit}>保存映射</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" disabled={saving} onClick={submit}>{saving ? '保存中...' : '保存映射'}</button></>}
     >
       <div className="subject-card">
         <strong>{row.upstream_model_name}</strong>
@@ -1513,18 +1630,34 @@ function ProviderModelDrawerV2({ row, onClose, onSubmit }) {
       <label>延迟估计（ms）<input type="number" value={form.latencyMs} onChange={(event) => setForm({ ...form, latencyMs: event.target.value })} /></label>
       <label>结构配置 JSON<textarea value={form.schema} onChange={(event) => setForm({ ...form, schema: event.target.value })} /></label>
       <textarea className="json-editor" readOnly value={compact(row.raw_json)} />
-      {error && <div className="notice">{error}</div>}
+      <DrawerError error={error} />
     </Drawer>
   );
 }
 
 function WithdrawDrawer({ row, onClose, onSubmit }) {
   const [form, setForm] = useState({ status: row.status === 'pending' ? 'approved' : row.status, rejectReason: '' });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    if (saving) return;
+    setError('');
+    setSaving(true);
+    try {
+      await onSubmit(form);
+    } catch (submitError) {
+      setError(userError(submitError, '保存提现审核失败'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <Drawer
       title={`提现审核 #${row.id}`}
       onClose={onClose}
-      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={() => onSubmit(form)}>保存审核</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" disabled={saving} onClick={save}>{saving ? '保存中...' : '保存审核'}</button></>}
     >
       <div className="subject-card">
         <strong>{money(row.amount_cents)}</strong>
@@ -1534,6 +1667,7 @@ function WithdrawDrawer({ row, onClose, onSubmit }) {
         {['approved', 'paid', 'rejected', 'cancelled'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
       <label>驳回原因<textarea value={form.rejectReason} onChange={(event) => setForm({ ...form, rejectReason: event.target.value })} /></label>
+      <DrawerError error={error} />
     </Drawer>
   );
 }
@@ -1547,19 +1681,34 @@ function CouponDrawer({ title, row, onClose, onSubmit }) {
     status: row?.status || 'active',
     expiresAt: row?.expires_at || ''
   });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   const payload = () => ({
     ...(row ? {} : { code: form.code.trim() }),
     title: form.title.trim(),
     amountCents: Number(form.amountCents || 0),
     maxRedemptions: Number(form.maxRedemptions || 1),
     status: form.status,
-    expiresAt: form.expiresAt || null
+    ...(form.expiresAt ? { expiresAt: form.expiresAt } : {})
   });
+  async function save() {
+    if (saving) return;
+    setError('');
+    setSaving(true);
+    try {
+      await onSubmit(payload());
+    } catch (submitError) {
+      setError(userError(submitError, '保存优惠券失败'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <Drawer
       title={title}
       onClose={onClose}
-      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={() => onSubmit(payload())}>保存优惠券</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" disabled={saving} onClick={save}>{saving ? '保存中...' : '保存优惠券'}</button></>}
     >
       {!row && <label>券码<input value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} /></label>}
       <label>标题<input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} /></label>
@@ -1569,17 +1718,34 @@ function CouponDrawer({ title, row, onClose, onSubmit }) {
         {['active', 'disabled', 'expired'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
       <label>过期时间<input value={form.expiresAt || ''} placeholder="2026-12-31 23:59:59" onChange={(event) => setForm({ ...form, expiresAt: event.target.value })} /></label>
+      <DrawerError error={error} />
     </Drawer>
   );
 }
 
 function WorkshopReportDrawer({ row, onClose, onSubmit }) {
   const [form, setForm] = useState({ status: 'accepted', itemAction: 'hidden', adminNote: '' });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    if (saving) return;
+    setError('');
+    setSaving(true);
+    try {
+      await onSubmit(form);
+    } catch (submitError) {
+      setError(userError(submitError, '处理举报失败'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <Drawer
       title={`工坊举报 #${row.id}`}
       onClose={onClose}
-      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={() => onSubmit(form)}>保存处理</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" disabled={saving} onClick={save}>{saving ? '保存中...' : '保存处理'}</button></>}
     >
       <div className="subject-card">
         <strong>{row.reason}</strong>
@@ -1592,6 +1758,7 @@ function WorkshopReportDrawer({ row, onClose, onSubmit }) {
         {['none', 'hidden', 'removed'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
       <label>管理员备注<textarea value={form.adminNote} onChange={(event) => setForm({ ...form, adminNote: event.target.value })} /></label>
+      <DrawerError error={error} />
     </Drawer>
   );
 }
@@ -1600,12 +1767,18 @@ function SettingDrawer({ row, onClose, onSubmit }) {
   const initial = row.setting_value ?? row.settingValue ?? row.setting ?? row.value;
   const [value, setValue] = useState(typeof initial === 'string' ? initial : JSON.stringify(initial, null, 2));
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  function save() {
+  async function save() {
+    if (saving) return;
+    setError('');
     try {
-      onSubmit(JSON.parse(value));
-    } catch {
-      setError('JSON 格式不正确');
+      setSaving(true);
+      await onSubmit(JSON.parse(value));
+    } catch (submitError) {
+      setError(submitError instanceof SyntaxError ? 'JSON 格式不正确' : userError(submitError, '保存设置失败'));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -1613,10 +1786,10 @@ function SettingDrawer({ row, onClose, onSubmit }) {
     <Drawer
       title={`编辑设置 ${row.setting_key}`}
       onClose={onClose}
-      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={save}>保存设置</button></>}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" disabled={saving} onClick={save}>{saving ? '保存中...' : '保存设置'}</button></>}
     >
       <textarea className="json-editor" value={value} onChange={(event) => setValue(event.target.value)} />
-      {error && <div className="notice">{error}</div>}
+      <DrawerError error={error} />
     </Drawer>
   );
 }
