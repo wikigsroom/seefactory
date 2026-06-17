@@ -468,6 +468,18 @@ function formatValue(key, value) {
   return compact(value);
 }
 
+function jsonInputValue(value) {
+  if (value === null || value === undefined || value === '') return '{}';
+  if (typeof value === 'string') {
+    try {
+      return JSON.stringify(JSON.parse(value), null, 2);
+    } catch {
+      return value;
+    }
+  }
+  return JSON.stringify(value, null, 2);
+}
+
 const nodeTypeDefaults = {
   text_to_text: { capabilityKey: 'text.dialogue', modality: 'text', inputModalities: ['text'], outputModalities: ['text'] },
   image_to_text: { capabilityKey: 'vision.describe', modality: 'text', inputModalities: ['image', 'text'], outputModalities: ['text'] },
@@ -1316,20 +1328,35 @@ function ProviderDrawer({ title, row, onClose, onSubmit }) {
     weight: row?.weight || 1,
     priority: row?.priority || 100,
     failureReason: row?.failure_reason || '',
-    settings: row?.settings_json ? JSON.stringify(row.settings_json, null, 2) : '{}',
-    modelMapping: row?.model_mapping_json ? JSON.stringify(row.model_mapping_json, null, 2) : '{}'
+    settings: jsonInputValue(row?.settings_json),
+    modelMapping: jsonInputValue(row?.model_mapping_json)
   });
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  function submit() {
+  async function submit() {
+    if (saving) return;
     setError('');
     try {
-      const settings = JSON.parse(form.settings || '{}');
-      const modelMapping = JSON.parse(form.modelMapping || '{}');
-      onSubmit({
-        ...(row ? {} : { providerKey: form.providerKey.trim() }),
-        name: form.name.trim(),
-        endpointBaseUrl: form.endpointBaseUrl.trim(),
+      const providerKey = form.providerKey.trim();
+      const name = form.name.trim();
+      const endpointBaseUrl = form.endpointBaseUrl.trim();
+      if (!row && !providerKey) throw new Error('请填写供应方标识');
+      if (!name) throw new Error('请填写名称');
+      if (!endpointBaseUrl) throw new Error('请填写接口地址');
+      let settings;
+      let modelMapping;
+      try {
+        settings = JSON.parse(form.settings || '{}');
+        modelMapping = JSON.parse(form.modelMapping || '{}');
+      } catch {
+        throw new Error('高级设置 JSON 或模型映射 JSON 不是合法 JSON');
+      }
+      setSaving(true);
+      await onSubmit({
+        ...(row ? {} : { providerKey }),
+        name,
+        endpointBaseUrl,
         ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
         status: form.status,
         weight: Number(form.weight || 1),
@@ -1338,8 +1365,10 @@ function ProviderDrawer({ title, row, onClose, onSubmit }) {
         settings,
         modelMapping
       });
-    } catch {
-      setError('settings 或 modelMapping 不是合法 JSON');
+    } catch (submitError) {
+      setError(submitError.message || '保存供应方失败');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -1347,7 +1376,7 @@ function ProviderDrawer({ title, row, onClose, onSubmit }) {
     <Drawer
       title={title}
       onClose={onClose}
-      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={submit}>保存供应方</button></>}
+      footer={<><button type="button" onClick={onClose}>取消</button><button type="button" className="primary" disabled={saving} onClick={submit}>{saving ? '保存中...' : '保存供应方'}</button></>}
     >
       {row ? (
         <div className="subject-card">
