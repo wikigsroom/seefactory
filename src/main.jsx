@@ -132,8 +132,9 @@ const modelAccessSteps = [
   {
     title: '配置平台模型',
     body: '维护文生文、图生文、文生图、文生视频、图生视频的价格、状态和调度 Provider。',
-    action: '配置平台模型',
+    action: '新增平台模型',
     section: 'models',
+    drawerType: 'createModel',
     Icon: Database
   },
   {
