@@ -689,7 +689,10 @@ function App() {
   }
 
   async function runAction(key, pendingTitle, action, successTitle, options = {}) {
-    if (key && actionBusy) return null;
+    if (key && actionBusy) {
+      showInfo('已有操作正在执行', '请等待当前操作完成后再继续。');
+      return null;
+    }
     if (key) setActionBusy(key);
     if (pendingTitle) showInfo(pendingTitle);
     try {
@@ -741,13 +744,10 @@ function App() {
     event.preventDefault();
     setMessage('');
     try {
-      const response = await fetch(`${API_BASE}/api/auth/login`, {
+      const body = await api('/api/auth/login', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
         body: JSON.stringify(loginForm)
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.message || '登录失败');
       localStorage.setItem('sf-admin-token', body.token);
       setToken(body.token);
       setUser(body.user);
@@ -784,13 +784,12 @@ function App() {
     return runAction(`confirm-order-${row.id}`, `正在确认订单 #${row.id}...`, () => api(`/api/admin/payments/${row.id}/confirm`, { method: 'POST' }), `订单 #${row.id} 已确认入账`, { errorTitle: '确认入账失败' });
   }
 
-  async function refundOrder(row) {
-    const amount = Number(window.prompt('请输入退款金额（分）', String(row.amount_cents || '')) || 0);
-    if (!amount) return;
+  async function refundOrder(row, payload) {
+    const amount = Number(payload.amountCents || 0);
     return runAction(`refund-order-${row.id}`, `正在退款订单 #${row.id}...`, () => api(`/api/admin/payments/${row.id}/refund`, {
       method: 'POST',
-      body: JSON.stringify({ amountCents: amount, adminNote: '管理员原渠道退款' })
-    }), `订单 #${row.id} 已退款 ${amount} 分`, { errorTitle: '退款失败' });
+      body: JSON.stringify({ amountCents: amount, adminNote: payload.adminNote || '管理员原渠道退款' })
+    }), `订单 #${row.id} 已退款 ${amount} 分`, { closeDrawer: true, errorTitle: '退款失败', throwOnError: true });
   }
 
   async function updateModel(row, payload) {
@@ -983,6 +982,7 @@ function App() {
       {drawer?.type === 'provider' && <ProviderDrawer title={`编辑供应方 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProvider(drawer.row, payload)} />}
       {drawer?.type === 'providerModel' && <ProviderModelDrawerV2 row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProviderModel(drawer.row, payload)} />}
       {drawer?.type === 'withdraw' && <WithdrawDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateWithdraw(drawer.row, payload)} />}
+      {drawer?.type === 'refund' && <RefundDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => refundOrder(drawer.row, payload)} />}
       {drawer?.type === 'createCoupon' && <CouponDrawer title="新增优惠券" onClose={() => setDrawer(null)} onSubmit={createCoupon} />}
       {drawer?.type === 'coupon' && <CouponDrawer title={`编辑优惠券 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateCoupon(drawer.row, payload)} />}
       {drawer?.type === 'workshopReport' && <WorkshopReportDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => reviewWorkshopReport(drawer.row, payload)} />}
@@ -1040,6 +1040,7 @@ function Overview({ metrics, overview, setActive, setDrawer }) {
 function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, refundOrder, testProvider, syncProvider, actionBusy, refreshProviderJob, pollProviderJobs }) {
   const columns = config.columns;
   const rows = pageState.items || [];
+  const busy = Boolean(actionBusy);
 
   return (
     <section className="resource">
@@ -1049,13 +1050,13 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
           <p>{config.description}</p>
         </div>
         <div className="resource-actions">
-          {section === 'coupons' && <button className="primary" onClick={() => setDrawer({ type: 'createCoupon' })}><Plus size={15} /> 新增优惠券</button>}
-          {section === 'provider-jobs' && <button className="primary" onClick={pollProviderJobs}><RefreshCw size={15} /> 批量刷新</button>}
-          {section === 'users' && <button className="primary" onClick={() => setDrawer({ type: 'createUser' })}><Plus size={15} /> 新增用户</button>}
-          {section === 'providers' && <button className="primary" onClick={() => setDrawer({ type: 'createProvider' })}><Plus size={15} /> 新增供应方</button>}
-          {section === 'models' && <button className="primary" onClick={() => setDrawer({ type: 'createModel' })}><Plus size={15} /> 新增模型</button>}
-          {section === 'components' && <button className="primary" onClick={() => setDrawer({ type: 'createComponent' })}><Plus size={15} /> 新增组件</button>}
-          <button onClick={() => refreshWith()}><RefreshCw size={15} /> 刷新</button>
+          {section === 'coupons' && <button className="primary" disabled={busy} onClick={() => setDrawer({ type: 'createCoupon' })}><Plus size={15} /> 新增优惠券</button>}
+          {section === 'provider-jobs' && <button className="primary" disabled={busy} onClick={pollProviderJobs}><RefreshCw size={15} /> {actionBusy === 'poll-provider-jobs' ? '刷新中...' : '批量刷新'}</button>}
+          {section === 'users' && <button className="primary" disabled={busy} onClick={() => setDrawer({ type: 'createUser' })}><Plus size={15} /> 新增用户</button>}
+          {section === 'providers' && <button className="primary" disabled={busy} onClick={() => setDrawer({ type: 'createProvider' })}><Plus size={15} /> 新增供应方</button>}
+          {section === 'models' && <button className="primary" disabled={busy} onClick={() => setDrawer({ type: 'createModel' })}><Plus size={15} /> 新增模型</button>}
+          {section === 'components' && <button className="primary" disabled={busy} onClick={() => setDrawer({ type: 'createComponent' })}><Plus size={15} /> 新增组件</button>}
+          <button disabled={loading || busy} onClick={() => refreshWith()}><RefreshCw size={15} /> {loading ? '刷新中...' : '刷新'}</button>
         </div>
       </div>
 
@@ -1112,44 +1113,44 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
 }
 
 function RowActions({ section, row, setDrawer, confirmOrder, refundOrder, testProvider, syncProvider, actionBusy, refreshProviderJob }) {
+  const busy = Boolean(actionBusy);
   if (section === 'providers') {
     const testing = actionBusy === `provider-test-${row.id}`;
     const syncing = actionBusy === `provider-sync-${row.id}`;
-    const disabled = Boolean(actionBusy);
     return (
       <>
-        <button disabled={disabled} onClick={() => testProvider(row)}><Activity size={14} /> {testing ? '测试中...' : '测试'}</button>
-        <button disabled={disabled} onClick={() => syncProvider(row)}><RefreshCw size={14} /> {syncing ? '同步中...' : '同步模型'}</button>
-        <button disabled={disabled} onClick={() => setDrawer({ type: 'provider', row })}><Pencil size={14} /> 编辑</button>
+        <button disabled={busy} onClick={() => testProvider(row)}><Activity size={14} /> {testing ? '测试中...' : '测试'}</button>
+        <button disabled={busy} onClick={() => syncProvider(row)}><RefreshCw size={14} /> {syncing ? '同步中...' : '同步模型'}</button>
+        <button disabled={busy} onClick={() => setDrawer({ type: 'provider', row })}><Pencil size={14} /> 编辑</button>
       </>
     );
   }
-  if (section === 'withdraw-orders') return <button onClick={() => setDrawer({ type: 'withdraw', row })}><Pencil size={14} /> 审核</button>;
-  if (section === 'coupons') return <button onClick={() => setDrawer({ type: 'coupon', row })}><Pencil size={14} /> 编辑</button>;
-  if (section === 'workshop-reports') return <button onClick={() => setDrawer({ type: 'workshopReport', row })}><ShieldCheck size={14} /> 处理</button>;
+  if (section === 'withdraw-orders') return <button disabled={busy} onClick={() => setDrawer({ type: 'withdraw', row })}><Pencil size={14} /> 审核</button>;
+  if (section === 'coupons') return <button disabled={busy} onClick={() => setDrawer({ type: 'coupon', row })}><Pencil size={14} /> 编辑</button>;
+  if (section === 'workshop-reports') return <button disabled={busy} onClick={() => setDrawer({ type: 'workshopReport', row })}><ShieldCheck size={14} /> 处理</button>;
   if (section === 'provider-jobs') {
+    const refreshing = actionBusy === `provider-job-${row.id}`;
     return ['queued', 'running', 'waiting_callback'].includes(row.status)
-      ? <button onClick={() => refreshProviderJob(row)}><RefreshCw size={14} /> 刷新</button>
+      ? <button disabled={busy} onClick={() => refreshProviderJob(row)}><RefreshCw size={14} /> {refreshing ? '刷新中...' : '刷新'}</button>
       : <em>{enumLabel(row.status)}</em>;
   }
   if (section === 'users') {
     return (
       <>
-        <button onClick={() => setDrawer({ type: 'editUser', row })}><Pencil size={14} /> 编辑</button>
-        <button onClick={() => setDrawer({ type: 'balance', row })}><BadgeCent size={14} /> 调额</button>
+        <button disabled={busy} onClick={() => setDrawer({ type: 'editUser', row })}><Pencil size={14} /> 编辑</button>
+        <button disabled={busy} onClick={() => setDrawer({ type: 'balance', row })}><BadgeCent size={14} /> 调额</button>
       </>
     );
   }
   if (section === 'orders') {
-    if (row.status === 'pending') return <button onClick={() => confirmOrder(row)}>确认入账</button>;
-    if (row.status === 'paid' && ['wechat', 'alipay'].includes(row.channel)) return <button onClick={() => refundOrder(row)}><RefreshCw size={14} /> 退款</button>;
+    if (row.status === 'pending') return <button disabled={busy} onClick={() => confirmOrder(row)}>确认入账</button>;
+    if (row.status === 'paid' && ['wechat', 'alipay'].includes(row.channel)) return <button disabled={busy} onClick={() => setDrawer({ type: 'refund', row })}><RefreshCw size={14} /> 退款</button>;
     return <em>{enumLabel(row.status)}</em>;
   }
-  if (section === 'providers') return <button onClick={() => setDrawer({ type: 'provider', row })}><Pencil size={14} /> 编辑</button>;
-  if (section === 'provider-models') return <button onClick={() => setDrawer({ type: 'providerModel', row })}><Pencil size={14} /> 映射</button>;
-  if (section === 'models') return <button onClick={() => setDrawer({ type: 'model', row })}><Pencil size={14} /> 编辑</button>;
-  if (section === 'components') return <button onClick={() => setDrawer({ type: 'component', row })}><Pencil size={14} /> 编辑</button>;
-  if (section === 'settings') return <button onClick={() => setDrawer({ type: 'setting', row })}><Pencil size={14} /> 编辑</button>;
+  if (section === 'provider-models') return <button disabled={busy} onClick={() => setDrawer({ type: 'providerModel', row })}><Pencil size={14} /> 映射</button>;
+  if (section === 'models') return <button disabled={busy} onClick={() => setDrawer({ type: 'model', row })}><Pencil size={14} /> 编辑</button>;
+  if (section === 'components') return <button disabled={busy} onClick={() => setDrawer({ type: 'component', row })}><Pencil size={14} /> 编辑</button>;
+  if (section === 'settings') return <button disabled={busy} onClick={() => setDrawer({ type: 'setting', row })}><Pencil size={14} /> 编辑</button>;
   return <em>查看</em>;
 }
 
@@ -1667,6 +1668,53 @@ function WithdrawDrawer({ row, onClose, onSubmit }) {
         {['approved', 'paid', 'rejected', 'cancelled'].map((item) => <option key={item} value={item}>{enumLabel(item)}</option>)}
       </select></label>
       <label>驳回原因<textarea value={form.rejectReason} onChange={(event) => setForm({ ...form, rejectReason: event.target.value })} /></label>
+      <DrawerError error={error} />
+    </Drawer>
+  );
+}
+
+function RefundDrawer({ row, onClose, onSubmit }) {
+  const [form, setForm] = useState({
+    amountCents: row.amount_cents || 0,
+    adminNote: '管理员原渠道退款'
+  });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    if (saving) return;
+    setError('');
+    const amount = Number(form.amountCents || 0);
+    if (!amount || amount <= 0) {
+      setError('请输入大于 0 的退款金额');
+      return;
+    }
+    if (amount > Number(row.amount_cents || 0)) {
+      setError('退款金额不能超过订单金额');
+      return;
+    }
+    setSaving(true);
+    try {
+      await onSubmit({ amountCents: amount, adminNote: form.adminNote });
+    } catch (submitError) {
+      setError(userError(submitError, '退款失败'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Drawer
+      title={`订单退款 #${row.id}`}
+      onClose={onClose}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" disabled={saving} onClick={save}>{saving ? '退款中...' : '确认退款'}</button></>}
+    >
+      <div className="subject-card">
+        <strong>{money(row.amount_cents)}</strong>
+        <span>{enumLabel(row.channel)} / {enumLabel(row.status)}</span>
+      </div>
+      <label>退款金额（分）<input type="number" value={form.amountCents} onChange={(event) => setForm({ ...form, amountCents: Number(event.target.value || 0) })} /></label>
+      <label>管理员备注<textarea value={form.adminNote} onChange={(event) => setForm({ ...form, adminNote: event.target.value })} /></label>
       <DrawerError error={error} />
     </Drawer>
   );
