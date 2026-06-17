@@ -253,9 +253,9 @@ const resourceConfig = {
   },
   orders: {
     title: '充值订单',
-    description: 'manual 订单需要管理员确认真实收款后才入账。',
+    description: '微信、支付宝和手动登记订单需要支付回调或管理员确认真实收款后才入账。',
     statusOptions: ['pending', 'paid', 'failed', 'cancelled'],
-    columns: ['id', 'user_id', 'amount_cents', 'status', 'channel', 'external_no', 'created_at', 'updated_at']
+    columns: ['id', 'user_id', 'amount_cents', 'status', 'channel', 'purpose', 'ref_type', 'ref_id', 'external_no', 'created_at', 'updated_at']
   },
   'payment-refunds': {
     title: 'Payment refunds',
@@ -532,6 +532,20 @@ function App() {
     await refreshWith();
   }
 
+  async function createComponent(payload) {
+    await api('/api/admin/components', { method: 'POST', body: JSON.stringify(payload) });
+    setDrawer(null);
+    setMessage('组件已创建');
+    await refreshWith({ page: 1 });
+  }
+
+  async function updateComponent(row, payload) {
+    await api(`/api/admin/components/${row.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+    setDrawer(null);
+    setMessage('组件已更新');
+    await refreshWith();
+  }
+
   async function createProvider(payload) {
     await api('/api/admin/providers', { method: 'POST', body: JSON.stringify(payload) });
     setDrawer(null);
@@ -690,6 +704,7 @@ function App() {
             refreshWith={refreshWith}
             setDrawer={setDrawer}
             confirmOrder={confirmOrder}
+            refundOrder={refundOrder}
             testProvider={testProvider}
             syncProvider={syncProvider}
             refreshProviderJob={refreshProviderJob}
@@ -702,6 +717,8 @@ function App() {
       {drawer?.type === 'editUser' && <UserDrawer title={`编辑用户 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateUser(drawer.row, payload)} />}
       {drawer?.type === 'balance' && <BalanceDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => adjustBalance(drawer.row, payload)} />}
       {drawer?.type === 'model' && <ModelDrawer row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateModel(drawer.row, payload)} />}
+      {drawer?.type === 'createComponent' && <ComponentDrawer title="新增组件" onClose={() => setDrawer(null)} onSubmit={createComponent} />}
+      {drawer?.type === 'component' && <ComponentDrawer title={`编辑组件 #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateComponent(drawer.row, payload)} />}
       {drawer?.type === 'createProvider' && <ProviderDrawer title="新增 Provider" onClose={() => setDrawer(null)} onSubmit={createProvider} />}
       {drawer?.type === 'provider' && <ProviderDrawer title={`编辑 Provider #${drawer.row.id}`} row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProvider(drawer.row, payload)} />}
       {drawer?.type === 'providerModel' && <ProviderModelDrawerV2 row={drawer.row} onClose={() => setDrawer(null)} onSubmit={(payload) => updateProviderModel(drawer.row, payload)} />}
@@ -734,7 +751,7 @@ function Overview({ metrics, overview, setActive }) {
   );
 }
 
-function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, testProvider, syncProvider, refreshProviderJob, pollProviderJobs }) {
+function ResourcePage({ section, config, pageState, loading, refreshWith, setDrawer, confirmOrder, refundOrder, testProvider, syncProvider, refreshProviderJob, pollProviderJobs }) {
   const columns = config.columns;
   const rows = pageState.items || [];
 
@@ -750,6 +767,7 @@ function ResourcePage({ section, config, pageState, loading, refreshWith, setDra
           {section === 'provider-jobs' && <button className="primary" onClick={pollProviderJobs}><RefreshCw size={15} /> Poll batch</button>}
           {section === 'users' && <button className="primary" onClick={() => setDrawer({ type: 'createUser' })}><Plus size={15} /> 新增用户</button>}
           {section === 'providers' && <button className="primary" onClick={() => setDrawer({ type: 'createProvider' })}><Plus size={15} /> 新增 Provider</button>}
+          {section === 'components' && <button className="primary" onClick={() => setDrawer({ type: 'createComponent' })}><Plus size={15} /> 新增组件</button>}
           <button onClick={() => refreshWith()}><RefreshCw size={15} /> 刷新</button>
         </div>
       </div>
@@ -840,6 +858,7 @@ function RowActions({ section, row, setDrawer, confirmOrder, refundOrder, testPr
   if (section === 'providers') return <button onClick={() => setDrawer({ type: 'provider', row })}><Pencil size={14} /> 编辑</button>;
   if (section === 'provider-models') return <button onClick={() => setDrawer({ type: 'providerModel', row })}><Pencil size={14} /> 状态</button>;
   if (section === 'models') return <button onClick={() => setDrawer({ type: 'model', row })}><Pencil size={14} /> 编辑</button>;
+  if (section === 'components') return <button onClick={() => setDrawer({ type: 'component', row })}><Pencil size={14} /> 编辑</button>;
   if (section === 'settings') return <button onClick={() => setDrawer({ type: 'setting', row })}><Pencil size={14} /> 编辑</button>;
   return <em>只读</em>;
 }
@@ -975,6 +994,65 @@ function ModelDrawer({ row, onClose, onSubmit }) {
       </select></label>
       <label>价格（分）<input type="number" value={form.priceCents} onChange={(event) => setForm({ ...form, priceCents: Number(event.target.value || 0) })} /></label>
       <label>延迟估计（ms）<input type="number" value={form.latencyMs} onChange={(event) => setForm({ ...form, latencyMs: Number(event.target.value || 0) })} /></label>
+    </Drawer>
+  );
+}
+
+function ComponentDrawer({ title, row, onClose, onSubmit }) {
+  const [form, setForm] = useState({
+    componentKey: row?.component_key || '',
+    label: row?.label || '',
+    category: row?.category || 'image',
+    description: row?.description || '',
+    modelKey: row?.model_key || '',
+    inputSchema: JSON.stringify(parseJsonish(row?.input_schema_json, {}), null, 2),
+    outputSchema: JSON.stringify(parseJsonish(row?.output_schema_json, {}), null, 2),
+    uiSchema: JSON.stringify(parseJsonish(row?.ui_schema_json, { fields: [] }), null, 2)
+  });
+  const [error, setError] = useState('');
+
+  function submit() {
+    setError('');
+    try {
+      const payload = {
+        label: form.label,
+        category: form.category,
+        description: form.description,
+        modelKey: form.modelKey || null,
+        inputSchema: JSON.parse(form.inputSchema || '{}'),
+        outputSchema: JSON.parse(form.outputSchema || '{}'),
+        uiSchema: JSON.parse(form.uiSchema || '{}')
+      };
+      if (!row) payload.componentKey = form.componentKey;
+      onSubmit(payload);
+    } catch {
+      setError('Schema JSON 不是合法 JSON');
+    }
+  }
+
+  return (
+    <Drawer
+      title={title}
+      onClose={onClose}
+      footer={<><button onClick={onClose}>取消</button><button className="primary" onClick={submit}>保存组件</button></>}
+    >
+      {row && (
+        <div className="subject-card">
+          <strong>{row.component_key}</strong>
+          <span>{row.model_key || '无绑定模型'}</span>
+        </div>
+      )}
+      {!row && <label>Component key<input value={form.componentKey} placeholder="image.poster.custom" onChange={(event) => setForm({ ...form, componentKey: event.target.value })} /></label>}
+      <label>Label<input value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} /></label>
+      <label>Category<select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
+        {['input', 'text', 'multimodal', 'image', 'video', 'output'].map((item) => <option key={item} value={item}>{item}</option>)}
+      </select></label>
+      <label>Model key<input value={form.modelKey} placeholder="绑定 model_capabilities.model_key，可为空" onChange={(event) => setForm({ ...form, modelKey: event.target.value })} /></label>
+      <label>Description<input value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
+      <label>Input schema JSON<textarea value={form.inputSchema} onChange={(event) => setForm({ ...form, inputSchema: event.target.value })} /></label>
+      <label>Output schema JSON<textarea value={form.outputSchema} onChange={(event) => setForm({ ...form, outputSchema: event.target.value })} /></label>
+      <label>UI schema JSON<textarea value={form.uiSchema} onChange={(event) => setForm({ ...form, uiSchema: event.target.value })} /></label>
+      {error && <div className="notice">{error}</div>}
     </Drawer>
   );
 }

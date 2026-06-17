@@ -4,6 +4,7 @@
 
 - Provider 列表新增测试和同步模型动作。
 - Provider 原始模型可映射为平台模型能力，支持五类基础节点类型、价格、延迟和 schema。
+- 组件库支持新增和编辑组件定义，可把平台模型能力包装为无代码 workflow 组件。
 - 新增提现审核、优惠券管理、工坊举报审核入口。
 - 新增 wallet holds、workflow purchases、platform revenue、invite rewards、workshop comments/ratings/favorites/reports 等运营列表。
 - 新增 workflow versions、workflow run nodes、workflow manifests、payment refunds 资源列表，并支持微信/支付宝已支付充值订单退款记录。
@@ -18,7 +19,7 @@ seeFactory Admin 是平台运营后台，用于管理用户、Provider、模型�
 - Provider 管理：新增 Provider，编辑 endpoint、权重、优先级、状态、settings JSON 和模型映射 JSON。
 - Provider 原始模型：查看上游模型同步结果，调整 available/mapped/disabled 状态。
 - 模型管理：模型能力列表、状态启停、价格、延迟和配置编辑。
-- 组件管理：查看 workflow 可用组件与 schema。
+- 组件管理：查看、新增和编辑 workflow 可用组件，维护绑定模型能力、输入输出 schema 和 UI schema。
 - Workflow 管理：查看用户链条、状态、发布版本、导入导出 manifest 和节点级运行记录。
 - 创意工坊：查看已发布 workflow 样例、开源状态、互动数据和举报处理状态。
 - 充值订单：查看订单、分页筛选、确认入账；微信/支付宝已支付订单支持退款记录。
