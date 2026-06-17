@@ -54,7 +54,7 @@ seeFactory Admin 是平台运营后台，用于管理用户、Provider、模型�
 
 - Node.js 20 或更高版本。
 - seeFactory Backend 已启动，并可通过 `http://<hostname>:18280` 访问。
-- 当前登录账号角色必须为 `admin` 或 `super_admin`。
+- 当前登录账号角色必须为 `admin`。
 
 ## 安装
 
@@ -162,7 +162,6 @@ BOOTSTRAP_ADMIN_NAME="seeFactory Admin"
 
 ```text
 admin
-super_admin
 ```
 
 ## 设计规范
@@ -182,7 +181,7 @@ super_admin
 
 ### 登录后提示无后台权限
 
-确认当前用户角色为 `admin` 或 `super_admin`。如果没有管理员账号，请使用 Backend bootstrap 环境变量创建。
+确认当前用户角色为 `admin`。如果没有管理员账号，请使用 Backend bootstrap 环境变量创建。
 
 ### 列表无法分页
 

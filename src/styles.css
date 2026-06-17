@@ -178,7 +178,7 @@ label > .search-box {
 .empty,
 .metric span,
 .metric p,
-.operator span,
+.account-role span,
 .resource-head p,
 .mini-row span,
 em {
@@ -269,7 +269,7 @@ nav button,
   font-weight: 800;
 }
 
-.operator {
+.account-role {
   min-height: 46px;
   border: 1px solid var(--line);
   background: var(--surface);

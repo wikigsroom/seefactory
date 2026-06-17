@@ -183,7 +183,7 @@ const resourceConfig = {
     title: '用户管理',
     description: '参照 new-api 的用户管理逻辑：支持搜索、分页、新建、编辑、启禁用和额度调整。',
     statusOptions: ['active', 'disabled'],
-    roleOptions: ['creator', 'operator', 'admin', 'super_admin'],
+    roleOptions: ['creator', 'admin'],
     columns: ['id', 'email', 'display_name', 'role', 'status', 'balance_cents', 'created_at', 'updated_at']
   },
   providers: {
@@ -435,7 +435,7 @@ function App() {
     try {
       const me = await api('/api/users/me');
       setUser(me);
-      if (!['admin', 'super_admin'].includes(me.role)) {
+      if (me.role !== 'admin') {
         setMessage('当前账号没有管理员权限');
         return;
       }
@@ -674,7 +674,7 @@ function App() {
             <p className="eyebrow">Admin console</p>
             <h1>{orderedSections.find(([key]) => key === active)?.[1]}</h1>
           </div>
-          <div className="operator">{user?.displayName}<span>{user?.role}</span></div>
+          <div className="account-role">{user?.displayName}<span>{user?.role}</span></div>
         </header>
 
         {message && <div className="notice">{message}</div>}
@@ -924,7 +924,7 @@ function UserDrawer({ title, row, onClose, onSubmit }) {
       {!row && <label>邮箱<input value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label>}
       <label>显示名称<input value={form.displayName} onChange={(event) => setForm({ ...form, displayName: event.target.value })} /></label>
       <label>角色<select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
-        {['creator', 'operator', 'admin', 'super_admin'].map((role) => <option key={role} value={role}>{role}</option>)}
+        {['creator', 'admin'].map((role) => <option key={role} value={role}>{role}</option>)}
       </select></label>
       <label>状态<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
         {['active', 'disabled'].map((status) => <option key={status} value={status}>{status}</option>)}
