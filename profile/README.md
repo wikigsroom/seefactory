@@ -140,6 +140,7 @@ seeFactory 的设计重点是把复杂模型能力拆成“平台可治理、用
 | `seeFactory/dashboard` | User Dashboard, Workflow editor, Playground, Model Lab, Billing, Workshop |
 | `seeFactory/admin` | Admin console for Provider, upstream models, platform models, users, finance, moderation |
 | `seeFactory/miniapp` | Taro-based mobile / miniapp implementation |
+
 ### 当前能力
 
 - 用户注册、登录、资料、钱包、账单、提现
@@ -149,6 +150,98 @@ seeFactory 的设计重点是把复杂模型能力拆成“平台可治理、用
 - 模型测试台支持比例、分辨率、宽高、质量、风格、seed、负面词等细化参数
 - 图片资产支持从本地上传并直接用于图生文、图生视频
 - 创意工坊支持浏览、运行、克隆、收藏、评分、评论、举报、付费购买
+
+### 面向谁
+
+| 角色 | 目标 | seeFactory 提供什么 |
+|---|---|---|
+| 普通创作者 | 快速生成图片、视频、脚本和素材 | 操练场、模型测试台、资产库、可复用 workflow |
+| AI 短剧创作者 | 把文案、分镜、首帧、视频片段串成产出链 | 文生图、图生视频、文生视频节点和工作流打包 |
+| 设计师 / 工作室 | 复用稳定风格和批量生成流程 | 可导出单文件 workflow、创意工坊样例和多端控制 |
+| 平台管理员 | 管理模型供应、定价、用户、账务、审核 | Admin Provider / Model / Component / Billing / Moderation |
+| Workflow 创作者 | 把产出链变成可收费作品 | 创意工坊发布、开源/闭源选择、付费 workflow 收入 |
+
+### 产品模块矩阵
+
+| 模块 | 用户侧 | 管理侧 | 关键状态 |
+|---|---|---|---|
+| Provider | 不直接暴露 | 配置 endpoint、API Key、权重、优先级、同步模型 | `testing`、`enabled`、`disabled`、`failed` |
+| 上游模型 | 不直接暴露 | 同步清单、批量映射、禁用、删除原始记录 | `available`、`mapped`、`disabled` |
+| 平台模型 | 在模型测试台和节点中选择 | 标注能力、价格、模态、schema、状态 | `online`、`testing`、`offline` |
+| 组件节点 | 拖拽到 workflow 画布 | 绑定平台模型，配置输入输出 schema | AI-only DAG 节点 |
+| Workflow | 创建、运行、导入、导出、发布 | 查看、归档、治理 | `draft`、`published`、`archived` |
+| 操练场 | 保存 session，测试对话、图片、视频、多模态 | 统计运行成本与失败分布 | `chat`、`image`、`video`、`multimodal` |
+| 创意工坊 | 浏览、运行、购买、评分、评论、举报 | 举报处理、评论治理、作品下架 | `open`、`closed`、`reported` |
+| 钱包账务 | 余额、充值、提现、流水、冻结 | 订单确认、提现处理、账务审计 | 冻结、扣费、释放、部分扣费 |
+
+### 运行状态模型
+
+```mermaid
+stateDiagram-v2
+  [*] --> queued
+  queued --> running: worker picked
+  running --> waiting_callback: async provider job
+  waiting_callback --> running: poll / callback update
+  running --> succeeded: asset stored
+  waiting_callback --> succeeded: provider result received
+  running --> failed: runtime or provider error
+  waiting_callback --> failed: timeout or upstream failure
+  queued --> cancelled: user/admin cancel
+  running --> cancelled: cancellable task
+  succeeded --> [*]
+  failed --> [*]
+  cancelled --> [*]
+```
+
+### 部署拓扑
+
+```mermaid
+flowchart TB
+  subgraph Browser["Client"]
+    SiteApp["site\nReact + Vite"]
+    DashApp["dashboard\nReact + Vite"]
+    AdminApp["admin\nReact + Vite"]
+    MobileApp["mobile-h5 / miniapp\nReact + Taro"]
+  end
+
+  subgraph Docker["Docker deployment"]
+    NginxSite["nginx: site"]
+    NginxDash["nginx: dashboard"]
+    NginxAdmin["nginx: admin"]
+    NginxMobile["nginx: mobile"]
+    Api["api\nNode.js + Express"]
+    Mysql["mysql:8"]
+    Storage["storage volume / OSS adapter"]
+  end
+
+  SiteApp --> NginxSite
+  DashApp --> NginxDash
+  AdminApp --> NginxAdmin
+  MobileApp --> NginxMobile
+  DashApp --> Api
+  AdminApp --> Api
+  MobileApp --> Api
+  Api --> Mysql
+  Api --> Storage
+```
+
+### 设计原则
+
+- 用户侧尽量“无代码”：用户选择模式、模型、参数和图片资产，不要求理解底层 API。
+- 管理侧尽量“选择化”：Provider、上游模型、平台模型、组件绑定尽量通过下拉框和批量操作完成。
+- Workflow 只保留 AI 能力节点，避免循环、复杂控制流和非 AI 处理节点过早膨胀。
+- 所有运行都要留下可追踪记录：task、node event、asset、wallet ledger、provider job。
+- 失败要可解释：前端 toast / modal 展示错误，后端保留 `error_message` 与上游响应摘要。
+- 多端能力一致：Dashboard 和 Mobile H5 / Miniapp 保持同一套用户功能，只调整交互密度。
+
+### Roadmap
+
+| 阶段 | 重点 |
+|---|---|
+| Alpha | Provider / Model / Component 管理闭环，workflow 真实运行，Dashboard / Admin / Mobile 基础可用 |
+| Beta | 创意工坊付费链路、邀请优惠、提现、举报处理、模型价格策略和批量运营 |
+| Production | 对象存储 R2 / OSS、支付网关、任务队列、Provider 熔断、审计报表和成本监控 |
+| Creator Network | workflow 模板市场、创作者主页、作品数据分析、跨端分享和高级分发 |
 
 ---
 
@@ -271,6 +364,98 @@ The product is built around three layers: governable model supply, understandabl
 | `seeFactory/admin` | Admin console for Provider, upstream models, platform models, users, finance, moderation |
 | `seeFactory/miniapp` | Taro-based mobile / miniapp implementation |
 
+### Who It Serves
+
+| Role | Goal | What seeFactory Provides |
+|---|---|---|
+| Everyday creator | Generate images, videos, scripts, and assets quickly | Playground, Model Lab, asset library, reusable workflows |
+| AI short-drama creator | Connect script, storyboard, keyframe, and video clips | Text-to-image, image-to-video, text-to-video nodes and workflow packaging |
+| Designer / studio | Reuse stable styles and repeatable production chains | Single-file workflow export, workshop templates, multi-device control |
+| Platform admin | Govern supply, pricing, users, finance, and moderation | Admin Provider / Model / Component / Billing / Moderation tools |
+| Workflow creator | Turn a production chain into a paid creative product | Workshop publishing, open/closed licensing choice, paid workflow income |
+
+### Product Module Matrix
+
+| Module | User Side | Admin Side | Key States |
+|---|---|---|---|
+| Provider | Hidden from end users | Endpoint, API key, weight, priority, model sync | `testing`, `enabled`, `disabled`, `failed` |
+| Upstream model | Hidden from end users | Synced raw list, batch mapping, disable, raw record delete | `available`, `mapped`, `disabled` |
+| Platform model | Selected in Model Lab and workflow nodes | Capability, price, modality, schema, status | `online`, `testing`, `offline` |
+| Component node | Dragged onto the workflow canvas | Binds a platform model and input/output schema | AI-only DAG node |
+| Workflow | Create, run, import, export, publish | Inspect, archive, govern | `draft`, `published`, `archived` |
+| Playground | Persistent sessions for chat, image, video, multimodal tests | Cost and failure distribution stats | `chat`, `image`, `video`, `multimodal` |
+| Workshop | Browse, run, buy, rate, comment, report | Reports, comments, takedowns | `open`, `closed`, `reported` |
+| Wallet | Balance, recharge, withdraw, ledger, holds | Order confirmation, withdrawal, audit | hold, capture, release, partial capture |
+
+### Runtime State Model
+
+```mermaid
+stateDiagram-v2
+  [*] --> queued
+  queued --> running: worker picked
+  running --> waiting_callback: async provider job
+  waiting_callback --> running: poll / callback update
+  running --> succeeded: asset stored
+  waiting_callback --> succeeded: provider result received
+  running --> failed: runtime or provider error
+  waiting_callback --> failed: timeout or upstream failure
+  queued --> cancelled: user/admin cancel
+  running --> cancelled: cancellable task
+  succeeded --> [*]
+  failed --> [*]
+  cancelled --> [*]
+```
+
+### Deployment Topology
+
+```mermaid
+flowchart TB
+  subgraph Browser["Client"]
+    SiteApp["site\nReact + Vite"]
+    DashApp["dashboard\nReact + Vite"]
+    AdminApp["admin\nReact + Vite"]
+    MobileApp["mobile-h5 / miniapp\nReact + Taro"]
+  end
+
+  subgraph Docker["Docker deployment"]
+    NginxSite["nginx: site"]
+    NginxDash["nginx: dashboard"]
+    NginxAdmin["nginx: admin"]
+    NginxMobile["nginx: mobile"]
+    Api["api\nNode.js + Express"]
+    Mysql["mysql:8"]
+    Storage["storage volume / OSS adapter"]
+  end
+
+  SiteApp --> NginxSite
+  DashApp --> NginxDash
+  AdminApp --> NginxAdmin
+  MobileApp --> NginxMobile
+  DashApp --> Api
+  AdminApp --> Api
+  MobileApp --> Api
+  Api --> Mysql
+  Api --> Storage
+```
+
+### Design Principles
+
+- User-facing flows stay no-code: users choose modes, models, parameters, and image assets without touching provider APIs.
+- Admin flows stay selection-first: provider, upstream model, platform model, and component binding should rely on selects and batch actions.
+- Workflows stay AI-only DAGs to avoid early complexity from loops, low-level transforms, and general-purpose low-code controls.
+- Every run is traceable through task, node event, asset, wallet ledger, and provider job records.
+- Failures must be explainable: frontend toast / modal feedback plus backend `error_message` and upstream response summaries.
+- Multi-device parity matters: Dashboard and Mobile H5 / Miniapp expose the same user capabilities with different interaction density.
+
+### Roadmap
+
+| Stage | Focus |
+|---|---|
+| Alpha | Provider / Model / Component loop, real workflow execution, usable Dashboard / Admin / Mobile |
+| Beta | Paid workshop flow, invitations, coupons, withdrawals, moderation, model pricing, batch operations |
+| Production | R2 / OSS storage, payment gateways, task queue, provider circuit breaking, audit reports, cost monitoring |
+| Creator Network | Workflow template market, creator pages, product analytics, cross-device sharing, distribution tools |
+
 ---
 
 ## Русский
@@ -391,3 +576,95 @@ seeFactory делит сложную модельную инфраструкту
 | `seeFactory/dashboard` | User Dashboard, Workflow editor, Playground, Model Lab, Billing, Workshop |
 | `seeFactory/admin` | Admin console for Provider, upstream models, platform models, users, finance, moderation |
 | `seeFactory/miniapp` | Taro-based mobile / miniapp implementation |
+
+### Для кого это
+
+| Роль | Цель | Что дает seeFactory |
+|---|---|---|
+| Обычный автор | Быстро создавать изображения, видео, сценарии и материалы | Playground, Model Lab, библиотека assets, повторно используемые workflow |
+| Автор AI short-drama | Связать текст, раскадровку, keyframe и видеофрагменты в цепочку | Узлы text-to-image, image-to-video, text-to-video и упаковка workflow |
+| Дизайнер / студия | Повторять стабильный стиль и серийные production-процессы | Экспорт workflow одним файлом, шаблоны workshop, управление с разных устройств |
+| Администратор платформы | Управлять поставщиками, ценами, пользователями, финансами и модерацией | Admin для Provider / Model / Component / Billing / Moderation |
+| Создатель workflow | Превратить production-chain в платный творческий продукт | Публикация в workshop, открытый или закрытый вариант, доход от платных workflow |
+
+### Матрица модулей
+
+| Модуль | Сторона пользователя | Сторона администратора | Ключевые статусы |
+|---|---|---|---|
+| Provider | Не показывается конечному пользователю | Endpoint, API key, вес, приоритет, синхронизация моделей | `testing`, `enabled`, `disabled`, `failed` |
+| Upstream model | Не показывается конечному пользователю | Сырой список моделей, batch mapping, отключение, удаление исходных записей | `available`, `mapped`, `disabled` |
+| Platform model | Выбор в Model Lab и workflow-узлах | Capability, цена, модальность, schema, status | `online`, `testing`, `offline` |
+| Component node | Перетаскивается на workflow canvas | Привязка platform model и input/output schema | AI-only DAG node |
+| Workflow | Создание, запуск, импорт, экспорт, публикация | Просмотр, архивирование, управление | `draft`, `published`, `archived` |
+| Playground | Сессии для chat, image, video и multimodal тестов | Статистика стоимости и распределения ошибок | `chat`, `image`, `video`, `multimodal` |
+| Workshop | Просмотр, запуск, покупка, оценка, комментарии, жалобы | Обработка жалоб, комментариев и снятие с публикации | `open`, `closed`, `reported` |
+| Wallet | Баланс, пополнение, вывод, ledger, заморозки | Подтверждение заказов, вывод средств, аудит | hold, capture, release, partial capture |
+
+### Модель состояний runtime
+
+```mermaid
+stateDiagram-v2
+  [*] --> queued
+  queued --> running: worker picked
+  running --> waiting_callback: async provider job
+  waiting_callback --> running: poll / callback update
+  running --> succeeded: asset stored
+  waiting_callback --> succeeded: provider result received
+  running --> failed: runtime or provider error
+  waiting_callback --> failed: timeout or upstream failure
+  queued --> cancelled: user/admin cancel
+  running --> cancelled: cancellable task
+  succeeded --> [*]
+  failed --> [*]
+  cancelled --> [*]
+```
+
+### Топология развертывания
+
+```mermaid
+flowchart TB
+  subgraph Browser["Client"]
+    SiteApp["site\nReact + Vite"]
+    DashApp["dashboard\nReact + Vite"]
+    AdminApp["admin\nReact + Vite"]
+    MobileApp["mobile-h5 / miniapp\nReact + Taro"]
+  end
+
+  subgraph Docker["Docker deployment"]
+    NginxSite["nginx: site"]
+    NginxDash["nginx: dashboard"]
+    NginxAdmin["nginx: admin"]
+    NginxMobile["nginx: mobile"]
+    Api["api\nNode.js + Express"]
+    Mysql["mysql:8"]
+    Storage["storage volume / OSS adapter"]
+  end
+
+  SiteApp --> NginxSite
+  DashApp --> NginxDash
+  AdminApp --> NginxAdmin
+  MobileApp --> NginxMobile
+  DashApp --> Api
+  AdminApp --> Api
+  MobileApp --> Api
+  Api --> Mysql
+  Api --> Storage
+```
+
+### Принципы дизайна
+
+- Пользовательские сценарии остаются no-code: пользователь выбирает режим, модель, параметры и assets, не работая с provider API.
+- Admin-сценарии строятся вокруг выбора: provider, upstream model, platform model и component binding должны использовать selects и batch actions.
+- Workflow остается AI-only DAG, без циклов и без преждевременного усложнения low-code контролами.
+- Каждый запуск должен быть трассируемым через task, node event, asset, wallet ledger и provider job.
+- Ошибки должны быть понятны: frontend toast / modal плюс backend `error_message` и краткое описание upstream response.
+- Dashboard и Mobile H5 / Miniapp сохраняют одинаковые пользовательские возможности, но отличаются плотностью интерфейса.
+
+### Roadmap
+
+| Этап | Фокус |
+|---|---|
+| Alpha | Полный цикл Provider / Model / Component, реальный запуск workflow, рабочие Dashboard / Admin / Mobile |
+| Beta | Платный workshop, приглашения, купоны, вывод средств, модерация, цены моделей, batch operations |
+| Production | R2 / OSS storage, платежные шлюзы, очередь задач, provider circuit breaking, audit reports, cost monitoring |
+| Creator Network | Рынок workflow-шаблонов, страницы авторов, аналитика продуктов, cross-device sharing, distribution tools |
