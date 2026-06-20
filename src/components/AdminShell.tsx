@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
-import { LogOut, Menu, Search, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { ChevronDown, LogOut, Menu, Search, X } from "lucide-react";
 import logoUrl from "../assets/logo.png";
 import { navigationGroups } from "../data/navigation";
 import { logoutRemote } from "../lib/api";
@@ -58,7 +58,7 @@ export function AdminShell() {
               <div className="flex items-center gap-2">
                 <div className="relative hidden w-72 md:block">
                   <Search className="absolute left-3 top-2.5 text-admin-muted" size={16} />
-                  <Input className="pl-9" placeholder="搜索用户、订单、作品" />
+                  <Input className="pl-9" placeholder="全局搜索用户、订单、作品或任务 ID" />
                 </div>
                 <div className="hidden md:block lg:hidden">
                   <div className="text-xs text-admin-muted">当前管理员</div>
@@ -101,6 +101,35 @@ function Sidebar({
   mobile?: boolean;
   onNavigate?: () => void;
 }) {
+  const location = useLocation();
+  const activeGroupLabels = useMemo(() => (
+    navigationGroups
+      .filter((group) => group.items.some((item) => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`)))
+      .map((group) => group.label)
+  ), [location.pathname]);
+  const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set(["工作台", ...activeGroupLabels]));
+
+  useEffect(() => {
+    if (!activeGroupLabels.length) return;
+    setOpenGroups((current) => {
+      const next = new Set(current);
+      activeGroupLabels.forEach((label) => next.add(label));
+      return next;
+    });
+  }, [activeGroupLabels]);
+
+  const toggleGroup = (label: string) => {
+    setOpenGroups((current) => {
+      const next = new Set(current);
+      if (next.has(label)) {
+        next.delete(label);
+      } else {
+        next.add(label);
+      }
+      return next;
+    });
+  };
+
   return (
     <aside
       className={cn(
@@ -121,29 +150,51 @@ function Sidebar({
       <nav className="mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1" aria-label="后台功能导航">
         {navigationGroups.map((group) => (
           <section key={group.label} className="rounded-md border border-admin-line/60 bg-white/[0.025] p-1.5">
-            <div className="mb-1 flex items-center justify-between px-2 py-1">
-              <span className="text-[11px] font-medium text-admin-muted">{group.label}</span>
-              <span className="rounded border border-admin-line bg-black/20 px-1.5 py-0.5 text-[10px] leading-none text-admin-muted">
-                {group.items.length}
+            <button
+              type="button"
+              className="focus-ring flex w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left transition hover:bg-white/5"
+              aria-expanded={openGroups.has(group.label)}
+              aria-controls={`nav-group-${group.label}`}
+              onClick={() => toggleGroup(group.label)}
+            >
+              <span className="min-w-0 truncate text-[11px] font-medium text-admin-muted">{group.label}</span>
+              <span className="flex shrink-0 items-center gap-1.5">
+                <span className="rounded border border-admin-line bg-black/20 px-1.5 py-0.5 text-[10px] leading-none text-admin-muted">
+                  {group.items.length}
+                </span>
+                <ChevronDown
+                  size={14}
+                  className={cn("text-admin-muted transition-transform", !openGroups.has(group.label) && "-rotate-90")}
+                />
               </span>
-            </div>
-            <div className="space-y-1">
-              {group.items.map((item) => (
-                <NavLink
-                  key={item.path}
-                  to={item.path}
-                  onClick={onNavigate}
-                  className={({ isActive }) =>
-                    cn(
-                      "relative flex items-center gap-2 rounded-md px-3 py-2 text-sm text-admin-muted transition hover:bg-white/10 hover:text-admin-text",
-                      isActive && "bg-admin-cyan/12 text-admin-cyan before:absolute before:left-0 before:top-2 before:h-5 before:w-0.5 before:rounded-full before:bg-admin-cyan"
-                    )
-                  }
-                >
-                  <item.icon size={17} />
-                  <span className="truncate">{item.label}</span>
-                </NavLink>
-              ))}
+            </button>
+            <div
+              id={`nav-group-${group.label}`}
+              className={cn(
+                "grid transition-[grid-template-rows,opacity] duration-200",
+                openGroups.has(group.label) ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+              )}
+            >
+              <div className="overflow-hidden">
+                <div className="space-y-1 pt-1">
+                  {group.items.map((item) => (
+                    <NavLink
+                      key={item.path}
+                      to={item.path}
+                      onClick={onNavigate}
+                      className={({ isActive }) =>
+                        cn(
+                          "relative flex items-center gap-2 rounded-md px-3 py-2 text-sm text-admin-muted transition hover:bg-white/10 hover:text-admin-text",
+                          isActive && "bg-admin-cyan/12 text-admin-cyan before:absolute before:left-0 before:top-2 before:h-5 before:w-0.5 before:rounded-full before:bg-admin-cyan"
+                        )
+                      }
+                    >
+                      <item.icon size={17} />
+                      <span className="truncate">{item.label}</span>
+                    </NavLink>
+                  ))}
+                </div>
+              </div>
             </div>
           </section>
         ))}

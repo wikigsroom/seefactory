@@ -239,6 +239,216 @@ const resourceFields: Record<string, FieldConfig[]> = {
   ]
 };
 
+const resourceKeywordPlaceholders: Record<string, string> = {
+  users: "搜索昵称、邮箱、手机号或用户 ID",
+  "auth-identities": "搜索平台、平台用户 ID、应用 ID 或昵称",
+  tools: "搜索工具名称、工具 Key 或分类",
+  "tool-categories": "搜索分类名称或分类 Key",
+  "prompt-cases": "搜索案例标题、工具 Key、标签或提示词",
+  assets: "搜索素材类型、MIME、用户 ID 或 URL",
+  works: "搜索作品标题、工具 Key、用户 ID 或状态",
+  "gallery-works": "搜索广场标题、摘要、作者或作品 ID",
+  "generation-tasks": "搜索任务 ID、工具 Key、用户 ID 或模型 Key",
+  "credit-rules": "搜索点数规则 Key",
+  "credit-transactions": "搜索用户 ID、流水原因或关联订单",
+  "recharge-settings": "搜索充值配置 Key",
+  "payment-orders": "搜索订单号、用户 ID、支付渠道或状态",
+  "payment/crypto-orders": "搜索 Crypto 订单号、链、币种或用户 ID",
+  "payment/telegram-stars-orders": "搜索 Stars 订单号、用户 ID 或支付状态",
+  "payment-providers": "搜索支付渠道 Key、名称或运行端",
+  "crypto-acquiring-settings": "搜索公链、稳定币、线路 Key 或收款地址",
+  "wallet-withdrawals": "搜索提现用户、币种、地址或状态",
+  "newapi-providers": "搜索 NewAPI 渠道 Key、名称或 Provider",
+  providers: "搜索模型供应方 Key、名称、类型或 Base URL",
+  "provider-models": "搜索上游模型、内部模型 Key 或供应方",
+  models: "搜索模型 Key、展示名、供应方或能力 Key",
+  components: "搜索组件 Key、名称、分类或绑定模型",
+  "provider-jobs": "搜索 Provider 任务、上游任务 ID 或状态",
+  agents: "搜索代理用户、邀请码或状态",
+  "agent-relations": "搜索用户 ID、代理 ID 或邀请码",
+  "commission-records": "搜索代理、用户、订单或结算状态",
+  agreements: "搜索协议类型、标题或版本",
+  "app-configs": "搜索配置 Key、说明或配置值",
+  "audit-logs": "搜索管理员、资源、动作或目标 ID",
+  "export-tasks": "搜索导出资源、创建人或状态"
+};
+
+const resourceFieldPlaceholders: Record<string, Record<string, string>> = {
+  users: {
+    nickname: "填写用户在 seeFactory 内展示的昵称",
+    email: "填写用户邮箱，例如 user@example.com",
+    phone: "填写手机号或区号格式号码",
+    status: "填写 active 或 disabled",
+    creditBalance: "填写调整后的点数余额整数",
+    remark: "填写内部备注，仅后台可见"
+  },
+  "auth-identities": {
+    userId: "填写要绑定的 seeFactory 用户 ID",
+    provider: "填写登录平台，例如 wechat、telegram、google",
+    providerUserId: "填写平台返回的用户唯一 ID",
+    appId: "填写小程序 AppID 或平台应用 ID",
+    unionId: "填写平台 unionId；没有可留空",
+    nickname: "填写平台侧昵称，便于后台识别",
+    avatarUrl: "填写平台头像 URL",
+    setPrimary: "开启后设为该用户主登录身份"
+  },
+  tools: {
+    toolKey: "填写稳定工具 Key，例如 portrait 或 text_to_image",
+    name: "填写用户端展示的工具名称",
+    category: "填写工具分类 Key，例如 image、video、brand",
+    description: "填写工具用途、适合场景和输入要求",
+    icon: "填写图标 Key，例如 camera、wand、video",
+    cost: "填写默认消耗点数，例如 7",
+    fields: "用英文逗号分隔表单字段，例如 prompt, style, ratio",
+    options: "填写工具选项 JSON，例如 {\"models\":[\"sf-image-fast\"]}",
+    sort: "数字越小越靠前，例如 10"
+  },
+  "tool-categories": {
+    key: "填写分类 Key，例如 image、video、brand",
+    name: "填写用户端展示的分类名称",
+    sort: "数字越小越靠前，例如 10"
+  },
+  "prompt-cases": {
+    title: "填写案例标题，用户端会直接展示",
+    coverUrl: "填写封面图片 URL，建议使用 OSS 地址",
+    outputUrl: "填写生成结果图片或视频 URL",
+    toolKey: "填写关联工具 Key，例如 portrait",
+    category: "填写案例分类 Key",
+    prompt: "填写完整提示词，用户端案例页会完整展示",
+    params: "填写生成参数 JSON，例如 {\"ratio\":\"1:1\"}",
+    tags: "用英文逗号分隔标签，例如 人像, 电商, 海报",
+    sort: "数字越小越靠前，例如 10"
+  },
+  "app-configs": {
+    key: "填写配置 Key，例如 feature.rechargeEnabled",
+    value: "填写配置值 JSON，例如 true、\"text\" 或 {\"enabled\":true}"
+  },
+  "credit-rules": {
+    key: "填写规则 Key，例如 default",
+    value: "填写规则 JSON，例如 {\"pointRate\":7,\"newUserGrantPoints\":70}"
+  },
+  "recharge-settings": {
+    key: "填写配置 Key，例如 default",
+    value: "填写充值配置 JSON，例如 {\"pointRate\":7,\"minAmountCents\":100}"
+  },
+  agreements: {
+    type: "填写协议类型，例如 user、privacy、creation、agent",
+    title: "填写协议标题，例如 seeFactory 用户服务协议",
+    version: "填写版本号，例如 2026-06-21",
+    contentMarkdown: "填写 Markdown 正文，发布后用户端读取",
+    status: "填写 draft、published 或 archived",
+    externalUrl: "填写外部协议链接；没有可留空"
+  },
+  "payment-providers": {
+    key: "填写支付渠道 Key，例如 wechat-pay 或 crypto_bridge",
+    name: "填写后台识别名称，例如 微信支付主渠道",
+    provider: "填写渠道类型，例如 wechat、alipay、crypto_bridge",
+    clientRuntimeScope: "用英文逗号分隔运行端，例如 wechat-miniapp,h5-google",
+    sort: "数字越小优先级越高",
+    configEncrypted: "填写渠道配置 JSON；敏感值仅在保存时提交"
+  },
+  "newapi-providers": {
+    key: "填写旧 NewAPI 渠道 Key，例如 newapi-main",
+    name: "填写渠道名称，例如 主 NewAPI",
+    provider: "填写 Provider 标识，例如 newapi",
+    sort: "数字越小越优先尝试",
+    maxAttempts: "填写单渠道最大尝试次数，最多 5",
+    configEncrypted: "填写 NewAPI 旧渠道配置 JSON"
+  },
+  providers: {
+    providerKey: "填写模型供应方 Key，例如 newapi-main",
+    name: "填写供应方显示名称，例如 主 NewAPI 供应方",
+    type: "填写 newapi 或 openai-compatible",
+    endpointBaseUrl: "填写接口根地址，例如 https://api.example.com/v1",
+    apiKey: "新建时填写 API Key；编辑时留空则不覆盖",
+    status: "填写 testing、enabled、disabled 或 failed",
+    weight: "填写轮换权重，例如 100",
+    priority: "填写优先级，数字越小越优先",
+    settings: "填写补充配置 JSON，例如 {\"modelsEndpoint\":\"/v1/models\"}",
+    modelMapping: "填写兼容映射 JSON；新模型中心优先用上游模型映射"
+  },
+  "provider-models": {
+    modelKey: "填写平台内部模型 Key，例如 sf-image-fast",
+    name: "填写面向用户展示的模型名称",
+    nodeType: "填写节点类型，例如 text-to-image、image-to-video",
+    capabilityKey: "填写能力 Key，例如 image.generate",
+    modality: "填写模态，例如 image、video、text、multimodal",
+    inputModalities: "用英文逗号分隔输入模态，例如 text,image",
+    outputModalities: "用英文逗号分隔输出模态，例如 image",
+    pricePoints: "填写单次调用消耗点数，例如 7",
+    latencyMs: "填写预估延迟毫秒，例如 30000",
+    status: "填写 online、testing 或 offline",
+    schema: "填写模型参数 Schema JSON"
+  },
+  models: {
+    modelKey: "填写平台模型 Key，例如 sf-image-fast",
+    name: "填写用户端展示模型名称",
+    modality: "填写 image、video、text、audio 或 multimodal",
+    providerKey: "填写已启用供应方 Key，例如 newapi-main",
+    upstreamModelName: "填写上游真实模型名，例如 gpt-image-1",
+    capabilityKey: "填写能力 Key，例如 image.generate",
+    nodeType: "填写节点类型，例如 text-to-image",
+    inputModalities: "用英文逗号分隔输入模态，例如 text,image",
+    outputModalities: "用英文逗号分隔输出模态，例如 image",
+    pricePoints: "填写面向用户扣除点数，例如 7",
+    latencyMs: "填写预估延迟毫秒，例如 30000",
+    status: "填写 online、testing 或 offline",
+    schema: "填写用户可配置参数 Schema JSON"
+  },
+  components: {
+    componentKey: "填写组件 Key，例如 prompt_input",
+    label: "填写后台和用户端展示名称",
+    category: "填写组件分类，例如 input、output、control",
+    description: "填写组件用途和展示规则",
+    modelKey: "填写绑定模型 Key，例如 sf-image-fast",
+    inputSchema: "填写输入字段 Schema JSON",
+    outputSchema: "填写输出结构 Schema JSON",
+    uiSchema: "填写前端渲染 UI Schema JSON"
+  },
+  "crypto-acquiring-settings": {
+    key: "填写线路 Key，例如 usdt-trc20-main",
+    chainName: "填写公链名称，例如 TRON、Base、TON",
+    token: "填写稳定币，例如 USDT 或 USDC",
+    payCurrency: "填写 Bridge 币种，例如 USDTTRC",
+    priority: "数字越小越优先展示",
+    sort: "数字越小越靠前",
+    remark: "填写线路用途、限额或维护说明"
+  },
+  agents: {
+    userId: "填写代理绑定的 seeFactory 用户 ID",
+    inviteCode: "填写唯一邀请码，例如 SF2026",
+    level: "填写代理等级数字，例如 1",
+    status: "填写 active 或 disabled",
+    commissionRate: "填写一级佣金比例，例如 0.1",
+    secondCommissionRate: "填写二级佣金比例，例如 0.03"
+  },
+  "agent-relations": {
+    userId: "填写被邀请用户 ID",
+    agentId: "填写代理身份 ID",
+    inviteCode: "填写触发归因的邀请码",
+    status: "填写 active 或 disabled"
+  },
+  "gallery-works": {
+    galleryTitle: "填写广场展示标题",
+    gallerySummary: "填写广场卡片摘要，说明作品亮点",
+    gallerySort: "数字越小越靠前"
+  }
+};
+
+function keywordPlaceholder(resource: string) {
+  return resourceKeywordPlaceholders[resource] || `搜索${resourceTitles[resource] || "当前资源"}的名称、ID 或状态`;
+}
+
+function fieldPlaceholder(resource: string, field: FieldConfig) {
+  const explicit = resourceFieldPlaceholders[resource]?.[field.key] || field.placeholder;
+  if (explicit) return explicit;
+  if (field.type === "json") return `填写${field.label} JSON，例如 {}`;
+  if (field.type === "array") return `用英文逗号分隔多个${field.label}`;
+  if (field.type === "number") return `填写${field.label}数字`;
+  if (field.type === "textarea") return `填写${field.label}说明`;
+  return `填写${field.label}`;
+}
+
 const statusOptions: Record<string, Array<{ label: string; value: string }>> = {
   users: [
     { label: "启用", value: "active" },
@@ -742,8 +952,8 @@ export function ResourcePage({
           <option value="false">停用</option>
         </select>
       ) : null}
-      <Input className="lg:w-36" type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} />
-      <Input className="lg:w-36" type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} />
+      <Input className="lg:w-36" type="date" aria-label="开始日期" title="按创建时间筛选：开始日期" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} />
+      <Input className="lg:w-36" type="date" aria-label="结束日期" title="按创建时间筛选：结束日期" value={dateTo} onChange={(event) => setDateTo(event.target.value)} />
       <Button
         variant={includeDeleted ? "secondary" : "ghost"}
         size="sm"
@@ -982,14 +1192,14 @@ export function ResourcePage({
         </div>
         <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center lg:justify-end">
           <div className="flex gap-2 lg:hidden">
-            <Input className="min-w-0 flex-1" placeholder="输入关键词筛选" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
+            <Input className="min-w-0 flex-1" placeholder={keywordPlaceholder(resource)} value={keyword} onChange={(event) => setKeyword(event.target.value)} />
             <Button variant="secondary" size="sm" onClick={() => setFiltersOpen(true)}>
               <SlidersHorizontal size={15} />
               筛选{activeFilterCount ? ` ${activeFilterCount}` : ""}
             </Button>
           </div>
           <div className="hidden flex-wrap items-center justify-end gap-2 lg:flex">
-            <Input className="lg:w-64" placeholder="输入关键词筛选" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
+            <Input className="lg:w-64" placeholder={keywordPlaceholder(resource)} value={keyword} onChange={(event) => setKeyword(event.target.value)} />
             {renderFilterControls()}
           </div>
         </div>
@@ -1387,6 +1597,7 @@ export function ResourcePage({
       {formOpen ? (
         <ResourceFormModal
           title={`${editingRow ? "编辑" : "新建"}${resourceTitles[resource] || resource}`}
+          resource={resource}
           fields={fields}
           row={editingRow}
           saving={saving}
@@ -1536,7 +1747,7 @@ function CreditAdjustModal({
             <span className="text-sm text-admin-muted">流水原因</span>
             <Input
               value={reason}
-              placeholder="admin_adjust"
+              placeholder="填写流水原因，例如 人工补点、异常扣回、活动赠送"
               onChange={(event) => setReason(event.target.value)}
             />
           </label>
@@ -1606,6 +1817,7 @@ function WalletWithdrawalActionModal({
             <textarea
               className="focus-ring min-h-24 w-full rounded-md border border-admin-line bg-black/20 px-3 py-2 text-sm text-admin-text placeholder:text-admin-muted"
               value={adminNote}
+              placeholder="填写内部处理备注，例如 打款渠道、核对人或异常说明"
               onChange={(event) => setAdminNote(event.target.value)}
             />
           </label>
@@ -1668,11 +1880,11 @@ function AgentRelationRebindModal({
           </div>
           <label className="space-y-2">
             <span className="text-sm text-admin-muted">新代理 ID</span>
-            <Input value={agentId} placeholder="填写 AgentProfile ID" onChange={(event) => setAgentId(event.target.value)} />
+            <Input value={agentId} placeholder="填写新的代理身份 ID，可从代理列表复制" onChange={(event) => setAgentId(event.target.value)} />
           </label>
           <label className="space-y-2">
             <span className="text-sm text-admin-muted">邀请码</span>
-            <Input value={inviteCode} placeholder="留空则使用代理身份的邀请码" onChange={(event) => setInviteCode(event.target.value)} />
+            <Input value={inviteCode} placeholder="可选：填写本次归因邀请码，留空使用代理默认邀请码" onChange={(event) => setInviteCode(event.target.value)} />
           </label>
           {error ? <div className="rounded-md border border-admin-rose/30 bg-admin-rose/10 p-3 text-sm text-admin-rose">{error}</div> : null}
         </div>
@@ -1688,6 +1900,7 @@ function AgentRelationRebindModal({
 
 function ResourceFormModal({
   title,
+  resource,
   fields,
   row,
   saving,
@@ -1697,6 +1910,7 @@ function ResourceFormModal({
   onSave
 }: {
   title: string;
+  resource: string;
   fields: FieldConfig[];
   row: Row | null;
   saving?: boolean;
@@ -1815,49 +2029,52 @@ function ResourceFormModal({
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
-          {fields.map((field) => (
-            <label key={field.key} className={field.type === "textarea" || field.type === "json" ? "sm:col-span-2" : ""}>
-              <span className="mb-1 flex items-center justify-between gap-2 text-xs text-admin-muted">
-                <span>{field.label}</span>
-                {field.type === "json" ? (
-                  <button
-                    type="button"
-                    className="focus-ring rounded px-2 py-1 text-admin-cyan transition hover:bg-white/10"
-                    onClick={() => formatJson(field.key)}
-                  >
-                    格式化 JSON
-                  </button>
-                ) : null}
-              </span>
-              {field.type === "boolean" ? (
-                <span className="flex h-10 items-center gap-2 rounded-md border border-admin-line bg-black/20 px-3 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(form[field.key])}
-                    onChange={(event) => update(field.key, event.target.checked)}
-                  />
-                  启用
+          {fields.map((field) => {
+            const placeholder = fieldPlaceholder(resource, field);
+            return (
+              <label key={field.key} className={field.type === "textarea" || field.type === "json" ? "sm:col-span-2" : ""}>
+                <span className="mb-1 flex items-center justify-between gap-2 text-xs text-admin-muted">
+                  <span>{field.label}</span>
+                  {field.type === "json" ? (
+                    <button
+                      type="button"
+                      className="focus-ring rounded px-2 py-1 text-admin-cyan transition hover:bg-white/10"
+                      onClick={() => formatJson(field.key)}
+                    >
+                      格式化 JSON
+                    </button>
+                  ) : null}
                 </span>
-              ) : field.type === "textarea" || field.type === "json" ? (
-                <textarea
-                  className="focus-ring min-h-32 w-full rounded-md border border-admin-line bg-black/20 px-3 py-2 text-sm text-admin-text placeholder:text-admin-muted"
-                  value={String(form[field.key] || "")}
-                  placeholder={field.placeholder}
-                  onChange={(event) => update(field.key, event.target.value)}
-                />
-              ) : (
-                <Input
-                  type={field.type === "number" ? "number" : "text"}
-                  value={String(form[field.key] || "")}
-                  placeholder={field.placeholder}
-                  onChange={(event) => update(field.key, event.target.value)}
-                />
-              )}
-              {fieldError(field.key) ? (
-                <span className="mt-1 block text-xs text-admin-rose">{fieldError(field.key)}</span>
-              ) : null}
-            </label>
-          ))}
+                {field.type === "boolean" ? (
+                  <span className="flex h-10 items-center gap-2 rounded-md border border-admin-line bg-black/20 px-3 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form[field.key])}
+                      onChange={(event) => update(field.key, event.target.checked)}
+                    />
+                    启用
+                  </span>
+                ) : field.type === "textarea" || field.type === "json" ? (
+                  <textarea
+                    className="focus-ring min-h-32 w-full rounded-md border border-admin-line bg-black/20 px-3 py-2 text-sm text-admin-text placeholder:text-admin-muted"
+                    value={String(form[field.key] || "")}
+                    placeholder={placeholder}
+                    onChange={(event) => update(field.key, event.target.value)}
+                  />
+                ) : (
+                  <Input
+                    type={field.type === "number" ? "number" : "text"}
+                    value={String(form[field.key] || "")}
+                    placeholder={placeholder}
+                    onChange={(event) => update(field.key, event.target.value)}
+                  />
+                )}
+                {fieldError(field.key) ? (
+                  <span className="mt-1 block text-xs text-admin-rose">{fieldError(field.key)}</span>
+                ) : null}
+              </label>
+            );
+          })}
         </div>
 
         {error ? (

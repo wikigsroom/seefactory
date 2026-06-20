@@ -58,11 +58,11 @@ export function LoginPage() {
           <form className="space-y-4" onSubmit={submit}>
             <label className="block space-y-2">
               <span className="text-sm text-admin-muted">账号</span>
-              <Input value={account} onChange={(event) => setAccount(event.target.value)} autoComplete="username" />
+              <Input value={account} placeholder="请输入管理员账号，例如 admin@seefactory.ai" onChange={(event) => setAccount(event.target.value)} autoComplete="username" />
             </label>
             <label className="block space-y-2">
               <span className="text-sm text-admin-muted">密码</span>
-              <Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" />
+              <Input type="password" value={password} placeholder="请输入管理员密码" onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" />
             </label>
             {error && <div className="rounded-md border border-admin-rose/30 bg-admin-rose/10 p-3 text-sm text-admin-rose">{error}</div>}
             <Button className="w-full" type="submit" disabled={loading}>

@@ -489,15 +489,15 @@ export function SettingsPage() {
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-2">
                 <span className="text-sm text-admin-muted">账号</span>
-                <Input value={form.account} onChange={(event) => setForm({ ...form, account: event.target.value })} />
+                <Input value={form.account} placeholder="填写管理员登录账号，例如 ops@seefactory.ai" onChange={(event) => setForm({ ...form, account: event.target.value })} />
               </label>
               <label className="space-y-2">
                 <span className="text-sm text-admin-muted">昵称</span>
-                <Input value={form.nickname} onChange={(event) => setForm({ ...form, nickname: event.target.value })} />
+                <Input value={form.nickname} placeholder="填写后台显示昵称，例如 运营管理员" onChange={(event) => setForm({ ...form, nickname: event.target.value })} />
               </label>
               <label className="space-y-2">
                 <span className="text-sm text-admin-muted">邮箱</span>
-                <Input value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} />
+                <Input value={form.email} placeholder="可选：填写联系邮箱，例如 ops@seefactory.ai" onChange={(event) => setForm({ ...form, email: event.target.value })} />
               </label>
               <label className="space-y-2">
                 <span className="text-sm text-admin-muted">状态</span>
@@ -515,7 +515,7 @@ export function SettingsPage() {
                 <Input
                   type="password"
                   value={form.password}
-                  placeholder={editing ? "留空则不修改" : "至少 8 位"}
+                  placeholder={editing ? "留空则保留当前密码" : "设置至少 8 位的登录密码"}
                   onChange={(event) => setForm({ ...form, password: event.target.value })}
                 />
               </label>

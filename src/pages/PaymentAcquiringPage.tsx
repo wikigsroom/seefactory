@@ -192,7 +192,7 @@ export function PaymentAcquiringPage() {
 
           <label className="space-y-2">
             <span className="text-sm text-admin-muted">Bridge 币种代码</span>
-            <Input value={form.bridgeCurrency} readOnly aria-readonly="true" className="cursor-not-allowed text-admin-muted" />
+            <Input value={form.bridgeCurrency} placeholder="选择入账链和代币后自动生成" readOnly aria-readonly="true" className="cursor-not-allowed text-admin-muted" />
           </label>
 
           <label className="space-y-2">
@@ -211,7 +211,7 @@ export function PaymentAcquiringPage() {
 
           <label className="space-y-2 lg:col-span-2">
             <span className="text-sm text-admin-muted">平台最终收款地址</span>
-            <Input value={form.receiveAddress} placeholder="填写平台最终收款地址" onChange={(event) => setForm((current) => ({ ...current, receiveAddress: event.target.value }))} />
+            <Input value={form.receiveAddress} placeholder="填写平台最终收款地址，例如 TRON USDT 收款地址" onChange={(event) => setForm((current) => ({ ...current, receiveAddress: event.target.value }))} />
           </label>
 
           <label className="space-y-2 lg:col-span-2">
@@ -219,6 +219,7 @@ export function PaymentAcquiringPage() {
             <textarea
               className="focus-ring min-h-24 w-full rounded-md border border-admin-line bg-black/20 px-3 py-2 text-sm text-admin-text placeholder:text-admin-muted"
               value={form.remark}
+              placeholder="填写内部备注，例如 主收单线路、备用线路、限额或维护说明"
               onChange={(event) => setForm((current) => ({ ...current, remark: event.target.value }))}
             />
           </label>

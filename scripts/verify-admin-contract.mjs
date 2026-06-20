@@ -32,10 +32,12 @@ const dataTableSource = readSource("src/components/DataTable.tsx");
 const navigationSource = readSource("src/data/navigation.ts");
 const authStoreSource = readSource("src/lib/authStore.ts");
 const apiSource = readSource("src/lib/api.ts");
+const loginSource = readSource("src/pages/LoginPage.tsx");
 const resourcePageSource = readSource("src/pages/ResourcePage.tsx");
 const paymentAcquiringSource = readSource("src/pages/PaymentAcquiringPage.tsx");
 const appConfigSource = readSource("src/pages/AppConfigPage.tsx");
 const dashboardSource = readSource("src/pages/DashboardPage.tsx");
+const settingsSource = readSource("src/pages/SettingsPage.tsx");
 
 assertIncludesAll(packageSource, "package.json stack contract", [
   "\"react\"",
@@ -117,6 +119,10 @@ assertIncludesAll(shellSource, "AdminShell layout contract", [
   "role=\"dialog\"",
   "aria-modal=\"true\"",
   "navigationGroups.map",
+  "openGroups",
+  "toggleGroup",
+  "aria-expanded={openGroups.has(group.label)}",
+  "ChevronDown",
   "NavLink",
   "BrandLockup",
   "logoUrl",
@@ -199,6 +205,21 @@ assertIncludesAll(resourcePageSource, "ResourcePage list workflow contract", [
   "fieldErrors"
 ]);
 
+assertIncludesAll(resourcePageSource, "ResourcePage placeholder contract", [
+  "resourceKeywordPlaceholders",
+  "resourceFieldPlaceholders",
+  "function keywordPlaceholder",
+  "function fieldPlaceholder",
+  "keywordPlaceholder(resource)",
+  "placeholder={placeholder}",
+  "填写模型供应方 Key",
+  "填写平台内部模型 Key",
+  "填写工具用途、适合场景和输入要求",
+  "填写内部处理备注，例如 打款渠道、核对人或异常说明",
+  "aria-label=\"开始日期\"",
+  "aria-label=\"结束日期\""
+]);
+
 assertIncludesAll(resourcePageSource, "ResourcePage operational contract", [
   "const noCreateResources = new Set",
   "\"gallery-works\"",
@@ -247,7 +268,22 @@ assertIncludesAll(paymentAcquiringSource, "Payment acquiring contract", [
   "/payment/acquiring-setting",
   "PageLoading",
   "ErrorState",
-  "InlineNotice"
+  "InlineNotice",
+  "placeholder=\"选择入账链和代币后自动生成\"",
+  "placeholder=\"填写平台最终收款地址，例如 TRON USDT 收款地址\"",
+  "placeholder=\"填写内部备注，例如 主收单线路、备用线路、限额或维护说明\""
+]);
+
+assertIncludesAll(loginSource, "Login placeholder contract", [
+  "placeholder=\"请输入管理员账号，例如 admin@seefactory.ai\"",
+  "placeholder=\"请输入管理员密码\""
+]);
+
+assertIncludesAll(settingsSource, "Settings admin placeholder contract", [
+  "placeholder=\"填写管理员登录账号，例如 ops@seefactory.ai\"",
+  "placeholder=\"填写后台显示昵称，例如 运营管理员\"",
+  "placeholder=\"可选：填写联系邮箱，例如 ops@seefactory.ai\"",
+  "placeholder={editing ? \"留空则保留当前密码\" : \"设置至少 8 位的登录密码\"}"
 ]);
 
 assertIncludesAll(appConfigSource, "bootstrap config contract", [
@@ -354,6 +390,7 @@ console.log(JSON.stringify({
     "protected admin routing",
     "full left navigation resource coverage",
     "desktop sidebar and mobile drawer",
+    "collapsible grouped sidebar",
     "logo and localStorage admin auth",
     "token refresh and export download API helpers",
     "table selection, sorting, pagination and mobile cards",
@@ -361,6 +398,7 @@ console.log(JSON.stringify({
     "filtered/selected/all CSV export actions",
     "batch soft delete and restore actions",
     "generic create/edit/detail form workflow",
+    "admin placeholder guidance coverage",
     "gallery works dedicated action UI and no generic create/delete",
     "payment provider and NewAPI test actions",
     "payment order manual status actions",
