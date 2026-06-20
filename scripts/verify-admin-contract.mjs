@@ -212,12 +212,28 @@ assertIncludesAll(resourcePageSource, "ResourcePage placeholder contract", [
   "function fieldPlaceholder",
   "keywordPlaceholder(resource)",
   "placeholder={placeholder}",
-  "填写模型供应方 Key",
-  "填写平台内部模型 Key",
-  "填写工具用途、适合场景和输入要求",
-  "填写内部处理备注，例如 打款渠道、核对人或异常说明",
+  "填写唯一供应方标识，例如 newapi-main",
+  "填写参考仓库价格字段，单位为分，例如 700",
+  "填写结构配置 JSON，需包含 protocol、nodeType、capabilityKey 和 upstreamModelName",
   "aria-label=\"开始日期\"",
   "aria-label=\"结束日期\""
+]);
+
+assertIncludesAll(resourcePageSource, "Model provider workflow contract", [
+  "const modelAccessResources = new Set",
+  "function ModelAccessPanel",
+  "模型接入流程",
+  "新增 provider 后先测试连接，再同步上游模型",
+  "to={`/${step.resource}`}",
+  "{ key: \"providerKey\", label: \"供应方标识\" }",
+  "{ key: \"endpointBaseUrl\", label: \"接口地址\" }",
+  "{ key: \"priceCents\", label: \"价格（分）\", type: \"number\" }",
+  "{ key: \"provider\", label: \"供应方\" }",
+  "function providerModelFormValue",
+  "protocol: \"QuantumNous/new-api-compatible\"",
+  "status: row.status === \"disabled\" ? \"disabled\" : \"mapped\"",
+  "const mappingKeys = [\"modelKey\", \"name\", \"nodeType\", \"capabilityKey\", \"modality\", \"priceCents\", \"latencyMs\", \"schema\"]",
+  "cleaned.status = \"online\""
 ]);
 
 assertIncludesAll(resourcePageSource, "ResourcePage operational contract", [
@@ -399,6 +415,7 @@ console.log(JSON.stringify({
     "batch soft delete and restore actions",
     "generic create/edit/detail form workflow",
     "admin placeholder guidance coverage",
+    "model provider workflow contract",
     "gallery works dedicated action UI and no generic create/delete",
     "payment provider and NewAPI test actions",
     "payment order manual status actions",

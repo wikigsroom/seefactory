@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Activity, CheckCircle2, Coins, Download, Eye, KeyRound, Pencil, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Trash2, Undo2, X, XCircle } from "lucide-react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, downloadExportTask, type AdminApiError, type ExportTask, type Paged } from "../lib/api";
 import { formatDate } from "../lib/utils";
@@ -157,44 +157,39 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "configEncrypted", label: "配置 JSON", type: "json" }
   ],
   providers: [
-    { key: "providerKey", label: "供应方 Key" },
+    { key: "providerKey", label: "供应方标识" },
     { key: "name", label: "名称" },
-    { key: "type", label: "类型" },
-    { key: "endpointBaseUrl", label: "Base URL" },
-    { key: "apiKey", label: "API Key", placeholder: "编辑时留空则不覆盖" },
+    { key: "endpointBaseUrl", label: "接口地址" },
+    { key: "apiKey", label: "接口密钥", placeholder: "编辑时留空则不修改" },
     { key: "status", label: "状态" },
     { key: "weight", label: "权重", type: "number" },
     { key: "priority", label: "优先级", type: "number" },
-    { key: "settings", label: "额外设置 JSON", type: "json", placeholder: "{\"modelsEndpoint\":\"/v1/models\"}" },
+    { key: "settings", label: "高级设置 JSON", type: "json", placeholder: "{\"modelsEndpoint\":\"/v1/models\"}" },
     { key: "modelMapping", label: "模型映射 JSON", type: "json" }
   ],
   "provider-models": [
-    { key: "modelKey", label: "内部模型 Key" },
-    { key: "name", label: "展示名称" },
-    { key: "nodeType", label: "节点类型" },
-    { key: "capabilityKey", label: "能力 Key" },
-    { key: "modality", label: "模态" },
-    { key: "inputModalities", label: "输入模态", type: "array", placeholder: "text,image" },
-    { key: "outputModalities", label: "输出模态", type: "array", placeholder: "image" },
-    { key: "pricePoints", label: "消耗点数", type: "number" },
-    { key: "latencyMs", label: "预估延迟毫秒", type: "number" },
-    { key: "status", label: "映射后状态" },
-    { key: "schema", label: "模型参数 Schema", type: "json" }
+    { key: "status", label: "上游状态" },
+    { key: "modelKey", label: "模型标识" },
+    { key: "name", label: "模型名称" },
+    { key: "nodeType", label: "基础节点类型" },
+    { key: "capabilityKey", label: "能力标识" },
+    { key: "modality", label: "输出模态" },
+    { key: "priceCents", label: "价格（分）", type: "number" },
+    { key: "latencyMs", label: "延迟估计（ms）", type: "number" },
+    { key: "schema", label: "结构配置 JSON", type: "json" }
   ],
   models: [
-    { key: "modelKey", label: "模型 Key" },
-    { key: "name", label: "展示名称" },
-    { key: "modality", label: "模态" },
-    { key: "providerKey", label: "供应方 Key" },
-    { key: "upstreamModelName", label: "上游模型名" },
-    { key: "capabilityKey", label: "能力 Key" },
-    { key: "nodeType", label: "节点类型" },
-    { key: "inputModalities", label: "输入模态", type: "array" },
-    { key: "outputModalities", label: "输出模态", type: "array" },
-    { key: "pricePoints", label: "消耗点数", type: "number" },
-    { key: "latencyMs", label: "预估延迟毫秒", type: "number" },
+    { key: "modelKey", label: "模型标识" },
+    { key: "name", label: "模型名称" },
+    { key: "modality", label: "输出模态" },
+    { key: "provider", label: "供应方" },
+    { key: "upstreamModelName", label: "上游模型" },
+    { key: "capabilityKey", label: "能力标识" },
+    { key: "nodeType", label: "基础节点类型" },
+    { key: "priceCents", label: "价格（分）", type: "number" },
+    { key: "latencyMs", label: "延迟估计（ms）", type: "number" },
     { key: "status", label: "状态" },
-    { key: "schema", label: "参数 Schema", type: "json" }
+    { key: "schema", label: "结构配置 JSON", type: "json" }
   ],
   components: [
     { key: "componentKey", label: "组件 Key" },
@@ -435,6 +430,50 @@ const resourceFieldPlaceholders: Record<string, Record<string, string>> = {
   }
 };
 
+Object.assign(resourceKeywordPlaceholders, {
+  providers: "搜索供应方标识、名称、接口地址或失败原因",
+  "provider-models": "搜索供应方、上游模型、映射后的平台模型或状态",
+  models: "搜索模型标识、模型名称、供应方、上游模型或能力标识"
+});
+
+Object.assign(resourceFieldPlaceholders, {
+  providers: {
+    providerKey: "填写唯一供应方标识，例如 newapi-main",
+    name: "填写后台显示名称，例如 主 NewAPI 供应方",
+    endpointBaseUrl: "填写兼容 QuantumNous/new-api 的接口地址，例如 https://api.example.com",
+    apiKey: "新建时填写接口密钥；编辑时留空则不修改",
+    status: "填写 testing、enabled、disabled 或 failed",
+    weight: "填写轮换权重，参考仓库默认 1",
+    priority: "填写优先级，数字越小越优先，参考仓库默认 100",
+    settings: "填写高级设置 JSON，例如 {\"modelsEndpoint\":\"/v1/models\",\"timeoutMs\":30000}",
+    modelMapping: "填写兼容映射 JSON；常规情况下可保持为空对象"
+  },
+  "provider-models": {
+    status: "填写 available、mapped 或 disabled；填写模型字段时会自动映射为平台模型",
+    modelKey: "填写平台模型标识，例如 newapi-main.gpt-image",
+    name: "填写模型展示名称；默认使用上游模型名",
+    nodeType: "填写 text_to_text、image_to_text、text_to_image、text_to_video 或 image_to_video",
+    capabilityKey: "填写能力标识，例如 image.generate、video.generate 或 text.dialogue",
+    modality: "填写 image、video、audio、text 或 utility",
+    priceCents: "填写参考仓库价格字段，单位为分，例如 700",
+    latencyMs: "填写预估延迟毫秒数，例如 30000",
+    schema: "填写结构配置 JSON，需包含 protocol、nodeType、capabilityKey 和 upstreamModelName"
+  },
+  models: {
+    modelKey: "填写平台模型标识，例如 newapi-main.gpt-image",
+    name: "填写模型展示名称，例如 图像生成 Pro",
+    modality: "填写 image、video、audio、text 或 utility",
+    provider: "填写供应方标识，例如 newapi-main",
+    upstreamModelName: "填写上游真实模型名，例如 gpt-image-1",
+    capabilityKey: "填写能力标识，例如 image.generate",
+    nodeType: "填写基础节点类型，例如 text_to_image",
+    priceCents: "填写参考仓库价格字段，单位为分，例如 700",
+    latencyMs: "填写预估延迟毫秒数，例如 30000",
+    status: "填写 online、testing 或 offline",
+    schema: "填写结构配置 JSON，例如 {\"protocol\":\"QuantumNous/new-api-compatible\",\"nodeType\":\"text_to_image\"}"
+  }
+});
+
 function keywordPlaceholder(resource: string) {
   return resourceKeywordPlaceholders[resource] || `搜索${resourceTitles[resource] || "当前资源"}的名称、ID 或状态`;
 }
@@ -582,17 +621,222 @@ function hasMeaningfulValue(value: unknown) {
   return true;
 }
 
+const nodeTypeDefaults: Record<string, { capabilityKey: string; modality: string; inputModalities: string[]; outputModalities: string[] }> = {
+  text_to_text: { capabilityKey: "text.dialogue", modality: "text", inputModalities: ["text"], outputModalities: ["text"] },
+  image_to_text: { capabilityKey: "vision.describe", modality: "text", inputModalities: ["image", "text"], outputModalities: ["text"] },
+  text_to_image: { capabilityKey: "image.generate", modality: "image", inputModalities: ["text"], outputModalities: ["image"] },
+  text_to_video: { capabilityKey: "video.generate", modality: "video", inputModalities: ["text"], outputModalities: ["video"] },
+  image_to_video: { capabilityKey: "video.image.animate", modality: "video", inputModalities: ["image", "text"], outputModalities: ["video"] }
+};
+
+function objectValue(value: unknown) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function parseObjectValue(value: unknown) {
+  if (typeof value === "string") {
+    try {
+      return objectValue(JSON.parse(value));
+    } catch {
+      return {};
+    }
+  }
+  return objectValue(value);
+}
+
+function firstText(row: Row, keys: string[]) {
+  for (const key of keys) {
+    const value = row[key];
+    if (value !== undefined && value !== null && String(value).trim()) return String(value).trim();
+  }
+  return "";
+}
+
+function safeModelKey(value: string) {
+  return value.replace(/[^a-z0-9._-]/gi, "-").slice(0, 120);
+}
+
+function inferProviderModelNodeType(row: Row) {
+  const raw = parseObjectValue(row.raw || row.raw_json);
+  const text = [
+    firstText(row, ["upstreamModelName", "upstream_model_name"]),
+    raw.id,
+    raw.name,
+    raw.model,
+    raw.object,
+    raw.capability,
+    JSON.stringify(raw.capabilities || raw.modalities || raw.output_modalities || "")
+  ].filter(Boolean).join(" ").toLowerCase();
+  const hasVideo = /video|sora|veo|kling|wan|seedance|hailuo|runway|luma/.test(text);
+  const hasImage = /image|img|vision|vl|multimodal|flux|sdxl|stable|dall|midjourney|mj/.test(text);
+  if (hasVideo && hasImage) return "image_to_video";
+  if (hasVideo) return "text_to_video";
+  if (/vision|vl|multimodal|image[-_ ]?to[-_ ]?text|describe/.test(text)) return "image_to_text";
+  if (/chat|text|gpt|llm|claude|gemini|qwen|deepseek/.test(text)) return "text_to_text";
+  return "text_to_image";
+}
+
+function providerModelFormValue(row: Row, field: FieldConfig) {
+  const providerKey = firstText(row, ["providerKey", "provider_key"]);
+  const upstreamModelName = firstText(row, ["upstreamModelName", "upstream_model_name"]);
+  const mappedSchema = parseObjectValue(row.mappedSchemaJson || row.mapped_schema_json || row.schema);
+  const nodeType = String(mappedSchema.nodeType || inferProviderModelNodeType(row));
+  const defaults = nodeTypeDefaults[nodeType] || nodeTypeDefaults.text_to_image;
+  const schema = {
+    protocol: "QuantumNous/new-api-compatible",
+    upstreamModelName,
+    capabilityKey: defaults.capabilityKey,
+    inputModalities: defaults.inputModalities,
+    outputModalities: defaults.outputModalities,
+    ...mappedSchema,
+    nodeType
+  };
+  const values: Record<string, unknown> = {
+    status: row.status === "disabled" ? "disabled" : "mapped",
+    modelKey: firstText(row, ["mappedModelKey", "mapped_model_key"]) || safeModelKey(`${providerKey}.${upstreamModelName}`),
+    name: firstText(row, ["mappedName", "mapped_name"]) || upstreamModelName,
+    nodeType,
+    capabilityKey: schema.capabilityKey || defaults.capabilityKey,
+    modality: firstText(row, ["mappedModality", "mapped_modality"]) || defaults.modality,
+    priceCents: row.mappedPriceCents ?? row.mapped_price_cents ?? row.priceCents ?? row.pricePoints ?? 0,
+    latencyMs: row.mappedLatencyMs ?? row.mapped_latency_ms ?? row.latencyMs ?? 1000,
+    schema
+  };
+  return values[field.key];
+}
+
+function modelFormValue(row: Row, field: FieldConfig) {
+  if (field.key === "provider") return row.provider ?? row.providerKey ?? "";
+  if (field.key === "priceCents") return row.priceCents ?? row.pricePoints ?? 0;
+  return row[field.key];
+}
+
+function initialFormValue(resource: string, row: Row | null, field: FieldConfig) {
+  if (!row) {
+    if (resource === "providers") {
+      const defaults: Record<string, unknown> = {
+        status: "testing",
+        weight: 1,
+        priority: 100,
+        settings: { modelsEndpoint: "/v1/models" },
+        modelMapping: {}
+      };
+      return defaults[field.key];
+    }
+    if (resource === "models") {
+      const defaults: Record<string, unknown> = {
+        modality: "image",
+        nodeType: "text_to_image",
+        capabilityKey: "image.generate",
+        priceCents: 0,
+        latencyMs: 1000,
+        status: "testing",
+        schema: {
+          protocol: "QuantumNous/new-api-compatible",
+          nodeType: "text_to_image",
+          capabilityKey: "image.generate",
+          inputModalities: ["text"],
+          outputModalities: ["image"]
+        }
+      };
+      return defaults[field.key];
+    }
+    return undefined;
+  }
+  if (resource === "provider-models") return providerModelFormValue(row, field);
+  if (resource === "models") return modelFormValue(row, field);
+  return row[field.key];
+}
+
 function normalizeResourcePayload(resource: string, payload: Row) {
+  if (resource === "models") {
+    const provider = payload.provider ?? payload.providerKey;
+    const priceCents = payload.priceCents ?? payload.pricePoints;
+    return {
+      ...payload,
+      ...(provider ? { provider, providerKey: provider } : {}),
+      ...(priceCents !== undefined ? { priceCents, pricePoints: priceCents } : {})
+    };
+  }
   if (resource !== "provider-models") return payload;
   const cleaned = Object.fromEntries(
     Object.entries(payload).filter(([, value]) => hasMeaningfulValue(value))
   ) as Row;
-  const mappingKeys = ["modelKey", "name", "nodeType", "capabilityKey", "modality", "pricePoints", "latencyMs", "schema", "inputModalities", "outputModalities"];
+  const mappingKeys = ["modelKey", "name", "nodeType", "capabilityKey", "modality", "priceCents", "latencyMs", "schema"];
   const shouldMap = mappingKeys.some((key) => hasMeaningfulValue(cleaned[key]));
   if (shouldMap && !["online", "testing", "offline"].includes(String(cleaned.status || ""))) {
-    cleaned.status = "testing";
+    cleaned.status = "online";
   }
   return cleaned;
+}
+
+const modelAccessResources = new Set(["providers", "provider-models", "models", "components"]);
+
+const modelAccessSteps = [
+  {
+    resource: "providers",
+    title: "接入供应方",
+    body: "填写供应方标识、接口地址、接口密钥、权重、优先级和高级设置。",
+    action: "管理供应方"
+  },
+  {
+    resource: "provider-models",
+    title: "同步上游模型",
+    body: "从供应方拉取原始模型清单，并确认可用、已映射或禁用状态。",
+    action: "查看上游模型"
+  },
+  {
+    resource: "models",
+    title: "映射平台模型",
+    body: "把上游模型映射为平台模型，配置节点类型、能力标识、价格和状态。",
+    action: "管理平台模型"
+  },
+  {
+    resource: "components",
+    title: "开放节点组件",
+    body: "把平台模型能力绑定到组件，供工具、工作流和用户侧生成入口使用。",
+    action: "管理组件"
+  }
+];
+
+function ModelAccessPanel({ activeResource }: { activeResource: string }) {
+  if (!modelAccessResources.has(activeResource)) return null;
+  return (
+    <section className="rounded-lg border border-admin-line bg-admin-panel2/80 p-4 shadow-glow">
+      <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
+        <div>
+          <p className="text-xs uppercase tracking-[0.18em] text-admin-cyan">Model access</p>
+          <h2 className="mt-1 text-lg font-semibold text-admin-text">模型接入流程</h2>
+          <p className="mt-1 max-w-3xl text-sm text-admin-muted">
+            对标参考仓库的接入链路：新增 provider 后先测试连接，再同步上游模型，最后映射为面向用户的模型能力。
+          </p>
+        </div>
+      </div>
+      <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        {modelAccessSteps.map((step, index) => {
+          const active = step.resource === activeResource;
+          return (
+            <Link
+              key={step.resource}
+              to={`/${step.resource}`}
+              className={`focus-ring rounded-md border p-3 transition ${
+                active
+                  ? "border-admin-cyan/60 bg-admin-cyan/10 text-admin-text"
+                  : "border-admin-line bg-black/20 text-admin-muted hover:border-admin-cyan/40 hover:text-admin-text"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-admin-cyan">{String(index + 1).padStart(2, "0")}</span>
+                <span className="text-xs">{step.action}</span>
+              </div>
+              <div className="mt-3 text-sm font-semibold text-admin-text">{step.title}</div>
+              <p className="mt-1 text-xs leading-5 text-admin-muted">{step.body}</p>
+            </Link>
+          );
+        })}
+      </div>
+    </section>
+  );
 }
 
 export function ResourcePage({
@@ -1044,10 +1288,11 @@ export function ResourcePage({
     }
     if (resource === "providers") {
       return [
-        { key: "providerKey", label: "供应方 Key" },
+        { key: "providerKey", label: "供应方标识" },
         { key: "name", label: "名称" },
-        { key: "type", label: "类型" },
+        { key: "endpointBaseUrl", label: "接口地址", render: (row: Row) => <span className="line-clamp-1">{String(row.endpointBaseUrl || "-")}</span> },
         { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "weight", label: "权重" },
         { key: "priority", label: "优先级" },
         { key: "lastResponseMs", label: "响应/ms" },
         { key: "lastTestAt", label: "最近测试", render: (row: Row) => formatDate(row.lastTestAt as string) }
@@ -1057,19 +1302,22 @@ export function ResourcePage({
       return [
         { key: "providerKey", label: "供应方" },
         { key: "upstreamModelName", label: "上游模型" },
-        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
-        { key: "syncedAt", label: "同步时间", render: (row: Row) => formatDate(row.syncedAt as string) },
-        { key: "updatedAt", label: "更新时间", render: (row: Row) => formatDate(row.updatedAt as string) }
+        { key: "status", label: "上游状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "mappedModelKey", label: "平台模型", render: (row: Row) => String(row.mappedModelKey || row.mapped_model_key || "-") },
+        { key: "mappedCapabilityStatus", label: "平台状态", render: (row: Row) => <Status value={String(row.mappedCapabilityStatus || row.mapped_capability_status || "-")} /> },
+        { key: "mappedPriceCents", label: "价格/分", render: (row: Row) => String(row.mappedPriceCents ?? row.mapped_price_cents ?? "-") },
+        { key: "syncedAt", label: "同步时间", render: (row: Row) => formatDate(row.syncedAt as string) }
       ];
     }
     if (resource === "models") {
       return [
-        { key: "modelKey", label: "模型 Key" },
+        { key: "modelKey", label: "模型标识" },
         { key: "name", label: "名称" },
-        { key: "modality", label: "模态" },
+        { key: "modality", label: "输出模态" },
         { key: "nodeType", label: "节点" },
-        { key: "providerKey", label: "供应方" },
-        { key: "pricePoints", label: "点数" },
+        { key: "provider", label: "供应方", render: (row: Row) => String(row.provider || row.providerKey || "-") },
+        { key: "upstreamModelName", label: "上游模型" },
+        { key: "priceCents", label: "价格/分", render: (row: Row) => String(row.priceCents ?? row.pricePoints ?? 0) },
         { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> }
       ];
     }
@@ -1185,6 +1433,7 @@ export function ResourcePage({
 
   return (
     <div className="space-y-4">
+      <ModelAccessPanel activeResource={resource} />
       <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
         <div>
           <h1 className="text-2xl font-semibold">{resourceTitles[resource] || "数据管理"}</h1>
@@ -1923,7 +2172,7 @@ function ResourceFormModal({
   const [form, setForm] = useState<Record<string, string | boolean>>(() => {
     const initial: Record<string, string | boolean> = {};
     for (const field of fields) {
-      const value = row?.[field.key];
+      const value = initialFormValue(resource, row, field);
       if (field.type === "boolean") {
         initial[field.key] = Boolean(value);
       } else if (field.type === "array") {
