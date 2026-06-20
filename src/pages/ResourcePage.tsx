@@ -24,11 +24,161 @@ type BulkActionResult = {
 type FieldConfig = {
   key: string;
   label: string;
-  type?: "text" | "number" | "boolean" | "textarea" | "json" | "array";
+  type?: "text" | "number" | "boolean" | "textarea" | "json" | "array" | "select" | "multi-select";
   placeholder?: string;
+  options?: FieldOption[];
+  source?: FieldSourceKey;
+  readOnly?: boolean;
+  helperText?: string;
 };
 
+type FieldOption = {
+  label: string;
+  value: string;
+};
+
+type FieldSourceKey = "users" | "tools" | "tool-categories" | "providers" | "provider-models" | "models" | "components" | "agents";
+
 type SortOrder = "asc" | "desc";
+
+const activeStatusOptions: FieldOption[] = [
+  { label: "启用", value: "active" },
+  { label: "停用", value: "disabled" }
+];
+
+const enabledStatusOptions: FieldOption[] = [
+  { label: "测试中", value: "testing" },
+  { label: "已启用", value: "enabled" },
+  { label: "已停用", value: "disabled" },
+  { label: "失败", value: "failed" }
+];
+
+const modelStatusFieldOptions: FieldOption[] = [
+  { label: "已上线", value: "online" },
+  { label: "测试中", value: "testing" },
+  { label: "已下线", value: "offline" }
+];
+
+const providerModelStatusFieldOptions: FieldOption[] = [
+  { label: "映射后上线", value: "online" },
+  { label: "映射后测试", value: "testing" },
+  { label: "映射后下线", value: "offline" }
+];
+
+const authProviderOptions: FieldOption[] = [
+  { label: "微信小程序", value: "wechat" },
+  { label: "Telegram Mini App", value: "telegram" },
+  { label: "支付宝小程序", value: "alipay" },
+  { label: "抖音小程序", value: "douyin" },
+  { label: "QQ 小程序", value: "qq" },
+  { label: "Google 登录", value: "google" },
+  { label: "X 登录", value: "x" },
+  { label: "邮箱", value: "email" }
+];
+
+const agreementTypeOptions: FieldOption[] = [
+  { label: "用户服务协议", value: "user" },
+  { label: "隐私政策", value: "privacy" },
+  { label: "生成内容协议", value: "creation" },
+  { label: "代理协议", value: "agent" }
+];
+
+const agreementStatusOptions: FieldOption[] = [
+  { label: "草稿", value: "draft" },
+  { label: "已发布", value: "published" },
+  { label: "已归档", value: "archived" }
+];
+
+const paymentProviderOptions: FieldOption[] = [
+  { label: "微信支付", value: "wechat" },
+  { label: "支付宝", value: "alipay" },
+  { label: "抖音支付", value: "douyin" },
+  { label: "QQ 支付", value: "qq" },
+  { label: "Telegram Stars", value: "telegram_stars" },
+  { label: "Crypto Bridge", value: "crypto_bridge" }
+];
+
+const clientRuntimeOptions: FieldOption[] = [
+  { label: "微信小程序", value: "wechat-miniapp" },
+  { label: "支付宝小程序", value: "alipay-miniapp" },
+  { label: "抖音小程序", value: "douyin-miniapp" },
+  { label: "QQ 小程序", value: "qq-miniapp" },
+  { label: "Telegram Mini App", value: "telegram-tma" },
+  { label: "H5 Google", value: "h5-google" },
+  { label: "H5 X", value: "h5-x" },
+  { label: "H5 Crypto", value: "h5-crypto" },
+  { label: "H5 邮箱", value: "h5-email" }
+];
+
+const newapiProviderOptions: FieldOption[] = [
+  { label: "NewAPI / QuantumNous 兼容", value: "newapi" },
+  { label: "OpenAI Compatible", value: "openai-compatible" }
+];
+
+const nodeTypeOptions: FieldOption[] = [
+  { label: "文本到文本", value: "text_to_text" },
+  { label: "图片到文本", value: "image_to_text" },
+  { label: "文本到图片", value: "text_to_image" },
+  { label: "文本到视频", value: "text_to_video" },
+  { label: "图片到视频", value: "image_to_video" }
+];
+
+const capabilityOptions: FieldOption[] = [
+  { label: "图片生成", value: "image.generate" },
+  { label: "视频生成", value: "video.generate" },
+  { label: "图片生成视频", value: "video.image.animate" },
+  { label: "文本对话", value: "text.dialogue" },
+  { label: "视觉理解", value: "vision.describe" }
+];
+
+const modalityOptions: FieldOption[] = [
+  { label: "图片", value: "image" },
+  { label: "视频", value: "video" },
+  { label: "文本", value: "text" },
+  { label: "音频", value: "audio" },
+  { label: "工具/通用", value: "utility" }
+];
+
+const componentCategoryOptions: FieldOption[] = [
+  { label: "输入", value: "input" },
+  { label: "输出", value: "output" },
+  { label: "控制", value: "control" },
+  { label: "模型", value: "model" },
+  { label: "媒体", value: "media" },
+  { label: "布局", value: "layout" }
+];
+
+const chainOptions: FieldOption[] = [
+  { label: "TRON", value: "TRON" },
+  { label: "Base", value: "Base" },
+  { label: "TON", value: "TON" },
+  { label: "Ethereum", value: "Ethereum" },
+  { label: "BSC", value: "BSC" },
+  { label: "Polygon", value: "Polygon" },
+  { label: "Arbitrum", value: "Arbitrum" },
+  { label: "Optimism", value: "Optimism" }
+];
+
+const stableTokenOptions: FieldOption[] = [
+  { label: "USDT", value: "USDT" },
+  { label: "USDC", value: "USDC" }
+];
+
+const bridgeCurrencyOptions: FieldOption[] = [
+  { label: "USDT TRC20", value: "USDTTRC" },
+  { label: "USDC Base", value: "USDCBASE" },
+  { label: "USDT TON", value: "USDTTON" },
+  { label: "USDT ERC20", value: "USDTERC" },
+  { label: "USDC ERC20", value: "USDCERC" },
+  { label: "USDT BSC", value: "USDTBSC" },
+  { label: "USDC BSC", value: "USDCBSC" },
+  { label: "USDT Polygon", value: "USDTMATIC" },
+  { label: "USDC Polygon", value: "USDCMATIC" },
+  { label: "USDT Arbitrum", value: "USDTARB" },
+  { label: "USDC Arbitrum", value: "USDCARB" },
+  { label: "USDT Optimism", value: "USDTOP" },
+  { label: "USDC Optimism", value: "USDCOP" }
+];
 
 const readonlyResources = new Set([
   "audit-logs",
@@ -72,13 +222,13 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "nickname", label: "昵称" },
     { key: "email", label: "邮箱" },
     { key: "phone", label: "手机号" },
-    { key: "status", label: "状态" },
+    { key: "status", label: "状态", type: "select", options: activeStatusOptions },
     { key: "creditBalance", label: "点数余额", type: "number" },
     { key: "remark", label: "备注", type: "textarea" }
   ],
   "auth-identities": [
-    { key: "userId", label: "用户 ID" },
-    { key: "provider", label: "平台" },
+    { key: "userId", label: "用户", type: "select", source: "users" },
+    { key: "provider", label: "平台", type: "select", options: authProviderOptions },
     { key: "providerUserId", label: "平台用户 ID" },
     { key: "appId", label: "应用 ID" },
     { key: "unionId", label: "Union ID" },
@@ -89,7 +239,7 @@ const resourceFields: Record<string, FieldConfig[]> = {
   tools: [
     { key: "toolKey", label: "工具 Key" },
     { key: "name", label: "名称" },
-    { key: "category", label: "分类" },
+    { key: "category", label: "分类", type: "select", source: "tool-categories" },
     { key: "description", label: "描述", type: "textarea" },
     { key: "icon", label: "图标" },
     { key: "cost", label: "消耗点数", type: "number" },
@@ -109,8 +259,8 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "title", label: "标题" },
     { key: "coverUrl", label: "封面 URL" },
     { key: "outputUrl", label: "结果 URL" },
-    { key: "toolKey", label: "工具 Key" },
-    { key: "category", label: "分类" },
+    { key: "toolKey", label: "工具", type: "select", source: "tools" },
+    { key: "category", label: "分类", type: "select", source: "tool-categories" },
     { key: "prompt", label: "完整提示词", type: "textarea" },
     { key: "params", label: "参数 JSON", type: "json" },
     { key: "tags", label: "标签", type: "array" },
@@ -133,18 +283,18 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "enabled", label: "启用", type: "boolean" }
   ],
   agreements: [
-    { key: "type", label: "类型" },
+    { key: "type", label: "类型", type: "select", options: agreementTypeOptions },
     { key: "title", label: "标题" },
     { key: "version", label: "版本" },
     { key: "contentMarkdown", label: "正文 Markdown", type: "textarea" },
-    { key: "status", label: "状态" },
+    { key: "status", label: "状态", type: "select", options: agreementStatusOptions },
     { key: "externalUrl", label: "外部链接" }
   ],
   "payment-providers": [
     { key: "key", label: "渠道 Key" },
     { key: "name", label: "名称" },
-    { key: "provider", label: "Provider" },
-    { key: "clientRuntimeScope", label: "运行端范围", type: "array" },
+    { key: "provider", label: "Provider", type: "select", options: paymentProviderOptions },
+    { key: "clientRuntimeScope", label: "运行端范围", type: "multi-select", options: clientRuntimeOptions },
     { key: "enabled", label: "启用", type: "boolean" },
     { key: "sort", label: "排序", type: "number" },
     { key: "configEncrypted", label: "配置 JSON", type: "json" }
@@ -152,7 +302,7 @@ const resourceFields: Record<string, FieldConfig[]> = {
   "newapi-providers": [
     { key: "key", label: "渠道 Key" },
     { key: "name", label: "名称" },
-    { key: "provider", label: "Provider" },
+    { key: "provider", label: "Provider", type: "select", options: newapiProviderOptions },
     { key: "enabled", label: "启用", type: "boolean" },
     { key: "sort", label: "轮换顺序", type: "number" },
     { key: "maxAttempts", label: "最大尝试", type: "number" },
@@ -163,19 +313,19 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "name", label: "名称" },
     { key: "endpointBaseUrl", label: "接口地址" },
     { key: "apiKey", label: "接口密钥", placeholder: "编辑时留空则不修改" },
-    { key: "status", label: "状态" },
+    { key: "status", label: "状态", type: "select", options: enabledStatusOptions },
     { key: "weight", label: "权重", type: "number" },
     { key: "priority", label: "优先级", type: "number" },
     { key: "settings", label: "高级设置 JSON", type: "json", placeholder: "{\"modelsEndpoint\":\"/v1/models\"}" },
     { key: "modelMapping", label: "模型映射 JSON", type: "json" }
   ],
   "provider-models": [
-    { key: "status", label: "上游状态" },
-    { key: "modelKey", label: "模型标识" },
+    { key: "status", label: "状态", type: "select", options: providerModelStatusFieldOptions },
+    { key: "modelKey", label: "模型标识", readOnly: true, helperText: "按供应方和上游模型自动生成，避免手填错误。" },
     { key: "name", label: "模型名称" },
-    { key: "nodeType", label: "基础节点类型" },
-    { key: "capabilityKey", label: "能力标识" },
-    { key: "modality", label: "输出模态" },
+    { key: "nodeType", label: "基础节点类型", type: "select", options: nodeTypeOptions },
+    { key: "capabilityKey", label: "能力标识", type: "select", options: capabilityOptions },
+    { key: "modality", label: "输出模态", type: "select", options: modalityOptions },
     { key: "priceCents", label: "价格（分）", type: "number" },
     { key: "latencyMs", label: "延迟估计（ms）", type: "number" },
     { key: "schema", label: "结构配置 JSON", type: "json" }
@@ -183,49 +333,49 @@ const resourceFields: Record<string, FieldConfig[]> = {
   models: [
     { key: "modelKey", label: "模型标识" },
     { key: "name", label: "模型名称" },
-    { key: "modality", label: "输出模态" },
-    { key: "provider", label: "供应方" },
-    { key: "upstreamModelName", label: "上游模型" },
-    { key: "capabilityKey", label: "能力标识" },
-    { key: "nodeType", label: "基础节点类型" },
+    { key: "modality", label: "输出模态", type: "select", options: modalityOptions },
+    { key: "provider", label: "供应方", type: "select", source: "providers" },
+    { key: "upstreamModelName", label: "上游模型", type: "select", source: "provider-models" },
+    { key: "capabilityKey", label: "能力标识", type: "select", options: capabilityOptions },
+    { key: "nodeType", label: "基础节点类型", type: "select", options: nodeTypeOptions },
     { key: "priceCents", label: "价格（分）", type: "number" },
     { key: "latencyMs", label: "延迟估计（ms）", type: "number" },
-    { key: "status", label: "状态" },
+    { key: "status", label: "状态", type: "select", options: modelStatusFieldOptions },
     { key: "schema", label: "结构配置 JSON", type: "json" }
   ],
   components: [
     { key: "componentKey", label: "组件 Key" },
     { key: "label", label: "名称" },
-    { key: "category", label: "分类" },
+    { key: "category", label: "分类", type: "select", options: componentCategoryOptions },
     { key: "description", label: "说明", type: "textarea" },
-    { key: "modelKey", label: "绑定模型 Key" },
+    { key: "modelKey", label: "绑定模型", type: "select", source: "models" },
     { key: "inputSchema", label: "输入 Schema", type: "json" },
     { key: "outputSchema", label: "输出 Schema", type: "json" },
     { key: "uiSchema", label: "UI Schema", type: "json" }
   ],
   "crypto-acquiring-settings": [
     { key: "key", label: "线路 Key" },
-    { key: "chainName", label: "公链" },
-    { key: "token", label: "稳定币" },
-    { key: "payCurrency", label: "Provider 币种" },
+    { key: "chainName", label: "公链", type: "select", options: chainOptions },
+    { key: "token", label: "稳定币", type: "select", options: stableTokenOptions },
+    { key: "payCurrency", label: "Provider 币种", type: "select", options: bridgeCurrencyOptions },
     { key: "enabled", label: "启用", type: "boolean" },
     { key: "priority", label: "优先级", type: "number" },
     { key: "sort", label: "排序", type: "number" },
     { key: "remark", label: "备注", type: "textarea" }
   ],
   agents: [
-    { key: "userId", label: "用户 ID" },
+    { key: "userId", label: "用户", type: "select", source: "users" },
     { key: "inviteCode", label: "邀请码" },
     { key: "level", label: "等级", type: "number" },
-    { key: "status", label: "状态" },
+    { key: "status", label: "状态", type: "select", options: activeStatusOptions },
     { key: "commissionRate", label: "一级佣金比例", type: "number" },
     { key: "secondCommissionRate", label: "二级佣金比例", type: "number" }
   ],
   "agent-relations": [
-    { key: "userId", label: "用户 ID" },
-    { key: "agentId", label: "代理 ID" },
+    { key: "userId", label: "用户", type: "select", source: "users" },
+    { key: "agentId", label: "代理", type: "select", source: "agents" },
     { key: "inviteCode", label: "邀请码" },
-    { key: "status", label: "状态" }
+    { key: "status", label: "状态", type: "select", options: activeStatusOptions }
   ],
   "gallery-works": [
     { key: "galleryTitle", label: "广场标题" },
@@ -275,13 +425,13 @@ const resourceFieldPlaceholders: Record<string, Record<string, string>> = {
     nickname: "填写用户在 seeFactory 内展示的昵称",
     email: "填写用户邮箱，例如 user@example.com",
     phone: "填写手机号或区号格式号码",
-    status: "填写 active 或 disabled",
+    status: "选择用户状态",
     creditBalance: "填写调整后的点数余额整数",
     remark: "填写内部备注，仅后台可见"
   },
   "auth-identities": {
-    userId: "填写要绑定的 seeFactory 用户 ID",
-    provider: "填写登录平台，例如 wechat、telegram、google",
+    userId: "选择要绑定的 seeFactory 用户",
+    provider: "选择登录平台",
     providerUserId: "填写平台返回的用户唯一 ID",
     appId: "填写小程序 AppID 或平台应用 ID",
     unionId: "填写平台 unionId；没有可留空",
@@ -292,7 +442,7 @@ const resourceFieldPlaceholders: Record<string, Record<string, string>> = {
   tools: {
     toolKey: "填写稳定工具 Key，例如 portrait 或 text_to_image",
     name: "填写用户端展示的工具名称",
-    category: "填写工具分类 Key，例如 image、video、brand",
+    category: "选择工具分类",
     description: "填写工具用途、适合场景和输入要求",
     icon: "填写图标 Key，例如 camera、wand、video",
     cost: "填写默认消耗点数，例如 7",
@@ -309,8 +459,8 @@ const resourceFieldPlaceholders: Record<string, Record<string, string>> = {
     title: "填写案例标题，用户端会直接展示",
     coverUrl: "填写封面图片 URL，建议使用 OSS 地址",
     outputUrl: "填写生成结果图片或视频 URL",
-    toolKey: "填写关联工具 Key，例如 portrait",
-    category: "填写案例分类 Key",
+    toolKey: "选择关联工具",
+    category: "选择案例分类",
     prompt: "填写完整提示词，用户端案例页会完整展示",
     params: "填写生成参数 JSON，例如 {\"ratio\":\"1:1\"}",
     tags: "用英文逗号分隔标签，例如 人像, 电商, 海报",
@@ -329,25 +479,25 @@ const resourceFieldPlaceholders: Record<string, Record<string, string>> = {
     value: "填写充值配置 JSON，例如 {\"pointRate\":7,\"minAmountCents\":100}"
   },
   agreements: {
-    type: "填写协议类型，例如 user、privacy、creation、agent",
+    type: "选择协议类型",
     title: "填写协议标题，例如 seeFactory 用户服务协议",
     version: "填写版本号，例如 2026-06-21",
     contentMarkdown: "填写 Markdown 正文，发布后用户端读取",
-    status: "填写 draft、published 或 archived",
+    status: "选择协议发布状态",
     externalUrl: "填写外部协议链接；没有可留空"
   },
   "payment-providers": {
     key: "填写支付渠道 Key，例如 wechat-pay 或 crypto_bridge",
     name: "填写后台识别名称，例如 微信支付主渠道",
-    provider: "填写渠道类型，例如 wechat、alipay、crypto_bridge",
-    clientRuntimeScope: "用英文逗号分隔运行端，例如 wechat-miniapp,h5-google",
+    provider: "选择支付渠道类型",
+    clientRuntimeScope: "选择该渠道适用的运行端",
     sort: "数字越小优先级越高",
     configEncrypted: "填写渠道配置 JSON；敏感值仅在保存时提交"
   },
   "newapi-providers": {
     key: "填写旧 NewAPI 渠道 Key，例如 newapi-main",
     name: "填写渠道名称，例如 主 NewAPI",
-    provider: "填写 Provider 标识，例如 newapi",
+    provider: "选择 Provider 标识",
     sort: "数字越小越优先尝试",
     maxAttempts: "填写单渠道最大尝试次数，最多 5",
     configEncrypted: "填写 NewAPI 旧渠道配置 JSON"
@@ -358,72 +508,72 @@ const resourceFieldPlaceholders: Record<string, Record<string, string>> = {
     type: "填写 newapi 或 openai-compatible",
     endpointBaseUrl: "填写接口根地址，例如 https://api.example.com/v1",
     apiKey: "新建时填写 API Key；编辑时留空则不覆盖",
-    status: "填写 testing、enabled、disabled 或 failed",
+    status: "选择供应方状态",
     weight: "填写轮换权重，例如 100",
     priority: "填写优先级，数字越小越优先",
     settings: "填写补充配置 JSON，例如 {\"modelsEndpoint\":\"/v1/models\"}",
     modelMapping: "填写兼容映射 JSON；新模型中心优先用上游模型映射"
   },
   "provider-models": {
-    modelKey: "填写平台内部模型 Key，例如 sf-image-fast",
+    modelKey: "系统按供应方和上游模型生成平台模型 Key",
     name: "填写面向用户展示的模型名称",
-    nodeType: "填写节点类型，例如 text-to-image、image-to-video",
-    capabilityKey: "填写能力 Key，例如 image.generate",
-    modality: "填写模态，例如 image、video、text、multimodal",
+    nodeType: "选择基础节点类型",
+    capabilityKey: "选择模型能力",
+    modality: "选择输出模态",
     inputModalities: "用英文逗号分隔输入模态，例如 text,image",
     outputModalities: "用英文逗号分隔输出模态，例如 image",
     pricePoints: "填写单次调用消耗点数，例如 7",
     latencyMs: "填写预估延迟毫秒，例如 30000",
-    status: "填写 online、testing 或 offline",
+    status: "选择映射后的平台模型状态",
     schema: "填写模型参数 Schema JSON"
   },
   models: {
     modelKey: "填写平台模型 Key，例如 sf-image-fast",
     name: "填写用户端展示模型名称",
-    modality: "填写 image、video、text、audio 或 multimodal",
-    providerKey: "填写已启用供应方 Key，例如 newapi-main",
-    upstreamModelName: "填写上游真实模型名，例如 gpt-image-1",
-    capabilityKey: "填写能力 Key，例如 image.generate",
-    nodeType: "填写节点类型，例如 text-to-image",
+    modality: "选择输出模态",
+    providerKey: "选择已启用供应方",
+    upstreamModelName: "选择上游真实模型",
+    capabilityKey: "选择模型能力",
+    nodeType: "选择基础节点类型",
     inputModalities: "用英文逗号分隔输入模态，例如 text,image",
     outputModalities: "用英文逗号分隔输出模态，例如 image",
     pricePoints: "填写面向用户扣除点数，例如 7",
     latencyMs: "填写预估延迟毫秒，例如 30000",
-    status: "填写 online、testing 或 offline",
+    status: "选择平台模型状态",
     schema: "填写用户可配置参数 Schema JSON"
   },
   components: {
     componentKey: "填写组件 Key，例如 prompt_input",
     label: "填写后台和用户端展示名称",
-    category: "填写组件分类，例如 input、output、control",
+    category: "选择组件分类",
     description: "填写组件用途和展示规则",
-    modelKey: "填写绑定模型 Key，例如 sf-image-fast",
+    modelKey: "选择绑定模型",
     inputSchema: "填写输入字段 Schema JSON",
     outputSchema: "填写输出结构 Schema JSON",
     uiSchema: "填写前端渲染 UI Schema JSON"
   },
   "crypto-acquiring-settings": {
     key: "填写线路 Key，例如 usdt-trc20-main",
-    chainName: "填写公链名称，例如 TRON、Base、TON",
-    token: "填写稳定币，例如 USDT 或 USDC",
-    payCurrency: "填写 Bridge 币种，例如 USDTTRC",
+    chainName: "选择公链",
+    token: "选择稳定币",
+    payCurrency: "选择 Bridge 币种",
     priority: "数字越小越优先展示",
     sort: "数字越小越靠前",
     remark: "填写线路用途、限额或维护说明"
   },
   agents: {
-    userId: "填写代理绑定的 seeFactory 用户 ID",
+    userId: "选择代理绑定的 seeFactory 用户",
     inviteCode: "填写唯一邀请码，例如 SF2026",
     level: "填写代理等级数字，例如 1",
-    status: "填写 active 或 disabled",
+    status: "选择代理状态",
     commissionRate: "填写一级佣金比例，例如 0.1",
     secondCommissionRate: "填写二级佣金比例，例如 0.03"
   },
   "agent-relations": {
-    userId: "填写被邀请用户 ID",
-    agentId: "填写代理身份 ID",
+    userId: "选择被邀请用户",
+    agentId: "选择代理身份",
     inviteCode: "填写触发归因的邀请码",
-    status: "填写 active 或 disabled"
+    status: "选择邀请关系状态"
   },
   "gallery-works": {
     galleryTitle: "填写广场展示标题",
@@ -444,19 +594,19 @@ Object.assign(resourceFieldPlaceholders, {
     name: "填写后台显示名称，例如 主 NewAPI 供应方",
     endpointBaseUrl: "填写兼容 QuantumNous/new-api 的接口地址，例如 https://api.example.com",
     apiKey: "新建时填写接口密钥；编辑时留空则不修改",
-    status: "填写 testing、enabled、disabled 或 failed",
+    status: "选择供应方状态",
     weight: "填写轮换权重，参考仓库默认 1",
     priority: "填写优先级，数字越小越优先，参考仓库默认 100",
     settings: "填写高级设置 JSON，例如 {\"modelsEndpoint\":\"/v1/models\",\"timeoutMs\":30000}",
     modelMapping: "填写兼容映射 JSON；常规情况下可保持为空对象"
   },
   "provider-models": {
-    status: "填写 available、mapped 或 disabled；填写模型字段时会自动映射为平台模型",
-    modelKey: "填写平台模型标识，例如 newapi-main.gpt-image",
+    status: "选择映射后的平台模型状态",
+    modelKey: "系统按供应方和上游模型生成平台模型标识",
     name: "填写模型展示名称；默认使用上游模型名",
-    nodeType: "填写 text_to_text、image_to_text、text_to_image、text_to_video 或 image_to_video",
-    capabilityKey: "填写能力标识，例如 image.generate、video.generate 或 text.dialogue",
-    modality: "填写 image、video、audio、text 或 utility",
+    nodeType: "选择基础节点类型",
+    capabilityKey: "选择能力标识",
+    modality: "选择输出模态",
     priceCents: "填写参考仓库价格字段，单位为分，例如 700",
     latencyMs: "填写预估延迟毫秒数，例如 30000",
     schema: "填写结构配置 JSON，需包含 protocol、nodeType、capabilityKey 和 upstreamModelName"
@@ -464,14 +614,14 @@ Object.assign(resourceFieldPlaceholders, {
   models: {
     modelKey: "填写平台模型标识，例如 newapi-main.gpt-image",
     name: "填写模型展示名称，例如 图像生成 Pro",
-    modality: "填写 image、video、audio、text 或 utility",
-    provider: "填写供应方标识，例如 newapi-main",
-    upstreamModelName: "填写上游真实模型名，例如 gpt-image-1",
-    capabilityKey: "填写能力标识，例如 image.generate",
-    nodeType: "填写基础节点类型，例如 text_to_image",
+    modality: "选择输出模态",
+    provider: "选择供应方",
+    upstreamModelName: "选择上游真实模型",
+    capabilityKey: "选择能力标识",
+    nodeType: "选择基础节点类型",
     priceCents: "填写参考仓库价格字段，单位为分，例如 700",
     latencyMs: "填写预估延迟毫秒数，例如 30000",
-    status: "填写 online、testing 或 offline",
+    status: "选择平台模型状态",
     schema: "填写结构配置 JSON，例如 {\"protocol\":\"QuantumNous/new-api-compatible\",\"nodeType\":\"text_to_image\"}"
   }
 });
@@ -485,6 +635,8 @@ function fieldPlaceholder(resource: string, field: FieldConfig) {
   if (explicit) return explicit;
   if (field.type === "json") return `填写${field.label} JSON，例如 {}`;
   if (field.type === "array") return `用英文逗号分隔多个${field.label}`;
+  if (field.type === "multi-select") return `请选择一个或多个${field.label}`;
+  if (field.type === "select") return `请选择${field.label}`;
   if (field.type === "number") return `填写${field.label}数字`;
   if (field.type === "textarea") return `填写${field.label}说明`;
   return `填写${field.label}`;
@@ -672,9 +824,93 @@ function parseObjectValue(value: unknown) {
 function firstText(row: Row, keys: string[]) {
   for (const key of keys) {
     const value = row[key];
-    if (value !== undefined && value !== null && String(value).trim()) return String(value).trim();
+    if (value === undefined || value === null) continue;
+    if (typeof value === "object") {
+      const objectId = idText(value);
+      if (objectId) return objectId;
+      continue;
+    }
+    if (String(value).trim()) return String(value).trim();
   }
   return "";
+}
+
+function compactValues(values: Array<string | undefined>) {
+  return values
+    .map((value) => String(value || "").trim())
+    .filter(Boolean);
+}
+
+function makeOptionLabel(row: Row, labelKeys: string[], metaKeys: string[] = []) {
+  const label = firstText(row, labelKeys) || "未命名";
+  const meta = compactValues(metaKeys.map((key) => firstText(row, [key]))).filter((item) => item !== label);
+  return meta.length ? `${label}（${meta.slice(0, 2).join(" / ")}）` : label;
+}
+
+function makeFieldOptions(rows: Row[], valueKeys: string[], labelKeys: string[], metaKeys: string[] = []) {
+  const seen = new Set<string>();
+  return rows.reduce<FieldOption[]>((options, row) => {
+    const value = firstText(row, valueKeys);
+    if (!value || seen.has(value)) return options;
+    seen.add(value);
+    options.push({
+      value,
+      label: sanitizeAdminText(makeOptionLabel(row, labelKeys, metaKeys), value)
+    });
+    return options;
+  }, []);
+}
+
+function mergeCurrentOptions(options: FieldOption[], currentValue: string) {
+  const values = compactValues(currentValue.split(","));
+  const seen = new Set<string>();
+  const uniqueOptions = options.filter((option) => {
+    if (!option.value || seen.has(option.value)) return false;
+    seen.add(option.value);
+    return true;
+  });
+  const currentOptions = values
+    .filter((value) => !seen.has(value))
+    .map((value) => ({ value, label: `当前值：${value}` }));
+  return [...currentOptions, ...uniqueOptions];
+}
+
+async function fetchResourceSelectOptions(): Promise<Record<FieldSourceKey, FieldOption[]>> {
+  const [
+    users,
+    tools,
+    toolCategories,
+    providers,
+    providerModels,
+    models,
+    components,
+    agents
+  ] = await Promise.all([
+    apiRequest<Paged<Row>>("/users?page=1&pageSize=200&includeDeleted=false&sortBy=createdAt&sortOrder=desc"),
+    apiRequest<Paged<Row>>("/tools?page=1&pageSize=200&includeDeleted=false&sortBy=sort&sortOrder=asc"),
+    apiRequest<Paged<Row>>("/tool-categories?page=1&pageSize=200&includeDeleted=false&sortBy=sort&sortOrder=asc"),
+    apiRequest<Paged<Row>>("/providers?page=1&pageSize=200&includeDeleted=false&sortBy=priority&sortOrder=asc"),
+    apiRequest<Paged<Row>>("/provider-models?page=1&pageSize=500&includeDeleted=false&sortBy=upstreamModelName&sortOrder=asc"),
+    apiRequest<Paged<Row>>("/models?page=1&pageSize=500&includeDeleted=false&sortBy=modelKey&sortOrder=asc"),
+    apiRequest<Paged<Row>>("/components?page=1&pageSize=500&includeDeleted=false&sortBy=componentKey&sortOrder=asc"),
+    apiRequest<Paged<Row>>("/agents?page=1&pageSize=200&includeDeleted=false&sortBy=createdAt&sortOrder=desc")
+  ]);
+
+  return {
+    users: makeFieldOptions(users.list || [], ["id", "_id"], ["nickname", "email", "phone"], ["email", "phone", "id", "_id"]),
+    tools: makeFieldOptions(tools.list || [], ["toolKey"], ["name", "toolKey"], ["toolKey", "category"]),
+    "tool-categories": makeFieldOptions(toolCategories.list || [], ["key"], ["name", "key"], ["key"]),
+    providers: makeFieldOptions(providers.list || [], ["providerKey", "key"], ["name", "providerKey", "key"], ["providerKey", "status"]),
+    "provider-models": makeFieldOptions(
+      providerModels.list || [],
+      ["upstreamModelName", "upstream_model_name"],
+      ["upstreamModelName", "upstream_model_name", "mappedName", "name"],
+      ["providerKey", "mappedModelKey", "status"]
+    ),
+    models: makeFieldOptions(models.list || [], ["modelKey"], ["name", "modelKey"], ["modelKey", "provider", "status"]),
+    components: makeFieldOptions(components.list || [], ["componentKey"], ["label", "componentKey"], ["componentKey", "category"]),
+    agents: makeFieldOptions(agents.list || [], ["id", "_id"], ["inviteCode", "userId"], ["userId", "status", "id", "_id"])
+  };
 }
 
 function safeModelKey(value: string) {
@@ -717,7 +953,7 @@ function providerModelFormValue(row: Row, field: FieldConfig) {
     nodeType
   };
   const values: Record<string, unknown> = {
-    status: row.status === "disabled" ? "disabled" : "mapped",
+    status: firstText(row, ["mappedCapabilityStatus", "mapped_capability_status"]) || (row.status === "disabled" ? "offline" : "online"),
     modelKey: firstText(row, ["mappedModelKey", "mapped_model_key"]) || safeModelKey(`${providerKey}.${upstreamModelName}`),
     name: firstText(row, ["mappedName", "mapped_name"]) || upstreamModelName,
     nodeType,
@@ -2233,6 +2469,13 @@ function ResourceFormModal({
   onClose: () => void;
   onSave: (payload: Row) => Promise<void>;
 }) {
+  const hasOptionSources = useMemo(() => fields.some((field) => field.source), [fields]);
+  const optionQuery = useQuery({
+    queryKey: ["resource-form-select-options"],
+    queryFn: fetchResourceSelectOptions,
+    enabled: hasOptionSources,
+    staleTime: 60_000
+  });
   const [localFieldErrors, setLocalFieldErrors] = useState<Record<string, string>>({});
   const [form, setForm] = useState<Record<string, string | boolean>>(() => {
     const initial: Record<string, string | boolean> = {};
@@ -2240,7 +2483,7 @@ function ResourceFormModal({
       const value = initialFormValue(resource, row, field);
       if (field.type === "boolean") {
         initial[field.key] = Boolean(value);
-      } else if (field.type === "array") {
+      } else if (field.type === "array" || field.type === "multi-select") {
         initial[field.key] = Array.isArray(value) ? value.join(",") : String(value || "");
       } else if (field.type === "json") {
         initial[field.key] = value === undefined || value === null
@@ -2255,6 +2498,18 @@ function ResourceFormModal({
     return initial;
   });
 
+  useEffect(() => {
+    if (resource !== "models") return;
+    const provider = String(form.provider || "").trim();
+    const upstreamModelName = String(form.upstreamModelName || "").trim();
+    const modelKey = String(form.modelKey || "").trim();
+    if (!provider || !upstreamModelName || modelKey) return;
+    setForm((current) => ({
+      ...current,
+      modelKey: safeModelKey(`${provider}.${upstreamModelName}`)
+    }));
+  }, [resource, form.provider, form.upstreamModelName, form.modelKey]);
+
   const update = (key: string, value: string | boolean) => {
     setForm((current) => ({ ...current, [key]: value }));
     setLocalFieldErrors((current) => {
@@ -2263,6 +2518,14 @@ function ResourceFormModal({
       delete next[key];
       return next;
     });
+  };
+
+  const toggleMultiOption = (key: string, optionValue: string) => {
+    const selected = compactValues(String(form[key] || "").split(","));
+    const next = selected.includes(optionValue)
+      ? selected.filter((value) => value !== optionValue)
+      : [...selected, optionValue];
+    update(key, next.join(","));
   };
 
   const fieldError = (key: string) => {
@@ -2298,7 +2561,7 @@ function ResourceFormModal({
             payload[field.key] = numberValue;
           }
         }
-      } else if (field.type === "array") {
+      } else if (field.type === "array" || field.type === "multi-select") {
         payload[field.key] = String(value || "")
           .split(",")
           .map((item) => item.trim())
@@ -2345,6 +2608,10 @@ function ResourceFormModal({
         <div className="grid gap-3 sm:grid-cols-2">
           {fields.map((field) => {
             const placeholder = fieldPlaceholder(resource, field);
+            const optionSource = field.source ? optionQuery.data?.[field.source] || [] : [];
+            const fieldOptions = mergeCurrentOptions([...(field.options || []), ...optionSource], String(form[field.key] || ""));
+            const selectedValues = compactValues(String(form[field.key] || "").split(","));
+            const isLoadingOptions = Boolean(field.source && optionQuery.isLoading);
             return (
               <label key={field.key} className={field.type === "textarea" || field.type === "json" ? "sm:col-span-2" : ""}>
                 <span className="mb-1 flex items-center justify-between gap-2 text-xs text-admin-muted">
@@ -2368,11 +2635,52 @@ function ResourceFormModal({
                     />
                     启用
                   </span>
+                ) : field.type === "select" ? (
+                  <select
+                    className="focus-ring h-10 w-full rounded-md border border-admin-line bg-black/20 px-3 text-sm text-admin-text disabled:cursor-not-allowed disabled:opacity-70"
+                    value={String(form[field.key] || "")}
+                    disabled={field.readOnly || isLoadingOptions}
+                    onChange={(event) => update(field.key, event.target.value)}
+                  >
+                    <option value="">{isLoadingOptions ? "加载选项中..." : placeholder}</option>
+                    {fieldOptions.map((option) => (
+                      <option key={`${field.key}-${option.value}`} value={option.value}>{option.label}</option>
+                    ))}
+                  </select>
+                ) : field.type === "multi-select" ? (
+                  <div className="min-h-10 rounded-md border border-admin-line bg-black/20 p-2">
+                    {isLoadingOptions ? (
+                      <p className="px-1 py-1 text-xs text-admin-muted">加载选项中...</p>
+                    ) : fieldOptions.length ? (
+                      <div className="flex flex-wrap gap-2">
+                        {fieldOptions.map((option) => {
+                          const checked = selectedValues.includes(option.value);
+                          return (
+                            <button
+                              key={`${field.key}-${option.value}`}
+                              type="button"
+                              className={`focus-ring rounded-md border px-2.5 py-1.5 text-xs transition ${
+                                checked
+                                  ? "border-admin-cyan/70 bg-admin-cyan/15 text-admin-text"
+                                  : "border-admin-line bg-black/20 text-admin-muted hover:border-admin-cyan/40 hover:text-admin-text"
+                              }`}
+                              onClick={() => toggleMultiOption(field.key, option.value)}
+                            >
+                              {option.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="px-1 py-1 text-xs text-admin-muted">暂无可选项</p>
+                    )}
+                  </div>
                 ) : field.type === "textarea" || field.type === "json" ? (
                   <textarea
                     className="focus-ring min-h-32 w-full rounded-md border border-admin-line bg-black/20 px-3 py-2 text-sm text-admin-text placeholder:text-admin-muted"
                     value={String(form[field.key] || "")}
                     placeholder={placeholder}
+                    readOnly={field.readOnly}
                     onChange={(event) => update(field.key, event.target.value)}
                   />
                 ) : (
@@ -2380,9 +2688,14 @@ function ResourceFormModal({
                     type={field.type === "number" ? "number" : "text"}
                     value={String(form[field.key] || "")}
                     placeholder={placeholder}
+                    readOnly={field.readOnly}
+                    className={field.readOnly ? "cursor-not-allowed opacity-75" : undefined}
                     onChange={(event) => update(field.key, event.target.value)}
                   />
                 )}
+                {field.helperText ? (
+                  <span className="mt-1 block text-xs text-admin-muted">{field.helperText}</span>
+                ) : null}
                 {fieldError(field.key) ? (
                   <span className="mt-1 block text-xs text-admin-rose">{fieldError(field.key)}</span>
                 ) : null}
@@ -2390,6 +2703,12 @@ function ResourceFormModal({
             );
           })}
         </div>
+
+        {hasOptionSources && optionQuery.isError ? (
+          <div className="mt-4 rounded-md border border-admin-amber/30 bg-admin-amber/10 p-3 text-sm text-admin-amber">
+            部分联动选项加载失败，请检查登录态或稍后重试；当前值仍可保存。
+          </div>
+        ) : null}
 
         {error ? (
           <div className="mt-4 rounded-md border border-admin-rose/30 bg-admin-rose/10 p-3 text-sm text-admin-rose">{error}</div>

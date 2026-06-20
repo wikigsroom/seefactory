@@ -230,12 +230,32 @@ assertIncludesAll(resourcePageSource, "Model provider workflow contract", [
   "{ key: \"providerKey\", label: \"供应方标识\" }",
   "{ key: \"endpointBaseUrl\", label: \"接口地址\" }",
   "{ key: \"priceCents\", label: \"价格（分）\", type: \"number\" }",
-  "{ key: \"provider\", label: \"供应方\" }",
+  "{ key: \"provider\", label: \"供应方\", type: \"select\", source: \"providers\" }",
   "function providerModelFormValue",
   "protocol: \"QuantumNous/new-api-compatible\"",
-  "status: row.status === \"disabled\" ? \"disabled\" : \"mapped\"",
+  "row.status === \"disabled\" ? \"offline\" : \"online\"",
   "const mappingKeys = [\"modelKey\", \"name\", \"nodeType\", \"capabilityKey\", \"modality\", \"priceCents\", \"latencyMs\", \"schema\"]",
   "cleaned.status = \"online\""
+]);
+
+assertIncludesAll(resourcePageSource, "Resource form select controls contract", [
+  "type FieldSourceKey = \"users\" | \"tools\" | \"tool-categories\" | \"providers\" | \"provider-models\" | \"models\" | \"components\" | \"agents\"",
+  "type?: \"text\" | \"number\" | \"boolean\" | \"textarea\" | \"json\" | \"array\" | \"select\" | \"multi-select\"",
+  "async function fetchResourceSelectOptions()",
+  "apiRequest<Paged<Row>>(\"/providers?page=1&pageSize=200&includeDeleted=false&sortBy=priority&sortOrder=asc\")",
+  "apiRequest<Paged<Row>>(\"/provider-models?page=1&pageSize=500&includeDeleted=false&sortBy=upstreamModelName&sortOrder=asc\")",
+  "apiRequest<Paged<Row>>(\"/models?page=1&pageSize=500&includeDeleted=false&sortBy=modelKey&sortOrder=asc\")",
+  "{ key: \"userId\", label: \"用户\", type: \"select\", source: \"users\" }",
+  "{ key: \"toolKey\", label: \"工具\", type: \"select\", source: \"tools\" }",
+  "{ key: \"clientRuntimeScope\", label: \"运行端范围\", type: \"multi-select\", options: clientRuntimeOptions }",
+  "{ key: \"modelKey\", label: \"绑定模型\", type: \"select\", source: \"models\" }",
+  "{ key: \"upstreamModelName\", label: \"上游模型\", type: \"select\", source: \"provider-models\" }",
+  "{ key: \"nodeType\", label: \"基础节点类型\", type: \"select\", options: nodeTypeOptions }",
+  "{ key: \"modelKey\", label: \"模型标识\", readOnly: true",
+  "field.type === \"select\"",
+  "field.type === \"multi-select\"",
+  "toggleMultiOption",
+  "safeModelKey(`${provider}.${upstreamModelName}`)"
 ]);
 
 assertIncludesAll(resourcePageSource, "Provider model batch mapping contract", [
@@ -458,6 +478,7 @@ console.log(JSON.stringify({
     "generic create/edit/detail form workflow",
     "admin placeholder guidance coverage",
     "model provider workflow contract",
+    "resource form select controls contract",
     "provider model batch mapping",
     "admin mojibake sanitizer",
     "resource row id normalization",
