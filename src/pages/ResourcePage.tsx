@@ -528,7 +528,7 @@ const resourceFieldPlaceholders: Record<string, Record<string, string>> = {
     schema: "填写模型参数 Schema JSON"
   },
   models: {
-    modelKey: "填写平台模型 Key，例如 sf-image-fast",
+    modelKey: "选择供应方和上游模型后自动生成；仅手动创建时调整",
     name: "填写用户端展示模型名称",
     modality: "选择输出模态",
     providerKey: "选择已启用供应方",
@@ -2394,13 +2394,19 @@ function AgentRelationRebindModal({
   onClose: () => void;
   onSave: (payload: { agentId: string; inviteCode?: string }) => Promise<void>;
 }) {
-  const [agentId, setAgentId] = useState("");
+  const agentOptionsQuery = useQuery({
+    queryKey: ["resource-form-select-options"],
+    queryFn: fetchResourceSelectOptions,
+    staleTime: 60_000
+  });
+  const [agentId, setAgentId] = useState(() => firstText(row, ["agentId"]));
   const [inviteCode, setInviteCode] = useState("");
   const [error, setError] = useState("");
+  const agentOptions = mergeCurrentOptions(agentOptionsQuery.data?.agents || [], agentId);
 
   const submit = async () => {
     if (!agentId.trim()) {
-      setError("请填写新的代理 ID");
+      setError("请选择新的代理");
       return;
     }
     setError("");
@@ -2429,14 +2435,29 @@ function AgentRelationRebindModal({
             <div className="mt-2 text-sm text-admin-text">{displayText(row.userId || rowId(row))}</div>
           </div>
           <label className="space-y-2">
-            <span className="text-sm text-admin-muted">新代理 ID</span>
-            <Input value={agentId} placeholder="填写新的代理身份 ID，可从代理列表复制" onChange={(event) => setAgentId(event.target.value)} />
+            <span className="text-sm text-admin-muted">新代理</span>
+            <select
+              className="focus-ring h-10 w-full rounded-md border border-admin-line bg-black/20 px-3 text-sm text-admin-text disabled:cursor-not-allowed disabled:opacity-70"
+              value={agentId}
+              disabled={agentOptionsQuery.isLoading}
+              onChange={(event) => setAgentId(event.target.value)}
+            >
+              <option value="">{agentOptionsQuery.isLoading ? "加载代理列表中..." : "选择新的代理身份"}</option>
+              {agentOptions.map((option) => (
+                <option key={`rebind-agent-${option.value}`} value={option.value}>{option.label}</option>
+              ))}
+            </select>
           </label>
           <label className="space-y-2">
             <span className="text-sm text-admin-muted">邀请码</span>
             <Input value={inviteCode} placeholder="可选：填写本次归因邀请码，留空使用代理默认邀请码" onChange={(event) => setInviteCode(event.target.value)} />
           </label>
           {error ? <div className="rounded-md border border-admin-rose/30 bg-admin-rose/10 p-3 text-sm text-admin-rose">{error}</div> : null}
+          {agentOptionsQuery.isError ? (
+            <div className="rounded-md border border-admin-amber/30 bg-admin-amber/10 p-3 text-sm text-admin-amber">
+              代理列表加载失败，请稍后重试。
+            </div>
+          ) : null}
         </div>
 
         <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

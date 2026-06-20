@@ -255,7 +255,10 @@ assertIncludesAll(resourcePageSource, "Resource form select controls contract", 
   "field.type === \"select\"",
   "field.type === \"multi-select\"",
   "toggleMultiOption",
-  "safeModelKey(`${provider}.${upstreamModelName}`)"
+  "safeModelKey(`${provider}.${upstreamModelName}`)",
+  "const agentOptionsQuery = useQuery({",
+  "选择新的代理身份",
+  "请选择新的代理"
 ]);
 
 assertIncludesAll(resourcePageSource, "Provider model batch mapping contract", [
