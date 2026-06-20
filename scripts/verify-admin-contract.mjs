@@ -236,6 +236,14 @@ assertIncludesAll(resourcePageSource, "Model provider workflow contract", [
   "cleaned.status = \"online\""
 ]);
 
+assertIncludesAll(resourcePageSource, "Resource row id contract", [
+  "function idText(value: unknown)",
+  "candidate.$oid",
+  "candidate.toHexString",
+  "text !== \"[object Object]\"",
+  "return idText(row.id) || idText(row._id)"
+]);
+
 assertIncludesAll(resourcePageSource, "ResourcePage operational contract", [
   "const noCreateResources = new Set",
   "\"gallery-works\"",
@@ -416,6 +424,7 @@ console.log(JSON.stringify({
     "generic create/edit/detail form workflow",
     "admin placeholder guidance coverage",
     "model provider workflow contract",
+    "resource row id normalization",
     "gallery works dedicated action UI and no generic create/delete",
     "payment provider and NewAPI test actions",
     "payment order manual status actions",

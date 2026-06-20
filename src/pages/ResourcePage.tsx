@@ -594,8 +594,23 @@ const enabledFilterResources = new Set([
   "crypto-acquiring-settings"
 ]);
 
+function idText(value: unknown) {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  if (typeof value !== "object") return "";
+  const candidate = value as { $oid?: unknown; id?: unknown; toHexString?: () => string; toString?: () => string };
+  if (typeof candidate.$oid === "string") return candidate.$oid;
+  if (typeof candidate.id === "string" || typeof candidate.id === "number") return String(candidate.id);
+  if (typeof candidate.toHexString === "function") return candidate.toHexString();
+  if (typeof candidate.toString === "function" && candidate.toString !== Object.prototype.toString) {
+    const text = candidate.toString();
+    return text && text !== "[object Object]" ? text : "";
+  }
+  return "";
+}
+
 function rowId(row: Row) {
-  return String(row.id || row._id || "");
+  return idText(row.id) || idText(row._id);
 }
 
 function exportFileStem(resource: string) {
