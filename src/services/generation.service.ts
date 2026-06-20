@@ -1,0 +1,561 @@
+import mongoose, { Types } from "mongoose";
+import { nanoid } from "nanoid";
+import { BUSINESS_LIMITS, PUBLIC_DOWNLOAD_DEFAULT } from "../config/business.js";
+import {
+  AssetModel,
+  GenerationTaskModel,
+  ToolModel,
+  UserModel,
+  WorkModel,
+  type User
+} from "../models/index.js";
+import { runNewApiGeneration } from "../providers/newapi.provider.js";
+import { ApiError, assertFound } from "../utils/apiError.js";
+import { assertAppFeatureEnabled } from "./app-config.service.js";
+import { adjustCredits } from "./credit.service.js";
+import { getCreditPolicy } from "./credit-config.service.js";
+
+const DEFAULT_PARAM_OPTIONS: Record<string, string[]> = {
+  styles: ["深空电影感", "冷调商业摄影", "品牌漫画", "赛博霓虹"],
+  ratios: ["1:1", "3:4", "9:16", "16:9"],
+  durations: ["5 秒", "8 秒", "12 秒"],
+  models: ["seeFactory Core", "Sora 风格", "Veo 风格"]
+};
+
+const ASSET_LIMITS: Record<string, { label: string; maxSize: number }> = {
+  image: { label: "图片", maxSize: 20 * 1024 * 1024 },
+  video: { label: "视频", maxSize: 500 * 1024 * 1024 },
+  audio: { label: "音频", maxSize: 100 * 1024 * 1024 },
+  file: { label: "文件", maxSize: 100 * 1024 * 1024 }
+};
+
+function toolFields(tool: any) {
+  return Array.isArray(tool.fields) ? tool.fields.map((field: unknown) => String(field)) : [];
+}
+
+function toolOptions(tool: any) {
+  return tool.options && typeof tool.options === "object" ? tool.options as Record<string, unknown> : {};
+}
+
+function optionList(tool: any, key: "styles" | "ratios" | "durations" | "models") {
+  const options = toolOptions(tool);
+  const configured = Array.isArray(options[key]) ? options[key].map((item) => String(item)).filter(Boolean) : [];
+  return configured.length ? configured : DEFAULT_PARAM_OPTIONS[key];
+}
+
+function numberOption(tool: any, keys: string[], fallback: number) {
+  const options = toolOptions(tool);
+  for (const key of keys) {
+    const value = Number(options[key]);
+    if (Number.isFinite(value) && value >= 0) return value;
+  }
+  return fallback;
+}
+
+function stringListOption(tool: any, keys: string[], fallback: string[]) {
+  const options = toolOptions(tool);
+  for (const key of keys) {
+    if (Array.isArray(options[key])) {
+      const list = options[key].map((item) => String(item)).filter(Boolean);
+      if (list.length) return list;
+    }
+  }
+  return fallback;
+}
+
+function inferAcceptedAssetTypes(tool: any, fields: string[]) {
+  const text = `${tool.toolKey || ""} ${tool.category || ""} ${tool.name || ""}`.toLowerCase();
+  if (fields.includes("multiUpload")) return ["image"];
+  if (text.includes("audio") || text.includes("音")) return ["audio", "video", "image"];
+  if (text.includes("portrait") || text.includes("头像") || text.includes("写真")) return ["image"];
+  if (text.includes("image-to-video") || text.includes("图生")) return ["image"];
+  if (text.includes("video") || text.includes("视频")) return ["video", "image"];
+  return ["image"];
+}
+
+function validateOptionParam(input: {
+  fieldErrors: Record<string, string>;
+  validatedParams: Record<string, unknown>;
+  rawParams: Record<string, unknown>;
+  tool: any;
+  field: "style" | "ratio" | "duration" | "model";
+  optionKey: "styles" | "ratios" | "durations" | "models";
+}) {
+  const value = String(input.rawParams[input.field] || "").trim();
+  const allowed = optionList(input.tool, input.optionKey);
+  if (!value) {
+    input.fieldErrors[input.field] = `请选择${input.field === "ratio" ? "画面比例" : input.field === "duration" ? "视频时长" : input.field === "model" ? "模型" : "风格"}`;
+    return;
+  }
+  if (!allowed.includes(value)) {
+    input.fieldErrors[input.field] = `${value} 不在当前工具允许选项内`;
+    return;
+  }
+  input.validatedParams[input.field] = value;
+}
+
+async function validateGenerationInput(options: {
+  userId: Types.ObjectId;
+  tool: any;
+  prompt: string;
+  params?: Record<string, unknown>;
+  inputAssetIds?: Types.ObjectId[];
+}) {
+  const fields = toolFields(options.tool);
+  const rawParams = options.params || {};
+  const fieldErrors: Record<string, string> = {};
+  const validatedParams: Record<string, unknown> = {};
+
+  for (const [field, optionKey] of [
+    ["style", "styles"],
+    ["ratio", "ratios"],
+    ["duration", "durations"],
+    ["model", "models"]
+  ] as const) {
+    if (fields.includes(field)) {
+      validateOptionParam({ fieldErrors, validatedParams, rawParams, tool: options.tool, field, optionKey });
+    }
+  }
+
+  const requiresUpload = fields.includes("upload") || fields.includes("multiUpload");
+  const rawAssetIds = options.inputAssetIds || [];
+  const uniqueAssetIds = [...new Map(rawAssetIds.map((id) => [id.toString(), id])).values()];
+  if (uniqueAssetIds.length !== rawAssetIds.length) {
+    fieldErrors.inputAssetIds = "素材不能重复选择";
+  }
+
+  const minAssets = fields.includes("multiUpload")
+    ? numberOption(options.tool, ["uploadMin", "minUploadCount", "minAssetCount"], 2)
+    : fields.includes("upload")
+      ? numberOption(options.tool, ["uploadMin", "minUploadCount", "minAssetCount"], 1)
+      : 0;
+  const maxAssets = fields.includes("multiUpload")
+    ? numberOption(options.tool, ["uploadMax", "maxUploadCount", "maxAssetCount"], 6)
+    : fields.includes("upload")
+      ? numberOption(options.tool, ["uploadMax", "maxUploadCount", "maxAssetCount"], 1)
+      : 0;
+
+  if (!requiresUpload && uniqueAssetIds.length) {
+    fieldErrors.inputAssetIds = "当前工具不需要上传素材";
+  }
+  if (requiresUpload && uniqueAssetIds.length < minAssets) {
+    fieldErrors.inputAssetIds = `请至少上传 ${minAssets} 个有效素材`;
+  }
+  if (requiresUpload && uniqueAssetIds.length > maxAssets) {
+    fieldErrors.inputAssetIds = `最多上传 ${maxAssets} 个素材`;
+  }
+
+  let assets: any[] = [];
+  if (uniqueAssetIds.length) {
+    assets = await AssetModel.find({
+      _id: { $in: uniqueAssetIds },
+      userId: options.userId,
+      deletedAt: null
+    }).lean();
+    if (assets.length !== uniqueAssetIds.length) {
+      fieldErrors.inputAssetIds = "素材不存在、已删除或不属于当前用户";
+    }
+  }
+
+  if (requiresUpload && assets.length) {
+    const acceptedTypes = stringListOption(
+      options.tool,
+      ["acceptAssetTypes", "assetTypes", "uploadTypes"],
+      inferAcceptedAssetTypes(options.tool, fields)
+    );
+    const invalidAsset = assets.find((asset) => !acceptedTypes.includes(asset.type));
+    if (invalidAsset) {
+      fieldErrors.inputAssetIds = `当前工具不支持${ASSET_LIMITS[invalidAsset.type]?.label || "该类型"}素材`;
+    }
+    const oversizedAsset = assets.find((asset) => {
+      const limit = ASSET_LIMITS[asset.type];
+      return limit && Number(asset.size || 0) > limit.maxSize;
+    });
+    if (oversizedAsset) {
+      const limit = ASSET_LIMITS[oversizedAsset.type];
+      fieldErrors.inputAssetIds = `${limit.label}素材超过大小限制`;
+    }
+  }
+
+  if (Object.keys(fieldErrors).length) {
+    throw new ApiError(400, "GENERATION_INPUT_INVALID", "生成参数校验不通过", {
+      fieldErrors,
+      action: "fix_form"
+    });
+  }
+
+  return {
+    params: {
+      ...validatedParams,
+      count: BUSINESS_LIMITS.generationResultCount
+    },
+    inputAssetIds: uniqueAssetIds
+  };
+}
+
+export async function createGenerationTask(options: {
+  user: User & { _id: Types.ObjectId };
+  toolKey: string;
+  prompt: string;
+  params?: Record<string, unknown>;
+  inputAssetIds?: Types.ObjectId[];
+  retryFromTaskId?: Types.ObjectId;
+}) {
+  await assertAppFeatureEnabled("generation");
+
+  const tool = assertFound(
+    await ToolModel.findOne({ toolKey: options.toolKey, enabled: true, deletedAt: null }),
+    "工具不存在或已下架"
+  );
+
+  const prompt = options.prompt.trim();
+  if (!prompt || prompt.length > BUSINESS_LIMITS.promptMaxLength) {
+    throw new ApiError(400, "PROMPT_INVALID", "提示词长度需为 1 到 500 字", {
+      fieldErrors: { prompt: "提示词长度需为 1 到 500 字" },
+      action: "fix_form"
+    });
+  }
+
+  const validated = await validateGenerationInput({
+    userId: options.user._id,
+    tool,
+    prompt,
+    params: options.params,
+    inputAssetIds: options.inputAssetIds
+  });
+  const costPoints = Number(tool.cost || 0);
+
+  const session = await mongoose.startSession();
+  try {
+    let taskResult: any = null;
+    let workResult: any = null;
+    await session.withTransaction(async () => {
+      const activeCount = await GenerationTaskModel.countDocuments({
+        userId: options.user._id,
+        status: { $in: ["queued", "processing"] },
+        deletedAt: null
+      }).session(session);
+      if (activeCount >= BUSINESS_LIMITS.maxActiveTasksPerUser) {
+        throw new ApiError(429, "ACTIVE_TASK_LIMIT", "当前生成任务较多，请稍后再试", {
+          retryable: true,
+          action: "retry"
+        });
+      }
+
+      const taskId = new Types.ObjectId();
+      const consume = await adjustCredits({
+        userId: options.user._id,
+        type: "consume",
+        amount: -costPoints,
+        reason: "generation_task",
+        relatedId: taskId,
+        idempotencyKey: `generation_consume:${taskId.toString()}`,
+        session
+      });
+
+      const taskRows = await GenerationTaskModel.create([{
+        _id: taskId,
+        userId: options.user._id,
+        toolKey: options.toolKey,
+        prompt,
+        params: validated.params,
+        inputAssetIds: validated.inputAssetIds,
+        status: "queued",
+        costPoints,
+        consumedTransactionId: consume._id,
+        retryFromTaskId: options.retryFromTaskId,
+        maxAttempts: 5,
+        providerAttempts: 0
+      }], { session });
+
+      const workRows = await WorkModel.create([{
+        userId: options.user._id,
+        generationTaskId: taskRows[0]._id,
+        toolKey: options.toolKey,
+        title: prompt.slice(0, 32),
+        prompt,
+        params: validated.params,
+        type: tool.category === "video" ? "video" : "image",
+        status: "queued",
+        downloadEnabled: PUBLIC_DOWNLOAD_DEFAULT,
+        galleryVisible: false,
+        galleryStatus: "private",
+        shareTicket: nanoid(24)
+      }], { session });
+      taskResult = taskRows[0];
+      workResult = workRows[0];
+    });
+
+    return { task: taskResult, work: workResult };
+  } finally {
+    await session.endSession();
+  }
+}
+
+export async function retryGenerationTask(taskId: Types.ObjectId, options: { userId?: Types.ObjectId } = {}) {
+  const query: Record<string, unknown> = {
+    _id: taskId,
+    status: "failed",
+    deletedAt: null
+  };
+  if (options.userId) {
+    query.userId = options.userId;
+  }
+
+  const task: any = assertFound(
+    await GenerationTaskModel.findOne(query),
+    "任务不可重试"
+  );
+  const user = assertFound(
+    await UserModel.findOne({ _id: task.userId, deletedAt: null }),
+    "用户不存在"
+  );
+
+  return createGenerationTask({
+    user: user as any,
+    toolKey: task.toolKey,
+    prompt: task.prompt,
+    params: task.params as Record<string, unknown>,
+    inputAssetIds: task.inputAssetIds as Types.ObjectId[],
+    retryFromTaskId: task._id
+  });
+}
+
+export async function requeueStaleGenerationTasks(timeoutMs: number) {
+  const before = new Date(Date.now() - timeoutMs);
+  return GenerationTaskModel.updateMany(
+    {
+      status: "processing",
+      processingStartedAt: { $lt: before },
+      deletedAt: null
+    },
+    {
+      $set: { status: "queued" },
+      $unset: { processingStartedAt: 1, failureReason: 1 }
+    }
+  );
+}
+
+export async function claimNextGenerationTask() {
+  return GenerationTaskModel.findOneAndUpdate(
+    {
+      status: "queued",
+      deletedAt: null
+    },
+    {
+      $set: {
+        status: "processing",
+        processingStartedAt: new Date(),
+        lastAttemptAt: new Date()
+      },
+      $unset: { failureReason: 1 }
+    },
+    {
+      new: true,
+      sort: { createdAt: 1 }
+    }
+  );
+}
+
+export async function rollbackTask(taskId: Types.ObjectId, reason: string) {
+  const task = assertFound(await GenerationTaskModel.findById(taskId), "生成任务不存在");
+  if (task.rollbackTransactionId || !task.costPoints) {
+    return task;
+  }
+  const policy = await getCreditPolicy();
+  if (!policy.generationFailureRollback) {
+    return task;
+  }
+  const rollback = await adjustCredits({
+    userId: task.userId,
+    type: "rollback",
+    amount: task.costPoints,
+    reason,
+    relatedId: task._id,
+    idempotencyKey: `generation_rollback:${task._id.toString()}`
+  });
+  task.rollbackTransactionId = rollback._id;
+  await task.save();
+  return task;
+}
+
+async function failProcessingTask(task: any, input: {
+  failureReason: string;
+  rollbackReason: string;
+  providerAttempts?: number;
+  providerKey?: string;
+  newApiModel?: string;
+  providerRequestId?: string;
+}) {
+  const failedTask = await GenerationTaskModel.findOneAndUpdate(
+    { _id: task._id, status: "processing" },
+    {
+      $set: {
+        status: "failed",
+        providerAttempts: input.providerAttempts ?? task.providerAttempts ?? 0,
+        providerKey: input.providerKey,
+        newApiModel: input.newApiModel,
+        providerRequestId: input.providerRequestId,
+        failureReason: input.failureReason,
+        finishedAt: new Date()
+      },
+      $unset: { processingStartedAt: 1 }
+    },
+    { new: true }
+  );
+  if (!failedTask) {
+    return assertFound(await GenerationTaskModel.findById(task._id), "生成任务不存在");
+  }
+  await WorkModel.updateOne(
+    { generationTaskId: task._id },
+    {
+      status: "failed",
+      failureReason: failedTask.failureReason
+    }
+  );
+  await rollbackTask(failedTask._id, input.rollbackReason);
+  return failedTask;
+}
+
+class TaskNoLongerProcessingError extends Error {}
+
+export async function processGenerationTask(taskId: Types.ObjectId, options: { alreadyClaimed?: boolean } = {}) {
+  const task = options.alreadyClaimed
+    ? assertFound(
+      await GenerationTaskModel.findOne({ _id: taskId, status: "processing", deletedAt: null }),
+      "生成任务不存在"
+    )
+    : await GenerationTaskModel.findOneAndUpdate(
+      { _id: taskId, status: "queued", deletedAt: null },
+      {
+        $set: {
+          status: "processing",
+          processingStartedAt: new Date(),
+          lastAttemptAt: new Date()
+        },
+        $unset: { failureReason: 1 }
+      },
+      { new: true }
+    );
+  if (!task) {
+    return assertFound(await GenerationTaskModel.findById(taskId), "生成任务不存在");
+  }
+
+  await WorkModel.updateOne(
+    { generationTaskId: task._id },
+    { $set: { status: "processing" }, $unset: { failureReason: 1 } }
+  );
+
+  const expectedAssetCount = task.inputAssetIds?.length || 0;
+  const inputAssets = task.inputAssetIds?.length
+    ? await AssetModel.find({ _id: { $in: task.inputAssetIds }, userId: task.userId, deletedAt: null }).select("url type mimeType").lean()
+    : [];
+  if (expectedAssetCount && inputAssets.length !== expectedAssetCount) {
+    return failProcessingTask(task, {
+      failureReason: "输入素材已失效，请重新提交任务",
+      rollbackReason: "generation_input_asset_missing"
+    });
+  }
+
+  let result;
+  try {
+    result = await runNewApiGeneration({
+      taskId: task._id.toString(),
+      toolKey: task.toolKey,
+      prompt: task.prompt,
+      params: task.params as Record<string, unknown>,
+      inputAssets: inputAssets.map((asset: any) => ({
+        url: asset.url,
+        type: asset.type,
+        mimeType: asset.mimeType
+      })),
+      resultCount: 1
+    });
+  } catch (error) {
+    return failProcessingTask(task, {
+      failureReason: error instanceof Error ? error.message : "生成服务异常",
+      rollbackReason: "generation_exception"
+    });
+  }
+
+  if (result.ok) {
+    const session = await mongoose.startSession();
+    try {
+      let finishedTask: any = null;
+      await session.withTransaction(async () => {
+        let resultAssetIds: Types.ObjectId[] = [];
+        if (result.resultFiles?.length) {
+          const resultAssets = await AssetModel.create(result.resultFiles.map((file) => ({
+            userId: task.userId,
+            type: file.type,
+            url: file.url,
+            ossKey: file.ossKey,
+            mimeType: file.mimeType,
+            size: file.size
+          })), { session });
+          resultAssetIds = resultAssets.map((asset) => asset._id);
+        }
+
+        finishedTask = await GenerationTaskModel.findOneAndUpdate(
+          { _id: task._id, status: "processing" },
+          {
+            $set: {
+              status: "success",
+              providerAttempts: result.attempt,
+              providerKey: result.providerKey,
+              newApiModel: result.model,
+              providerRequestId: result.requestId,
+              resultAssetIds,
+              resultUrls: result.resultUrls || [],
+              coverUrl: result.coverUrl,
+              finishedAt: new Date()
+            },
+            $unset: { processingStartedAt: 1, failureReason: 1 }
+          },
+          { new: true, session }
+        );
+        if (!finishedTask) {
+          throw new TaskNoLongerProcessingError();
+        }
+
+        await WorkModel.updateOne(
+          { generationTaskId: task._id },
+          {
+            $set: {
+              status: "success",
+              resultAssetIds,
+              resultUrls: finishedTask.resultUrls,
+              coverUrl: finishedTask.coverUrl
+            },
+            $unset: { failureReason: 1 }
+          },
+          { session }
+        );
+      });
+      return finishedTask;
+    } catch (error) {
+      if (error instanceof TaskNoLongerProcessingError) {
+        return assertFound(await GenerationTaskModel.findById(task._id), "生成任务不存在");
+      }
+      return failProcessingTask(task, {
+        failureReason: error instanceof Error ? `生成结果素材记录创建失败：${error.message}` : "生成结果素材记录创建失败",
+        rollbackReason: "generation_result_asset_create_failed",
+        providerAttempts: result.attempt,
+        providerKey: result.providerKey,
+        newApiModel: result.model,
+        providerRequestId: result.requestId
+      });
+    } finally {
+      await session.endSession();
+    }
+  }
+
+  return failProcessingTask(task, {
+    failureReason: result.error || "生成服务暂不可用",
+    rollbackReason: "generation_failed",
+    providerAttempts: result.attempt,
+    providerKey: result.providerKey,
+    newApiModel: result.model,
+    providerRequestId: result.requestId
+  });
+}

@@ -1,0 +1,2617 @@
+import { Router } from "express";
+import mongoose from "mongoose";
+import type { Model, SortOrder } from "mongoose";
+import { z } from "zod";
+import { env } from "../config/env.js";
+import { requireAdmin } from "../middleware/auth.js";
+import { rateLimit } from "../middleware/rateLimit.js";
+import {
+  AgentProfileModel,
+  AgentCommissionModel,
+  AgentRelationModel,
+  AgreementModel,
+  AppConfigModel,
+  AssetModel,
+  AuthIdentityModel,
+  AuditLogModel,
+  CreditTransactionModel,
+  CryptoAcquiringSettingModel,
+  CryptoPaymentModel,
+  ExportTaskModel,
+  GenerationProviderConfigModel,
+  GenerationTaskModel,
+  CreditRuleModel,
+  PaymentOrderModel,
+  PaymentProviderConfigModel,
+  PromptCaseModel,
+  RechargeSettingModel,
+  TelegramStarsPaymentModel,
+  ToolCategoryModel,
+  ToolModel,
+  UserModel,
+  WalletAccountModel,
+  WalletTransactionModel,
+  WalletWithdrawalAddressModel,
+  WalletWithdrawalModel,
+  WorkModel
+} from "../models/index.js";
+import { loginAdmin, refreshAuthSession, revokeAuthSession } from "../services/auth.service.js";
+import { settleDueAgentCommissions } from "../services/agent.service.js";
+import { importSeed, previewSeed } from "../services/seed.service.js";
+import { writeAudit } from "../services/audit.service.js";
+import { adjustCredits } from "../services/credit.service.js";
+import { retryGenerationTask, rollbackTask } from "../services/generation.service.js";
+import { adminMarkPaymentOrderPaid, adminUpdatePaymentOrderStatus, syncCryptoPaymentStatus } from "../services/payment.service.js";
+import { testPaymentProviderConfig } from "../services/payment-provider-test.service.js";
+import { getDeploymentReadiness } from "../services/readiness.service.js";
+import { adminUpdateWalletWithdrawal } from "../services/wallet.service.js";
+import { createExportObjectKey, getOssRuntimeStatus, putObjectToOss, resolveDownloadUrl } from "../providers/storage.provider.js";
+import { runNewApiGenerationWithProvider, testNewApiProviderConfig } from "../providers/newapi.provider.js";
+import { findCryptoToken } from "../providers/crypto-bridge.provider.js";
+import { hashPassword } from "../utils/password.js";
+import { ApiError, assertFound } from "../utils/apiError.js";
+import { asyncHandler } from "../utils/asyncHandler.js";
+import { getPagination, regexKeyword } from "../utils/pagination.js";
+import { renderDashboardChartPng, type ChartPoint } from "../utils/pngChart.js";
+import { created, ok, paged } from "../utils/response.js";
+
+export const adminRouter = Router();
+
+const adminAuthRateLimit = rateLimit({
+  scope: "admin-auth",
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  max: env.RATE_LIMIT_ADMIN_AUTH_MAX
+});
+
+type AnyModel = Model<any>;
+
+const resources: Record<string, AnyModel> = {
+  users: UserModel,
+  "auth-identities": AuthIdentityModel,
+  "tool-categories": ToolCategoryModel,
+  tools: ToolModel,
+  "prompt-cases": PromptCaseModel,
+  assets: AssetModel,
+  works: WorkModel,
+  "gallery-works": WorkModel,
+  "generation-tasks": GenerationTaskModel,
+  "credit-transactions": CreditTransactionModel,
+  "credit-rules": CreditRuleModel,
+  "recharge-settings": RechargeSettingModel,
+  "payment-orders": PaymentOrderModel,
+  "payment/crypto-orders": CryptoPaymentModel,
+  "payment/telegram-stars-orders": TelegramStarsPaymentModel,
+  "crypto-payments": CryptoPaymentModel,
+  "wallet-accounts": WalletAccountModel,
+  "wallet-transactions": WalletTransactionModel,
+  "wallet-withdrawal-addresses": WalletWithdrawalAddressModel,
+  "wallet-withdrawals": WalletWithdrawalModel,
+  "payment-providers": PaymentProviderConfigModel,
+  "crypto-acquiring-settings": CryptoAcquiringSettingModel,
+  "newapi-providers": GenerationProviderConfigModel,
+  "generation-provider-configs": GenerationProviderConfigModel,
+  agents: AgentProfileModel,
+  "agent-relations": AgentRelationModel,
+  "commission-records": AgentCommissionModel,
+  "app-configs": AppConfigModel,
+  agreements: AgreementModel,
+  "audit-logs": AuditLogModel,
+  "export-tasks": ExportTaskModel
+};
+
+function getModel(resource: string) {
+  const model = resources[resource];
+  if (!model) {
+    throw new ApiError(404, "ADMIN_RESOURCE_NOT_FOUND", "后台资源不存在");
+  }
+  return model;
+}
+
+function buildQuery(req: any, resource: string) {
+  return buildQueryFromParams(req.query, resource);
+}
+
+function buildSortFromParams(params: Record<string, unknown>): Record<string, SortOrder> {
+  const sortBy = String(params.sortBy || "createdAt").replace(/[^\w.]/g, "") || "createdAt";
+  const sortOrder: SortOrder = params.sortOrder === "asc" ? 1 : -1;
+  return { [sortBy]: sortOrder };
+}
+
+function buildQueryFromParams(params: Record<string, unknown>, resource: string) {
+  const query: Record<string, unknown> = {};
+  if (params.includeDeleted !== "true") {
+    query.deletedAt = null;
+  }
+  if (params.status) query.status = params.status;
+  if (params.enabled) query.enabled = params.enabled === "true";
+  if (params.provider) query.provider = params.provider;
+  if (params.toolKey) query.toolKey = params.toolKey;
+  if (params.userId && mongoose.Types.ObjectId.isValid(String(params.userId))) {
+    query.userId = new mongoose.Types.ObjectId(String(params.userId));
+  }
+  if (params.dateFrom || params.dateTo) {
+    const createdAt: Record<string, Date> = {};
+    if (params.dateFrom) {
+      const dateFrom = new Date(String(params.dateFrom));
+      if (!Number.isNaN(dateFrom.getTime())) createdAt.$gte = dateFrom;
+    }
+    if (params.dateTo) {
+      const dateTo = new Date(String(params.dateTo));
+      if (!Number.isNaN(dateTo.getTime())) {
+        dateTo.setHours(23, 59, 59, 999);
+        createdAt.$lte = dateTo;
+      }
+    }
+    if (Object.keys(createdAt).length) query.createdAt = createdAt;
+  }
+  if (params.keyword) {
+    const keyword = regexKeyword(params.keyword);
+    if (keyword) {
+      if (resource === "users") {
+        query.$or = [{ nickname: keyword }, { email: keyword }, { phone: keyword }, { account: keyword }];
+      } else if (resource === "auth-identities") {
+        query.$or = [
+          { provider: keyword },
+          { providerUserId: keyword },
+          { appId: keyword },
+          { unionId: keyword },
+          { nickname: keyword }
+        ];
+      } else if (resource === "payment/crypto-orders") {
+        query.$or = [
+          { bridgeOrderId: keyword },
+          { bridgeStatus: keyword },
+          { chainName: keyword },
+          { token: keyword },
+          { payCurrency: keyword }
+        ];
+      } else if (resource === "payment/telegram-stars-orders") {
+        query.$or = [
+          { payload: keyword },
+          { invoiceLink: keyword },
+          { telegramPaymentChargeId: keyword },
+          { providerPaymentChargeId: keyword }
+        ];
+      } else {
+        query.$or = [{ name: keyword }, { title: keyword }, { key: keyword }, { toolKey: keyword }];
+      }
+    }
+  }
+  if (resource === "gallery-works") {
+    query.galleryStatus = params.galleryStatus || { $in: ["published", "hidden"] };
+  }
+  const ids = params.ids;
+  if (Array.isArray(ids) && ids.length) {
+    query._id = { $in: ids };
+  }
+  return query;
+}
+
+const exportOmitKeys = new Set([
+  "_id",
+  "__v",
+  "passwordHash",
+  "accessTokenEncrypted",
+  "refreshTokenEncrypted",
+  "sessionKeyEncrypted",
+  "configEncrypted",
+  "deletedBy"
+]);
+
+const alwaysSensitiveProjection = "-passwordHash -accessTokenEncrypted -refreshTokenEncrypted -sessionKeyEncrypted";
+const listSensitiveProjection = `${alwaysSensitiveProjection} -configEncrypted`;
+const adminResponseSensitiveKeys = new Set([
+  "__v",
+  "passwordHash",
+  "accessTokenEncrypted",
+  "refreshTokenEncrypted",
+  "sessionKeyEncrypted"
+]);
+const configEditableResources = new Set([
+  "payment-providers",
+  "newapi-providers",
+  "generation-provider-configs",
+  "crypto-acquiring-settings"
+]);
+
+function sanitizeAdminValue(value: unknown, options: { includeConfigEncrypted?: boolean } = {}, depth = 0): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeAdminValue(item, options, depth));
+  }
+  if (value instanceof Date || !value || typeof value !== "object") {
+    return value;
+  }
+  const source = typeof (value as any).toJSON === "function" ? (value as any).toJSON() : value;
+  return Object.fromEntries(
+    Object.entries(source as Record<string, unknown>)
+      .filter(([key]) => {
+        if (adminResponseSensitiveKeys.has(key)) return false;
+        if (key === "configEncrypted" && !(options.includeConfigEncrypted && depth === 0)) return false;
+        return true;
+      })
+      .map(([key, item]) => [key, sanitizeAdminValue(item, options, depth + 1)])
+  );
+}
+
+function sanitizeAdminResource(resource: string, value: unknown, options: { includeConfigEncrypted?: boolean } = {}) {
+  return sanitizeAdminValue(value, {
+    includeConfigEncrypted: options.includeConfigEncrypted && configEditableResources.has(resource)
+  });
+}
+
+function csvCell(value: unknown) {
+  if (value === null || value === undefined) return "";
+  const normalized = value instanceof Date
+    ? value.toISOString()
+    : typeof value === "object"
+      ? JSON.stringify(value)
+      : String(value);
+  return `"${normalized.replace(/"/g, "\"\"")}"`;
+}
+
+function toCsv(rows: Record<string, unknown>[]) {
+  const keys = Array.from(new Set(rows.flatMap((row) => Object.keys(row))))
+    .filter((key) => !exportOmitKeys.has(key))
+    .slice(0, 80);
+  if (!keys.length) {
+    return "\uFEFFempty\r\n";
+  }
+  const lines = [
+    keys.map(csvCell).join(","),
+    ...rows.map((row) => keys.map((key) => csvCell(row[key])).join(","))
+  ];
+  return `\uFEFF${lines.join("\r\n")}\r\n`;
+}
+
+function adminExportDownloadPath(exportTaskId: string) {
+  return `${env.API_PREFIX}/admin/export-tasks/${exportTaskId}/download`;
+}
+
+function exportFileStem(module: string) {
+  return module.replace(/[\\/]+/g, "-").replace(/[^a-zA-Z0-9._-]+/g, "-");
+}
+
+function normalizeExportFilters(filters: Record<string, unknown> = {}, ids: string[] = []) {
+  const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+  const invalid = uniqueIds.find((id) => !mongoose.isValidObjectId(id));
+  if (invalid) {
+    throw new ApiError(400, "INVALID_OBJECT_ID", "导出数据中存在不合法的数据 ID");
+  }
+  return {
+    ...filters,
+    ...(uniqueIds.length ? { ids: uniqueIds } : {})
+  };
+}
+
+async function createAdminExportTask(req: any, module: string, filters: Record<string, unknown> = {}, ids: string[] = []) {
+  const model = getModel(module);
+  const exportFilters = normalizeExportFilters(filters, ids);
+  const query = buildQueryFromParams(exportFilters, module);
+  const task = await ExportTaskModel.create({
+    module,
+    filters: exportFilters,
+    status: "processing",
+    provider: "aliyun-oss",
+    createdBy: req.auth!.objectId
+  });
+  try {
+    const rows = await model.find(query).sort(buildSortFromParams(exportFilters)).lean();
+    const csv = toCsv(rows.map((row) => sanitizeAdminResource(module, row)) as Record<string, unknown>[]);
+    const ossKey = createExportObjectKey(task._id.toString());
+    const contentType = "text/csv; charset=utf-8";
+    const uploaded = await putObjectToOss(ossKey, csv, contentType);
+    task.status = "success";
+    task.totalRows = rows.length;
+    task.provider = uploaded.provider;
+    task.ossKey = uploaded.ossKey;
+    task.contentType = contentType;
+    task.fileSize = Buffer.byteLength(csv, "utf8");
+    task.fileUrl = uploaded.configured ? uploaded.publicUrl : adminExportDownloadPath(task._id.toString());
+    await task.save();
+    await writeAudit(req, "create", "export-tasks", task._id.toString(), task);
+    return task;
+  } catch (error) {
+    task.status = "failed";
+    task.failureReason = error instanceof Error ? error.message : "导出任务失败";
+    await task.save();
+    throw error;
+  }
+}
+
+async function createQueuedAdminExportTask(req: any, module: string, filters: Record<string, unknown> = {}, ids: string[] = []) {
+  getModel(module);
+  const exportFilters = normalizeExportFilters(filters, ids);
+  const task = await ExportTaskModel.create({
+    module,
+    filters: exportFilters,
+    status: "queued",
+    provider: "aliyun-oss",
+    contentType: "text/csv; charset=utf-8",
+    createdBy: req.auth!.objectId
+  });
+  task.fileUrl = adminExportDownloadPath(task._id.toString());
+  await task.save();
+  await writeAudit(req, "create", "export-tasks", task._id.toString(), task);
+  scheduleAdminExportTaskProcessing(task._id.toString());
+  return task;
+}
+
+function scheduleAdminExportTaskProcessing(taskId: string) {
+  const timer = setTimeout(() => {
+    void processAdminExportTask(taskId);
+  }, 0);
+  timer.unref?.();
+}
+
+async function processAdminExportTask(taskId: string) {
+  const task: any = await ExportTaskModel.findById(taskId);
+  if (!task || task.status !== "queued") return;
+  try {
+    task.status = "processing";
+    await task.save();
+    const module = String(task.module || "");
+    const model = getModel(module);
+    const exportFilters = (task.filters || {}) as Record<string, unknown>;
+    const query = buildQueryFromParams(exportFilters, module);
+    const rows = await model.find(query).sort(buildSortFromParams(exportFilters)).lean();
+    const csv = toCsv(rows.map((row) => sanitizeAdminResource(module, row)) as Record<string, unknown>[]);
+    const ossKey = createExportObjectKey(taskId);
+    const contentType = "text/csv; charset=utf-8";
+    const uploaded = await putObjectToOss(ossKey, csv, contentType);
+    task.status = "success";
+    task.totalRows = rows.length;
+    task.provider = uploaded.provider;
+    task.ossKey = uploaded.ossKey;
+    task.contentType = contentType;
+    task.fileSize = Buffer.byteLength(csv, "utf8");
+    task.fileUrl = uploaded.configured ? uploaded.publicUrl : adminExportDownloadPath(taskId);
+    await task.save();
+  } catch (error) {
+    task.status = "failed";
+    task.failureReason = error instanceof Error ? error.message : "Export task failed";
+    await task.save();
+  }
+}
+
+function toAdminUser(user: any) {
+  if (!user) return null;
+  return {
+    id: user._id?.toString?.() || user.id,
+    account: user.account,
+    email: user.email,
+    nickname: user.nickname,
+    role: user.role,
+    status: user.status,
+    lastLoginAt: user.lastLoginAt,
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+    deletedAt: user.deletedAt
+  };
+}
+
+const identityBodySchema = z.object({
+  provider: z.string().trim().min(2).max(80),
+  providerUserId: z.string().trim().min(1).max(256),
+  appId: z.string().trim().min(1).max(128).default("default"),
+  unionId: z.string().trim().max(256).nullable().optional(),
+  nickname: z.string().trim().max(120).nullable().optional(),
+  avatarUrl: z.string().trim().max(1024).nullable().optional()
+});
+
+const createIdentityBodySchema = identityBodySchema.extend({
+  userId: z.string().optional(),
+  setPrimary: z.boolean().default(false)
+});
+
+const patchIdentityBodySchema = identityBodySchema.partial().refine((value) => Object.keys(value).length > 0, {
+  message: "至少需要提交一个登录身份字段"
+});
+
+function assertObjectId(id: string, message: string) {
+  if (!mongoose.isValidObjectId(id)) {
+    throw new ApiError(400, "INVALID_OBJECT_ID", message);
+  }
+  return id;
+}
+
+function sameObjectId(left: unknown, right: unknown) {
+  if (left === null || left === undefined || right === null || right === undefined) {
+    return false;
+  }
+  return String(left) === String(right);
+}
+
+function assignNullableString(target: any, key: string, value: unknown) {
+  if (value === null || value === "") {
+    target[key] = undefined;
+    return;
+  }
+  target[key] = value;
+}
+
+function toAdminIdentity(identity: any) {
+  if (!identity) return null;
+  const value = typeof identity.toJSON === "function" ? identity.toJSON() : { ...identity };
+  value.id = value.id || value._id?.toString?.();
+  delete value._id;
+  delete value.__v;
+  delete value.accessTokenEncrypted;
+  delete value.refreshTokenEncrypted;
+  delete value.sessionKeyEncrypted;
+  return value;
+}
+
+async function assertUserForIdentity(userId: string) {
+  assertObjectId(userId, "用户 ID 不合法");
+  return assertFound(await UserModel.findById(userId), "用户不存在");
+}
+
+async function assertIdentityForUser(userId: string, identityId: string, includeDeleted = true) {
+  assertObjectId(userId, "用户 ID 不合法");
+  assertObjectId(identityId, "登录身份 ID 不合法");
+  const query: Record<string, unknown> = { _id: identityId, userId };
+  if (!includeDeleted) {
+    query.deletedAt = null;
+  }
+  return assertFound(await AuthIdentityModel.findOne(query), "登录身份不存在");
+}
+
+async function assertIdentityKeyAvailable(
+  provider: string,
+  providerUserId: string,
+  appId: string,
+  excludeId?: unknown
+) {
+  const query: Record<string, unknown> = { provider, providerUserId, appId };
+  if (excludeId) {
+    query._id = { $ne: excludeId };
+  }
+  const exists = await AuthIdentityModel.findOne(query).select("_id userId deletedAt").lean();
+  if (exists) {
+    throw new ApiError(409, "AUTH_IDENTITY_EXISTS", "该平台登录身份已存在，请先处理原身份记录");
+  }
+}
+
+async function updatePrimaryIdentityAfterRemoval(user: any, removedIdentityId: unknown) {
+  if (!sameObjectId(user.primaryIdentityId, removedIdentityId)) {
+    return;
+  }
+  const nextPrimary = await AuthIdentityModel.findOne({
+    userId: user._id,
+    _id: { $ne: removedIdentityId },
+    deletedAt: null
+  }).sort({ createdAt: -1 });
+  if (nextPrimary) {
+    user.primaryIdentityId = nextPrimary._id;
+  } else {
+    user.set("primaryIdentityId", undefined);
+  }
+  await user.save();
+}
+
+type CreateIdentityBody = z.infer<typeof createIdentityBodySchema>;
+type PatchIdentityBody = z.infer<typeof patchIdentityBodySchema>;
+
+async function assertIdentityById(identityId: string, includeDeleted = true) {
+  assertObjectId(identityId, "登录身份 ID 不合法");
+  const query: Record<string, unknown> = { _id: identityId };
+  if (!includeDeleted) {
+    query.deletedAt = null;
+  }
+  return assertFound(await AuthIdentityModel.findOne(query), "登录身份不存在");
+}
+
+async function bindIdentityToUser(req: any, userId: string, body: CreateIdentityBody) {
+  const user: any = await assertUserForIdentity(userId);
+  const existing: any = await AuthIdentityModel.findOne({
+    provider: body.provider,
+    providerUserId: body.providerUserId,
+    appId: body.appId
+  });
+
+  if (existing && !sameObjectId(existing.userId, user._id) && !existing.deletedAt) {
+    throw new ApiError(409, "AUTH_IDENTITY_BOUND", "该平台登录身份已绑定到其他用户");
+  }
+
+  const before = existing ? toAdminIdentity(existing.toObject()) : undefined;
+  const identity: any = existing || await AuthIdentityModel.create({
+    userId: user._id,
+    provider: body.provider,
+    providerUserId: body.providerUserId,
+    appId: body.appId
+  });
+
+  identity.userId = user._id;
+  identity.provider = body.provider;
+  identity.providerUserId = body.providerUserId;
+  identity.appId = body.appId;
+  if ("unionId" in body) assignNullableString(identity, "unionId", body.unionId);
+  if ("nickname" in body) assignNullableString(identity, "nickname", body.nickname);
+  if ("avatarUrl" in body) assignNullableString(identity, "avatarUrl", body.avatarUrl);
+  identity.deletedAt = null;
+  identity.deletedBy = null;
+  await identity.save();
+
+  if (body.setPrimary || !user.primaryIdentityId) {
+    user.primaryIdentityId = identity._id;
+    await user.save();
+  }
+
+  await writeAudit(req, "identity_bind", "users", user._id.toString(), {
+    user: toAdminUser(user),
+    identity: toAdminIdentity(identity),
+    setPrimary: body.setPrimary
+  }, before);
+
+  return { user, identity };
+}
+
+async function updateIdentity(req: any, identity: any, body: PatchIdentityBody) {
+  const nextProvider = body.provider ?? identity.provider;
+  const nextProviderUserId = body.providerUserId ?? identity.providerUserId;
+  const nextAppId = body.appId ?? identity.appId ?? "default";
+  await assertIdentityKeyAvailable(nextProvider, nextProviderUserId, nextAppId, identity._id);
+
+  const before = toAdminIdentity(identity.toObject());
+  if ("provider" in body) identity.provider = body.provider;
+  if ("providerUserId" in body) identity.providerUserId = body.providerUserId;
+  if ("appId" in body) identity.appId = body.appId || "default";
+  if ("unionId" in body) assignNullableString(identity, "unionId", body.unionId);
+  if ("nickname" in body) assignNullableString(identity, "nickname", body.nickname);
+  if ("avatarUrl" in body) assignNullableString(identity, "avatarUrl", body.avatarUrl);
+  await identity.save();
+
+  await writeAudit(req, "identity_update", "auth-identities", identity._id.toString(), toAdminIdentity(identity), before);
+  return identity;
+}
+
+async function removeIdentity(req: any, identity: any) {
+  const user: any = await assertUserForIdentity(identity.userId.toString());
+  const before = toAdminIdentity(identity.toObject());
+  identity.deletedAt = new Date();
+  identity.deletedBy = req.auth!.objectId;
+  await identity.save();
+  await updatePrimaryIdentityAfterRemoval(user, identity._id);
+  await writeAudit(req, "identity_unbind", "auth-identities", identity._id.toString(), {
+    user: toAdminUser(user),
+    identity: toAdminIdentity(identity)
+  }, before);
+  return { user, identity };
+}
+
+async function restoreIdentity(req: any, identity: any, setPrimary = false) {
+  const user: any = await assertUserForIdentity(identity.userId.toString());
+  await assertIdentityKeyAvailable(identity.provider, identity.providerUserId, identity.appId || "default", identity._id);
+  const before = toAdminIdentity(identity.toObject());
+  identity.deletedAt = null;
+  identity.deletedBy = null;
+  await identity.save();
+  if (setPrimary || !user.primaryIdentityId) {
+    user.primaryIdentityId = identity._id;
+    await user.save();
+  }
+  await writeAudit(req, "identity_restore", "auth-identities", identity._id.toString(), {
+    user: toAdminUser(user),
+    identity: toAdminIdentity(identity),
+    setPrimary
+  }, before);
+  return { user, identity };
+}
+
+function dayLabels(days: number) {
+  return Array.from({ length: days }).map((_, index) => {
+    const date = new Date();
+    date.setDate(date.getDate() - (days - index - 1));
+    date.setHours(0, 0, 0, 0);
+    return date.toISOString().slice(0, 10);
+  });
+}
+
+async function dailyAggregate(model: AnyModel, options: {
+  days: number;
+  match?: Record<string, unknown>;
+  sumField?: string;
+}) {
+  const labels = dayLabels(options.days);
+  const since = new Date(labels[0]);
+  const rows = await model.aggregate([
+    { $match: { ...(options.match || {}), createdAt: { $gte: since } } },
+    {
+      $group: {
+        _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
+        count: { $sum: 1 },
+        amount: options.sumField ? { $sum: `$${options.sumField}` } : { $sum: 0 }
+      }
+    },
+    { $sort: { _id: 1 } }
+  ]);
+  const map = new Map(rows.map((row) => [row._id, row]));
+  return labels.map((date) => ({
+    date,
+    count: map.get(date)?.count || 0,
+    amount: map.get(date)?.amount || 0
+  }));
+}
+
+const dashboardChartKeys = ["registrations", "generations", "payments", "works"] as const;
+type DashboardChartKey = typeof dashboardChartKeys[number];
+
+const dashboardChartExportBodySchema = z.object({
+  chart: z.enum(dashboardChartKeys).default("registrations"),
+  days: z.coerce.number().min(7).max(30).default(7)
+});
+
+const dashboardChartConfig: Record<DashboardChartKey, {
+  title: string;
+  valueKey: "count" | "amount";
+  valueSuffix?: string;
+  valueDivisor?: number;
+}> = {
+  registrations: { title: "USER REGISTRATIONS", valueKey: "count", valueSuffix: "" },
+  generations: { title: "GENERATION TASKS", valueKey: "count", valueSuffix: "" },
+  payments: { title: "PAYMENT AMOUNT CNY", valueKey: "amount", valueSuffix: " CNY", valueDivisor: 100 },
+  works: { title: "WORK OUTPUT", valueKey: "count", valueSuffix: "" }
+};
+
+function normalizeDashboardChart(value: unknown): DashboardChartKey {
+  const key = String(value || "registrations");
+  return dashboardChartKeys.includes(key as DashboardChartKey) ? key as DashboardChartKey : "registrations";
+}
+
+function normalizeDashboardDays(value: unknown) {
+  const days = Number(value || 7);
+  if (!Number.isFinite(days)) return 7;
+  return Math.min(Math.max(Math.trunc(days), 7), 30);
+}
+
+async function dashboardChartPoints(chart: DashboardChartKey, days: number): Promise<ChartPoint[]> {
+  if (chart === "registrations") {
+    return dailyAggregate(UserModel, { days, match: { role: "user", deletedAt: null } });
+  }
+  if (chart === "generations") {
+    return dailyAggregate(GenerationTaskModel, { days, match: { deletedAt: null } });
+  }
+  if (chart === "payments") {
+    return dailyAggregate(PaymentOrderModel, { days, match: { status: "paid", deletedAt: null }, sumField: "amount" });
+  }
+  return dailyAggregate(WorkModel, { days, match: { deletedAt: null } });
+}
+
+async function renderDashboardChartExport(filters: Record<string, unknown>) {
+  const chart = normalizeDashboardChart(filters.chart);
+  const days = normalizeDashboardDays(filters.days);
+  const config = dashboardChartConfig[chart];
+  const points = await dashboardChartPoints(chart, days);
+  const png = renderDashboardChartPng({
+    title: config.title,
+    subtitle: `LAST ${days} DAYS`,
+    points,
+    valueKey: config.valueKey,
+    valueSuffix: config.valueSuffix,
+    valueDivisor: config.valueDivisor
+  });
+  return { chart, days, points, png, config };
+}
+
+async function createDashboardChartExportTask(req: any, input: { chart: DashboardChartKey; days: number }) {
+  const filters = { chart: input.chart, days: input.days };
+  const task = await ExportTaskModel.create({
+    module: "dashboard-charts",
+    filters,
+    status: "processing",
+    provider: "aliyun-oss",
+    createdBy: req.auth!.objectId,
+    contentType: "image/png"
+  });
+
+  try {
+    const { png } = await renderDashboardChartExport(filters);
+    const ossKey = createExportObjectKey(task._id.toString(), "png");
+    const uploaded = await putObjectToOss(ossKey, png, "image/png");
+    task.status = "success";
+    task.totalRows = 1;
+    task.provider = uploaded.provider;
+    task.ossKey = uploaded.ossKey;
+    task.contentType = "image/png";
+    task.fileSize = png.byteLength;
+    task.fileUrl = uploaded.configured ? uploaded.publicUrl : adminExportDownloadPath(task._id.toString());
+    await task.save();
+    await writeAudit(req, "export_png", "dashboard-charts", task._id.toString(), task);
+    return task;
+  } catch (error) {
+    task.status = "failed";
+    task.failureReason = error instanceof Error ? error.message : "Dashboard PNG 导出失败";
+    await task.save();
+    throw error;
+  }
+}
+
+async function createQueuedDashboardChartExportTask(req: any, input: { chart: DashboardChartKey; days: number }) {
+  const filters = { chart: input.chart, days: input.days };
+  const task = await ExportTaskModel.create({
+    module: "dashboard-charts",
+    filters,
+    status: "queued",
+    provider: "aliyun-oss",
+    createdBy: req.auth!.objectId,
+    contentType: "image/png"
+  });
+  task.fileUrl = adminExportDownloadPath(task._id.toString());
+  await task.save();
+  await writeAudit(req, "export_png", "dashboard-charts", task._id.toString(), task);
+  scheduleDashboardChartExportTaskProcessing(task._id.toString());
+  return task;
+}
+
+function scheduleDashboardChartExportTaskProcessing(taskId: string) {
+  const timer = setTimeout(() => {
+    void processDashboardChartExportTask(taskId);
+  }, 0);
+  timer.unref?.();
+}
+
+async function processDashboardChartExportTask(taskId: string) {
+  const task: any = await ExportTaskModel.findById(taskId);
+  if (!task || task.status !== "queued") return;
+  try {
+    task.status = "processing";
+    await task.save();
+    const { png } = await renderDashboardChartExport((task.filters || {}) as Record<string, unknown>);
+    const ossKey = createExportObjectKey(taskId, "png");
+    const uploaded = await putObjectToOss(ossKey, png, "image/png");
+    task.status = "success";
+    task.totalRows = 1;
+    task.provider = uploaded.provider;
+    task.ossKey = uploaded.ossKey;
+    task.contentType = "image/png";
+    task.fileSize = png.byteLength;
+    task.fileUrl = uploaded.configured ? uploaded.publicUrl : adminExportDownloadPath(taskId);
+    await task.save();
+  } catch (error) {
+    task.status = "failed";
+    task.failureReason = error instanceof Error ? error.message : "Dashboard PNG export failed";
+    await task.save();
+  }
+}
+
+const newApiProviderTestBodySchema = z.object({
+  dryRun: z.boolean().default(true),
+  model: z.string().trim().min(1).max(200).optional(),
+  prompt: z.string().trim().min(1).max(4000).optional(),
+  toolKey: z.string().trim().min(1).max(120).optional(),
+  params: z.record(z.unknown()).optional()
+});
+
+const newApiProviderModelTestBodySchema = newApiProviderTestBodySchema.extend({
+  prompt: z.string().trim().min(1).max(4000).default("seeFactory admin model test")
+});
+
+const newApiProviderReorderBodySchema = z.object({
+  ids: z.array(z.string()).optional(),
+  items: z.array(z.object({
+    id: z.string().optional(),
+    key: z.string().optional(),
+    sort: z.number().optional()
+  })).optional()
+});
+
+const paymentProviderTestBodySchema = z.object({
+  dryRun: z.boolean().default(true)
+});
+
+const agreementTypeSchema = z.enum(["user", "privacy", "creator", "agent"]);
+
+const agreementBodySchema = z.object({
+  type: agreementTypeSchema.optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+  version: z.string().trim().min(1).max(80).optional(),
+  contentMarkdown: z.string().trim().min(1).max(200000).optional(),
+  externalUrl: z.string().trim().max(1024).nullable().optional(),
+  status: z.enum(["draft", "published", "archived"]).optional()
+});
+
+const agentRelationCreateBodySchema = z.object({
+  userId: z.string().trim().min(1),
+  agentId: z.string().trim().min(1),
+  inviteCode: z.string().trim().max(64).optional(),
+  status: z.enum(["active", "disabled"]).default("active")
+});
+
+const agentRelationPatchBodySchema = z.object({
+  userId: z.string().trim().min(1).optional(),
+  agentId: z.string().trim().min(1).optional(),
+  inviteCode: z.string().trim().max(64).optional(),
+  status: z.enum(["active", "disabled"]).optional()
+});
+
+const agentRelationRebindBodySchema = z.object({
+  agentId: z.string().trim().min(1),
+  inviteCode: z.string().trim().max(64).optional()
+});
+
+const agentCommissionSettleBodySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(1000).default(200)
+});
+
+const bulkIdsBodySchema = z.object({
+  ids: z.array(z.string().trim().min(1)).min(1).max(1000)
+});
+
+const genericBulkBlockedResources = new Set([
+  "audit-logs",
+  "export-tasks",
+  "credit-transactions",
+  "wallet-accounts",
+  "wallet-transactions",
+  "generation-tasks",
+  "payment-orders",
+  "payment/crypto-orders",
+  "payment/telegram-stars-orders",
+  "crypto-payments",
+  "wallet-withdrawals",
+  "gallery-works"
+]);
+
+const genericCreateBlockedResources = new Set([
+  ...genericBulkBlockedResources,
+  "assets",
+  "works",
+  "commission-records"
+]);
+
+const genericUpdateBlockedResources = new Set([
+  "audit-logs",
+  "export-tasks",
+  "credit-transactions",
+  "wallet-accounts",
+  "wallet-transactions",
+  "generation-tasks",
+  "payment-orders",
+  "payment/crypto-orders",
+  "payment/telegram-stars-orders",
+  "crypto-payments",
+  "wallet-withdrawals",
+  "assets",
+  "works",
+  "commission-records"
+]);
+
+const genericDeleteRestoreBlockedResources = new Set([
+  ...genericBulkBlockedResources
+]);
+
+function parseBulkObjectIds(body: unknown) {
+  const parsed = bulkIdsBodySchema.parse(body || {});
+  const ids = Array.from(new Set(parsed.ids));
+  const invalid = ids.find((id) => !mongoose.isValidObjectId(id));
+  if (invalid) {
+    throw new ApiError(400, "INVALID_OBJECT_ID", "批量操作中存在不合法的数据 ID");
+  }
+  return ids;
+}
+
+function assertGenericBulkResource(resource: string) {
+  if (genericBulkBlockedResources.has(resource)) {
+    throw new ApiError(400, "ADMIN_BULK_ACTION_UNSUPPORTED", "该资源不允许通用批量删除或恢复");
+  }
+  return getModel(resource);
+}
+
+function assertGenericMutationResource(resource: string, action: "create" | "update" | "delete" | "restore") {
+  const blocked = action === "create"
+    ? genericCreateBlockedResources
+    : action === "update"
+      ? genericUpdateBlockedResources
+      : genericDeleteRestoreBlockedResources;
+  if (blocked.has(resource)) {
+    throw new ApiError(400, "ADMIN_GENERIC_MUTATION_UNSUPPORTED", "该资源不允许通过通用写入接口操作，请使用专用动作接口");
+  }
+  return getModel(resource);
+}
+
+const forbiddenCryptoBridgeConfigKeys = new Set([
+  "bridgeapikeys",
+  "bridgeapikey",
+  "bridgeapisecret",
+  "apikey",
+  "apisecret"
+]);
+
+function cryptoBridgeConfigSecretKeys(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  return Object.keys(value as Record<string, unknown>).filter((key) => (
+    forbiddenCryptoBridgeConfigKeys.has(key.replace(/[\s_-]/g, "").toLowerCase())
+  ));
+}
+
+function assertCryptoBridgeProviderConfigPolicy(resource: string, body: Record<string, unknown>, current: Record<string, unknown> | null = null) {
+  if (resource !== "payment-providers") return;
+  const provider = String(body.provider ?? current?.provider ?? "");
+  if (provider !== "crypto_bridge") return;
+
+  const currentConfig = current?.configEncrypted;
+  const nextConfig = Object.prototype.hasOwnProperty.call(body, "configEncrypted")
+    ? body.configEncrypted
+    : currentConfig;
+  const forbiddenKeys = cryptoBridgeConfigSecretKeys(nextConfig);
+  if (!forbiddenKeys.length) return;
+
+  throw new ApiError(422, "CRYPTO_BRIDGE_ADMIN_KEY_FORBIDDEN", "Bridge API Key 只能通过环境变量 BRIDGE_API_KEYS 注入，不能保存在 Admin 支付渠道配置中", {
+    fieldErrors: {
+      configEncrypted: `请删除 ${forbiddenKeys.join(", ")}，改用部署环境变量 BRIDGE_API_KEYS`
+    },
+    action: "fix_form"
+  });
+}
+
+function softDeleteUpdateForResource(resource: string, operatorId: unknown) {
+  return {
+    deletedAt: new Date(),
+    deletedBy: operatorId,
+    ...(resource === "users" ? { status: "deleted" } : {})
+  };
+}
+
+function restoreUpdateForResource(resource: string) {
+  return {
+    deletedAt: null,
+    deletedBy: null,
+    ...(resource === "users" ? { status: "active" } : {})
+  };
+}
+
+function newApiProviderAdminModule(req: any) {
+  return String(req.path || "").startsWith("/generation-provider-configs")
+    ? "generation-provider-configs"
+    : "newapi-providers";
+}
+
+async function assertNewApiProvider(id: string) {
+  assertObjectId(id, "NewAPI 渠道 ID 不合法");
+  const provider = assertFound(await GenerationProviderConfigModel.findById(id), "NewAPI 渠道不存在");
+  if (provider.provider !== "newapi") {
+    throw new ApiError(400, "NEWAPI_PROVIDER_REQUIRED", "该渠道不是 NewAPI 类型");
+  }
+  return provider;
+}
+
+async function saveNewApiHealth(provider: any, isOk: boolean) {
+  provider.healthStatus = isOk ? "ok" : "degraded";
+  await provider.save();
+}
+
+async function assertPaymentProvider(id: string) {
+  assertObjectId(id, "支付渠道 ID 不合法");
+  return assertFound(await PaymentProviderConfigModel.findById(id), "支付渠道不存在");
+}
+
+const handleNewApiProviderTest = asyncHandler(async (req, res) => {
+  const body = newApiProviderTestBodySchema.parse(req.body || {});
+  const provider = await assertNewApiProvider(req.params.id);
+  const before = provider.toObject();
+  const result = await testNewApiProviderConfig(provider, body);
+  await saveNewApiHealth(provider, result.ok);
+  await writeAudit(req, "test", newApiProviderAdminModule(req), provider._id.toString(), result, before);
+  ok(res, result);
+});
+
+const handleNewApiProviderModelTest = asyncHandler(async (req, res) => {
+  const body = newApiProviderModelTestBodySchema.parse(req.body || {});
+  const provider = await assertNewApiProvider(req.params.id);
+  const before = provider.toObject();
+  const result = body.dryRun === false
+    ? await runNewApiGenerationWithProvider({
+      taskId: `admin-test-${Date.now()}`,
+      toolKey: body.toolKey || "admin-newapi-test",
+      prompt: body.prompt,
+      params: {
+        ratio: "1:1",
+        ...(body.params || {}),
+        ...(body.model ? { model: body.model } : {})
+      },
+      resultCount: 1
+    }, provider)
+    : await testNewApiProviderConfig(provider, body);
+
+  await saveNewApiHealth(provider, result.ok);
+  await writeAudit(
+    req,
+    body.dryRun === false ? "test_model" : "test_model_preview",
+    newApiProviderAdminModule(req),
+    provider._id.toString(),
+    result,
+    before
+  );
+  ok(res, result);
+});
+
+const handleNewApiProviderReorder = asyncHandler(async (req, res) => {
+  const body = newApiProviderReorderBodySchema.parse(req.body || {});
+  const items: Array<{ id?: string; key?: string; sort?: number }> = body.items?.length
+    ? body.items
+    : (body.ids || []).map((id, index) => ({ id, sort: (index + 1) * 10 }));
+
+  if (!items.length) {
+    throw new ApiError(400, "NEWAPI_REORDER_EMPTY", "请提交需要排序的 NewAPI 渠道");
+  }
+
+  let matchedCount = 0;
+  let modifiedCount = 0;
+  for (const [index, item] of items.entries()) {
+    const sort = item.sort ?? (index + 1) * 10;
+    let filter: Record<string, unknown>;
+    if (item.id) {
+      filter = { _id: assertObjectId(item.id, "NewAPI 渠道 ID 不合法"), provider: "newapi" };
+    } else if (item.key) {
+      filter = { key: item.key, provider: "newapi" };
+    } else {
+      throw new ApiError(400, "NEWAPI_REORDER_ITEM_INVALID", "排序项必须包含 id 或 key");
+    }
+    const result = await GenerationProviderConfigModel.updateOne(filter, { sort });
+    matchedCount += result.matchedCount;
+    modifiedCount += result.modifiedCount;
+  }
+
+  const list = await GenerationProviderConfigModel.find({ provider: "newapi", deletedAt: null })
+    .select(listSensitiveProjection)
+    .sort({ sort: 1, createdAt: -1 })
+    .lean();
+  const payload = { matchedCount, modifiedCount, list };
+  await writeAudit(req, "reorder", newApiProviderAdminModule(req), undefined, payload);
+  ok(res, payload);
+});
+
+const handlePaymentProviderTest = asyncHandler(async (req, res) => {
+  const body = paymentProviderTestBodySchema.parse(req.body || {});
+  const provider = await assertPaymentProvider(req.params.id);
+  const before = provider.toObject();
+  const result = await testPaymentProviderConfig(provider, body);
+  provider.healthStatus = result.ok ? "ok" : "degraded";
+  await provider.save();
+  await writeAudit(req, "test", "payment-providers", provider._id.toString(), result, before);
+  ok(res, result);
+});
+
+adminRouter.post(
+  "/auth/login",
+  adminAuthRateLimit,
+  asyncHandler(async (req, res) => {
+    const body = z.object({ account: z.string(), password: z.string() }).parse(req.body);
+    const result = await loginAdmin(body.account, body.password);
+    ok(res, result);
+  })
+);
+
+adminRouter.post("/auth/refresh", adminAuthRateLimit, asyncHandler(async (req, res) => {
+  const body = z.object({ refreshToken: z.string() }).parse(req.body);
+  const result = await refreshAuthSession(body.refreshToken);
+  if (result.user.role !== "super_admin") {
+    throw new ApiError(403, "ADMIN_REQUIRED", "无权访问管理后台");
+  }
+  ok(res, result);
+}));
+
+adminRouter.post("/auth/logout", requireAdmin, asyncHandler(async (req, res) => {
+  const body = z.object({ refreshToken: z.string().optional() }).parse(req.body || {});
+  await revokeAuthSession({ refreshToken: body.refreshToken, sessionId: req.auth?.sessionId });
+  ok(res, true);
+}));
+
+adminRouter.get("/auth/me", requireAdmin, asyncHandler(async (req, res) => {
+  const admin = assertFound(
+    await UserModel.findOne({
+      _id: req.auth!.objectId,
+      role: "super_admin",
+      status: "active",
+      deletedAt: null
+    }).select(listSensitiveProjection).lean(),
+    "管理员不存在或已停用"
+  );
+  ok(res, { admin: toAdminUser(admin) });
+}));
+
+adminRouter.get("/dashboard/summary", requireAdmin, asyncHandler(async (_req, res) => {
+  const now = new Date();
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  const [
+    users,
+    todayUsers,
+    activeTasks,
+    failedTasks,
+    works,
+    galleryWorks,
+    pendingPayments
+  ] = await Promise.all([
+    UserModel.countDocuments({ role: "user", deletedAt: null }),
+    UserModel.countDocuments({ role: "user", createdAt: { $gte: start }, deletedAt: null }),
+    GenerationTaskModel.countDocuments({ status: { $in: ["queued", "processing"] }, deletedAt: null }),
+    GenerationTaskModel.countDocuments({ status: "failed", deletedAt: null }),
+    WorkModel.countDocuments({ deletedAt: null }),
+    WorkModel.countDocuments({ galleryVisible: true, galleryStatus: "published", deletedAt: null }),
+    PaymentOrderModel.countDocuments({ status: "pending", deletedAt: null })
+  ]);
+  ok(res, {
+    users,
+    todayUsers,
+    activeTasks,
+    failedTasks,
+    works,
+    galleryWorks,
+    pendingPayments,
+    health: "ok"
+  });
+}));
+
+adminRouter.get("/dashboard/charts", requireAdmin, asyncHandler(async (req, res) => {
+  const days = Math.min(Math.max(Number(req.query.days || 7), 7), 30);
+  const [registrations, generations, payments, works] = await Promise.all([
+    dailyAggregate(UserModel, { days, match: { role: "user", deletedAt: null } }),
+    dailyAggregate(GenerationTaskModel, { days, match: { deletedAt: null } }),
+    dailyAggregate(PaymentOrderModel, { days, match: { status: "paid", deletedAt: null }, sumField: "amount" }),
+    dailyAggregate(WorkModel, { days, match: { deletedAt: null } })
+  ]);
+  ok(res, {
+    days,
+    registrations,
+    generations,
+    payments,
+    works,
+    exportPngSupported: true
+  });
+}));
+
+adminRouter.post("/dashboard/charts/export-png", requireAdmin, asyncHandler(async (req, res) => {
+  const body = dashboardChartExportBodySchema.parse(req.body || {});
+  created(res, await createQueuedDashboardChartExportTask(req, body));
+}));
+
+adminRouter.get("/users/:id/identities", requireAdmin, asyncHandler(async (req, res) => {
+  const user: any = await assertUserForIdentity(req.params.id);
+  const query: Record<string, unknown> = { userId: user._id };
+  if (req.query.includeDeleted !== "true") {
+    query.deletedAt = null;
+  }
+  const list = await AuthIdentityModel.find(query).select(listSensitiveProjection).sort({ createdAt: -1 }).lean();
+  ok(res, {
+    user: toAdminUser(user),
+    primaryIdentityId: user.primaryIdentityId?.toString?.() || null,
+    list: list.map(toAdminIdentity)
+  });
+}));
+
+adminRouter.post("/users/:id/identities", requireAdmin, asyncHandler(async (req, res) => {
+  const body = createIdentityBodySchema.parse(req.body);
+  const result = await bindIdentityToUser(req, req.params.id, body);
+  created(res, {
+    user: toAdminUser(result.user),
+    identity: toAdminIdentity(result.identity)
+  });
+}));
+
+adminRouter.patch("/users/:id/identities/:identityId", requireAdmin, asyncHandler(async (req, res) => {
+  const body = patchIdentityBodySchema.parse(req.body);
+  const identity = await assertIdentityForUser(req.params.id, req.params.identityId);
+  const updated = await updateIdentity(req, identity, body);
+  ok(res, toAdminIdentity(updated));
+}));
+
+adminRouter.delete("/users/:id/identities/:identityId", requireAdmin, asyncHandler(async (req, res) => {
+  const identity = await assertIdentityForUser(req.params.id, req.params.identityId);
+  const result = await removeIdentity(req, identity);
+  ok(res, {
+    user: toAdminUser(result.user),
+    identity: toAdminIdentity(result.identity)
+  });
+}));
+
+adminRouter.post("/users/:id/identities/:identityId/restore", requireAdmin, asyncHandler(async (req, res) => {
+  const body = z.object({ setPrimary: z.boolean().default(false) }).parse(req.body || {});
+  const identity = await assertIdentityForUser(req.params.id, req.params.identityId);
+  const result = await restoreIdentity(req, identity, body.setPrimary);
+  ok(res, {
+    user: toAdminUser(result.user),
+    identity: toAdminIdentity(result.identity)
+  });
+}));
+
+adminRouter.post("/users/:id/identities/:identityId/set-primary", requireAdmin, asyncHandler(async (req, res) => {
+  const user: any = await assertUserForIdentity(req.params.id);
+  const identity = await assertIdentityForUser(req.params.id, req.params.identityId, false);
+  const before = toAdminUser(user);
+  user.primaryIdentityId = identity._id;
+  await user.save();
+  await writeAudit(req, "identity_set_primary", "users", req.params.id, {
+    user: toAdminUser(user),
+    identity: toAdminIdentity(identity)
+  }, before);
+  ok(res, {
+    user: toAdminUser(user),
+    identity: toAdminIdentity(identity)
+  });
+}));
+
+adminRouter.post("/auth-identities", requireAdmin, asyncHandler(async (req, res) => {
+  const body = createIdentityBodySchema.parse(req.body);
+  if (!body.userId) {
+    throw new ApiError(400, "USER_ID_REQUIRED", "创建登录身份时必须指定用户 ID");
+  }
+  const result = await bindIdentityToUser(req, body.userId, body);
+  created(res, {
+    user: toAdminUser(result.user),
+    identity: toAdminIdentity(result.identity)
+  });
+}));
+
+adminRouter.get("/auth-identities/:id", requireAdmin, asyncHandler(async (req, res) => {
+  const identity = await assertIdentityById(req.params.id);
+  ok(res, toAdminIdentity(identity));
+}));
+
+adminRouter.patch("/auth-identities/:id", requireAdmin, asyncHandler(async (req, res) => {
+  const body = patchIdentityBodySchema.parse(req.body);
+  const identity = await assertIdentityById(req.params.id);
+  const updated = await updateIdentity(req, identity, body);
+  ok(res, toAdminIdentity(updated));
+}));
+
+adminRouter.delete("/auth-identities/:id", requireAdmin, asyncHandler(async (req, res) => {
+  const identity = await assertIdentityById(req.params.id);
+  const result = await removeIdentity(req, identity);
+  ok(res, {
+    user: toAdminUser(result.user),
+    identity: toAdminIdentity(result.identity)
+  });
+}));
+
+adminRouter.post("/auth-identities/:id/restore", requireAdmin, asyncHandler(async (req, res) => {
+  const body = z.object({ setPrimary: z.boolean().default(false) }).parse(req.body || {});
+  const identity = await assertIdentityById(req.params.id);
+  const result = await restoreIdentity(req, identity, body.setPrimary);
+  ok(res, {
+    user: toAdminUser(result.user),
+    identity: toAdminIdentity(result.identity)
+  });
+}));
+
+adminRouter.post("/auth-identities/:id/set-primary", requireAdmin, asyncHandler(async (req, res) => {
+  const identity = await assertIdentityById(req.params.id, false);
+  const user: any = await assertUserForIdentity(identity.userId.toString());
+  const before = toAdminUser(user);
+  user.primaryIdentityId = identity._id;
+  await user.save();
+  await writeAudit(req, "identity_set_primary", "auth-identities", identity._id.toString(), {
+    user: toAdminUser(user),
+    identity: toAdminIdentity(identity)
+  }, before);
+  ok(res, {
+    user: toAdminUser(user),
+    identity: toAdminIdentity(identity)
+  });
+}));
+
+adminRouter.post("/users/:id/credits-adjust", requireAdmin, asyncHandler(async (req, res) => {
+  const body = z.object({ amount: z.number(), reason: z.string().default("admin_adjust") }).parse(req.body);
+  const transaction = await adjustCredits({
+    userId: req.params.id as any,
+    type: "adjust",
+    amount: body.amount,
+    reason: body.reason,
+    operatorId: req.auth!.objectId
+  });
+  await writeAudit(req, "credits_adjust", "users", req.params.id, { amount: body.amount });
+  created(res, transaction);
+}));
+
+adminRouter.post("/generation-tasks/:id/retry", requireAdmin, asyncHandler(async (req, res) => {
+  const task = assertFound(await GenerationTaskModel.findById(req.params.id), "生成任务不存在");
+  if (task.status !== "failed") {
+    throw new ApiError(400, "TASK_NOT_RETRYABLE", "仅失败任务可重试");
+  }
+  const before = task.toObject();
+  const result = await retryGenerationTask(task._id);
+  await writeAudit(req, "retry", "generation-tasks", req.params.id, result, before);
+  ok(res, result);
+}));
+
+adminRouter.post("/generation-tasks/:id/sync", requireAdmin, asyncHandler(async (req, res) => {
+  const task = assertFound(await GenerationTaskModel.findById(req.params.id), "生成任务不存在");
+  await writeAudit(req, "sync", "generation-tasks", req.params.id, task);
+  ok(res, task);
+}));
+
+adminRouter.post("/generation-tasks/:id/cancel", requireAdmin, asyncHandler(async (req, res) => {
+  const task = assertFound(
+    await GenerationTaskModel.findOne({ _id: req.params.id, status: { $in: ["queued", "processing"] }, deletedAt: null }),
+    "任务不可取消"
+  );
+  const before = task.toObject();
+  task.status = "canceled";
+  task.finishedAt = new Date();
+  task.processingStartedAt = undefined;
+  await task.save();
+  await WorkModel.updateOne(
+    { generationTaskId: task._id },
+    { $set: { status: "canceled", failureReason: "管理员取消任务" } }
+  );
+  await rollbackTask(task._id, "generation_canceled_by_admin");
+  await writeAudit(req, "cancel", "generation-tasks", req.params.id, task, before);
+  ok(res, task);
+}));
+
+adminRouter.post("/gallery-works/:id/feature", requireAdmin, asyncHandler(async (req, res) => {
+  const work = assertFound(await WorkModel.findByIdAndUpdate(req.params.id, { galleryFeatured: true }, { new: true }), "作品不存在");
+  await writeAudit(req, "feature", "gallery-works", req.params.id, work);
+  ok(res, work);
+}));
+
+adminRouter.post("/gallery-works/:id/unfeature", requireAdmin, asyncHandler(async (req, res) => {
+  const work = assertFound(await WorkModel.findByIdAndUpdate(req.params.id, { galleryFeatured: false }, { new: true }), "作品不存在");
+  await writeAudit(req, "unfeature", "gallery-works", req.params.id, work);
+  ok(res, work);
+}));
+
+adminRouter.post("/gallery-works/:id/hide", requireAdmin, asyncHandler(async (req, res) => {
+  const work = assertFound(await WorkModel.findByIdAndUpdate(req.params.id, { galleryStatus: "hidden", galleryVisible: false }, { new: true }), "作品不存在");
+  await writeAudit(req, "hide", "gallery-works", req.params.id, work);
+  ok(res, work);
+}));
+
+adminRouter.post("/gallery-works/:id/restore", requireAdmin, asyncHandler(async (req, res) => {
+  const work = assertFound(await WorkModel.findByIdAndUpdate(req.params.id, { galleryStatus: "published", galleryVisible: true }, { new: true }), "作品不存在");
+  await writeAudit(req, "restore", "gallery-works", req.params.id, work);
+  ok(res, work);
+}));
+
+adminRouter.post("/payment-providers/:id/test", requireAdmin, handlePaymentProviderTest);
+
+const acquiringSettingBodySchema = z.object({
+  id: z.string().optional(),
+  key: z.string().trim().min(1).default("active-crypto-bridge"),
+  chain: z.string().trim().min(1),
+  chainName: z.string().trim().min(1).optional(),
+  token: z.string().trim().min(1),
+  receiveAddress: z.string().trim().min(4),
+  enabled: z.boolean().default(true),
+  active: z.boolean().default(true),
+  minAmountCents: z.number().optional(),
+  maxAmountCents: z.number().optional(),
+  priority: z.number().optional(),
+  sort: z.number().optional(),
+  remark: z.string().optional()
+});
+
+type CryptoAcquiringState = {
+  _id?: unknown;
+  active?: boolean | null;
+  enabled?: boolean | null;
+};
+
+const cryptoAcquiringEffectiveActiveQuery = {
+  bridgeProvider: "crypto_bridge",
+  active: true,
+  enabled: true,
+  deletedAt: null
+};
+
+function isEffectiveActiveCryptoAcquiring(value: CryptoAcquiringState) {
+  return value.active === true && value.enabled === true;
+}
+
+function normalizeCryptoAcquiringChain(value: unknown) {
+  const normalized = String(value || "").trim().toLowerCase();
+  const aliases: Record<string, string> = {
+    trc20: "tron",
+    tron: "tron",
+    eth: "ethereum",
+    erc20: "ethereum",
+    ethereum: "ethereum",
+    bnb: "bsc",
+    "bnb smart chain": "bsc",
+    bsc: "bsc",
+    bep20: "bsc",
+    matic: "polygon",
+    polygon: "polygon",
+    arbitrum: "arbitrum",
+    "arbitrum one": "arbitrum",
+    arb: "arbitrum",
+    base: "base",
+    sol: "solana",
+    solana: "solana",
+    ton: "ton"
+  };
+  return aliases[normalized] || normalized;
+}
+
+function withCryptoBridgeAcquiringDefaults(body: Record<string, unknown>, current: Record<string, unknown> = {}) {
+  const merged = { ...current, ...body };
+  const hasRouteInput = Boolean(merged.chain || merged.chainName || merged.token || merged.bridgeCurrency || merged.payCurrency);
+  const canonical = hasRouteInput
+    ? findCryptoToken(normalizeCryptoAcquiringChain(merged.chain || merged.chainName), String(merged.token || ""))
+    : null;
+  if (merged.active === true && merged.enabled === true && !String(merged.receiveAddress || "").trim()) {
+    throw new ApiError(422, "bridge_receive_address_missing", "启用 active 收单配置必须填写平台最终收款地址", {
+      fieldErrors: { receiveAddress: "请填写平台最终收款地址" },
+      action: "fix_form"
+    });
+  }
+  return {
+    ...body,
+    ...(canonical
+      ? {
+        chain: canonical.chain,
+        chainName: canonical.label,
+        token: canonical.token,
+        bridgeCurrency: canonical.bridgeCurrency,
+        payCurrency: canonical.bridgeCurrency
+      }
+      : {}),
+    bridgeProvider: "crypto_bridge",
+    confirmationSource: "provider_status"
+  };
+}
+
+async function reconcileSingleActiveCryptoAcquiringSetting(preferredId?: unknown) {
+  let preferred: any = null;
+  if (preferredId && mongoose.isValidObjectId(String(preferredId))) {
+    preferred = await CryptoAcquiringSettingModel.findOne({
+      ...cryptoAcquiringEffectiveActiveQuery,
+      _id: preferredId
+    }).select("_id").lean();
+  }
+  if (!preferred) {
+    preferred = await CryptoAcquiringSettingModel.findOne(cryptoAcquiringEffectiveActiveQuery)
+      .sort({ updatedAt: -1, _id: -1 })
+      .select("_id")
+      .lean();
+  }
+  if (!preferred?._id) return;
+  await CryptoAcquiringSettingModel.updateMany(
+    {
+      ...cryptoAcquiringEffectiveActiveQuery,
+      _id: { $ne: preferred._id }
+    },
+    { active: false }
+  );
+}
+
+async function reconcileAfterCryptoAcquiringChange(setting: CryptoAcquiringState | null | undefined) {
+  if (setting && isEffectiveActiveCryptoAcquiring(setting)) {
+    await reconcileSingleActiveCryptoAcquiringSetting(setting._id);
+  }
+}
+
+const agreementDefaultTitles: Record<z.infer<typeof agreementTypeSchema>, string> = {
+  user: "seeFactory 用户服务协议",
+  privacy: "seeFactory 隐私政策",
+  creator: "seeFactory 创作与生成服务条款",
+  agent: "seeFactory 代理推广协议"
+};
+
+function todayVersion() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function findAdminAgreementByType(type: z.infer<typeof agreementTypeSchema>) {
+  return AgreementModel.findOne({ type, deletedAt: null }).sort({
+    status: -1,
+    publishedAt: -1,
+    updatedAt: -1,
+    createdAt: -1
+  });
+}
+
+function agreementPayloadForType(type: z.infer<typeof agreementTypeSchema>, body: unknown) {
+  const parsed = agreementBodySchema.parse(body || {});
+  if (parsed.type && parsed.type !== type) {
+    throw new ApiError(422, "AGREEMENT_TYPE_MISMATCH", "协议类型与路径不一致", {
+      fieldErrors: { type: "协议类型必须与路径保持一致" },
+      action: "fix_form"
+    });
+  }
+  return {
+    ...parsed,
+    type
+  };
+}
+
+async function createAgreementDraft(req: any, type: z.infer<typeof agreementTypeSchema>, body: unknown) {
+  const parsed = agreementPayloadForType(type, body);
+  const doc = await AgreementModel.create({
+    type,
+    title: parsed.title || agreementDefaultTitles[type],
+    version: parsed.version || todayVersion(),
+    contentMarkdown: parsed.contentMarkdown || "# seeFactory 协议文本\n\n请在 Admin 后台补充协议正文。",
+    externalUrl: parsed.externalUrl || undefined,
+    status: parsed.status === "published" ? "draft" : (parsed.status || "draft"),
+    createdBy: req.auth!.objectId,
+    updatedBy: req.auth!.objectId
+  });
+  if (parsed.status === "published") {
+    return publishAgreement(req, doc, doc.toObject());
+  }
+  await writeAudit(req, "create", "agreements", doc._id.toString(), doc);
+  return doc;
+}
+
+async function updateAgreementDraft(req: any, agreement: any, body: unknown) {
+  const parsed = agreementPayloadForType(agreement.type, body);
+  const before = agreement.toObject();
+  if (parsed.title !== undefined) agreement.title = parsed.title;
+  if (parsed.version !== undefined) agreement.version = parsed.version;
+  if (parsed.contentMarkdown !== undefined) agreement.contentMarkdown = parsed.contentMarkdown;
+  if (parsed.externalUrl !== undefined) agreement.externalUrl = parsed.externalUrl || undefined;
+  if (parsed.status && parsed.status !== "published") {
+    agreement.status = parsed.status;
+    if (parsed.status === "draft") {
+      agreement.publishedAt = undefined;
+    }
+  }
+  agreement.updatedBy = req.auth!.objectId;
+  await agreement.save();
+  if (parsed.status === "published") {
+    return publishAgreement(req, agreement, before);
+  }
+  await writeAudit(req, "update", "agreements", agreement._id.toString(), agreement, before);
+  return agreement;
+}
+
+async function publishAgreement(req: any, agreement: any, before?: unknown) {
+  if (!String(agreement.contentMarkdown || "").trim()) {
+    throw new ApiError(422, "AGREEMENT_CONTENT_REQUIRED", "发布协议前必须填写完整正文", {
+      fieldErrors: { contentMarkdown: "请填写协议正文" },
+      action: "fix_form"
+    });
+  }
+  const previousPublished = await AgreementModel.find({
+    type: agreement.type,
+    status: "published",
+    deletedAt: null,
+    _id: { $ne: agreement._id }
+  }).select("_id type title version status publishedAt").lean();
+  await AgreementModel.updateMany(
+    {
+      type: agreement.type,
+      status: "published",
+      deletedAt: null,
+      _id: { $ne: agreement._id }
+    },
+    {
+      $set: {
+        status: "archived",
+        updatedBy: req.auth!.objectId
+      }
+    }
+  );
+  agreement.status = "published";
+  agreement.publishedAt = new Date();
+  agreement.updatedBy = req.auth!.objectId;
+  await agreement.save();
+  await writeAudit(req, "publish", "agreements", agreement._id.toString(), {
+    agreement,
+    archivedPreviousPublished: previousPublished
+  }, before);
+  return agreement;
+}
+
+function normalizeAdminInviteCode(value?: string | null) {
+  return String(value || "").trim().replace(/\s+/g, "").slice(0, 64);
+}
+
+async function assertAgentRelationParties(userId: string, agentId: string) {
+  assertObjectId(userId, "用户 ID 不合法");
+  assertObjectId(agentId, "代理 ID 不合法");
+  const [user, agent] = await Promise.all([
+    UserModel.findOne({ _id: userId, role: "user", deletedAt: null }).select("_id nickname status").lean(),
+    AgentProfileModel.findOne({ _id: agentId, deletedAt: null }).select("_id userId inviteCode status").lean()
+  ]);
+  if (!user) {
+    throw new ApiError(404, "AGENT_RELATION_USER_NOT_FOUND", "绑定用户不存在");
+  }
+  if (!agent) {
+    throw new ApiError(404, "AGENT_RELATION_AGENT_NOT_FOUND", "代理身份不存在");
+  }
+  if (String((agent as any).userId) === String((user as any)._id)) {
+    throw new ApiError(422, "AGENT_RELATION_SELF_BIND_FORBIDDEN", "不能将用户绑定为自己的代理", {
+      fieldErrors: { agentId: "代理身份不能属于被绑定用户本人" },
+      action: "fix_form"
+    });
+  }
+  return { user, agent };
+}
+
+async function reconcileActiveAgentRelation(userId: unknown, preferredId: unknown, operatorId: unknown) {
+  await AgentRelationModel.updateMany(
+    {
+      userId,
+      status: "active",
+      deletedAt: null,
+      _id: { $ne: preferredId }
+    },
+    {
+      $set: {
+        status: "disabled",
+        unboundAt: new Date(),
+        operatorId
+      }
+    }
+  );
+}
+
+async function createAdminAgentRelation(req: any, body: unknown) {
+  const parsed = agentRelationCreateBodySchema.parse(body || {});
+  const { agent } = await assertAgentRelationParties(parsed.userId, parsed.agentId);
+  const inviteCode = normalizeAdminInviteCode(parsed.inviteCode || (agent as any).inviteCode);
+  if (parsed.status === "active") {
+    const existingActive = await AgentRelationModel.findOne({
+      userId: parsed.userId,
+      status: "active",
+      deletedAt: null
+    }).select("_id").lean();
+    if (existingActive) {
+      throw new ApiError(409, "AGENT_RELATION_ACTIVE_EXISTS", "该用户已存在有效邀请关系，请使用改绑动作", {
+        fieldErrors: { userId: "该用户已有 active 邀请关系" },
+        action: "fix_form"
+      });
+    }
+  }
+  const relation = await AgentRelationModel.create({
+    userId: parsed.userId,
+    agentId: parsed.agentId,
+    inviteCode,
+    status: parsed.status,
+    boundAt: parsed.status === "active" ? new Date() : undefined,
+    unboundAt: parsed.status === "disabled" ? new Date() : undefined,
+    operatorId: req.auth!.objectId
+  });
+  await writeAudit(req, "agent_relation_create", "agent-relations", relation._id.toString(), relation);
+  return relation;
+}
+
+async function updateAdminAgentRelation(req: any, relation: any, body: unknown) {
+  const parsed = agentRelationPatchBodySchema.parse(body || {});
+  const before = relation.toObject();
+  const nextUserId = parsed.userId || relation.userId.toString();
+  const nextAgentId = parsed.agentId || relation.agentId.toString();
+  const nextStatus = parsed.status || relation.status;
+  const { agent } = await assertAgentRelationParties(nextUserId, nextAgentId);
+
+  relation.userId = nextUserId;
+  relation.agentId = nextAgentId;
+  if (parsed.inviteCode !== undefined || parsed.agentId) {
+    relation.inviteCode = normalizeAdminInviteCode(parsed.inviteCode || (agent as any).inviteCode);
+  }
+  if (parsed.status) {
+    relation.status = parsed.status;
+  }
+  if (nextStatus === "active") {
+    relation.deletedAt = null;
+    relation.deletedBy = null;
+    relation.boundAt = relation.boundAt || new Date();
+    relation.unboundAt = undefined;
+  } else if (nextStatus === "disabled" && before.status === "active") {
+    relation.unboundAt = new Date();
+  }
+  relation.operatorId = req.auth!.objectId;
+  if (relation.status === "active") {
+    await reconcileActiveAgentRelation(relation.userId, relation._id, req.auth!.objectId);
+  }
+  await relation.save();
+  await writeAudit(req, "agent_relation_update", "agent-relations", relation._id.toString(), relation, before);
+  return relation;
+}
+
+async function unbindAdminAgentRelation(req: any, relation: any) {
+  const before = relation.toObject();
+  relation.status = "disabled";
+  relation.unboundAt = new Date();
+  relation.operatorId = req.auth!.objectId;
+  await relation.save();
+  await writeAudit(req, "agent_relation_unbind", "agent-relations", relation._id.toString(), relation, before);
+  return relation;
+}
+
+async function rebindAdminAgentRelation(req: any, relation: any, body: unknown) {
+  const parsed = agentRelationRebindBodySchema.parse(body || {});
+  const before = relation.toObject();
+  const { agent } = await assertAgentRelationParties(relation.userId.toString(), parsed.agentId);
+  relation.agentId = parsed.agentId;
+  relation.inviteCode = normalizeAdminInviteCode(parsed.inviteCode || (agent as any).inviteCode);
+  relation.status = "active";
+  relation.deletedAt = null;
+  relation.deletedBy = null;
+  relation.boundAt = new Date();
+  relation.unboundAt = undefined;
+  relation.operatorId = req.auth!.objectId;
+  await reconcileActiveAgentRelation(relation.userId, relation._id, req.auth!.objectId);
+  await relation.save();
+  await writeAudit(req, "agent_relation_rebind", "agent-relations", relation._id.toString(), relation, before);
+  return relation;
+}
+
+adminRouter.get("/payment/acquiring-setting", requireAdmin, asyncHandler(async (_req, res) => {
+  const setting = await CryptoAcquiringSettingModel.findOne({
+    bridgeProvider: "crypto_bridge",
+    active: true,
+    enabled: true,
+    deletedAt: null
+  }).sort({ updatedAt: -1 }).lean();
+  ok(res, {
+    bridgeProvider: "crypto_bridge",
+    confirmationSource: "provider_status",
+    setting
+  });
+}));
+
+adminRouter.put("/payment/acquiring-setting", requireAdmin, asyncHandler(async (req, res) => {
+  const body = acquiringSettingBodySchema.parse(req.body || {});
+  const before = (body.id && mongoose.isValidObjectId(body.id)
+    ? await CryptoAcquiringSettingModel.findById(body.id).lean()
+    : await CryptoAcquiringSettingModel.findOne({ key: body.key, deletedAt: null }).lean()) as any;
+  const canonical = findCryptoToken(normalizeCryptoAcquiringChain(body.chain), body.token);
+  const payload = {
+    key: body.key,
+    bridgeProvider: "crypto_bridge",
+    chain: canonical.chain,
+    chainName: canonical.label,
+    token: canonical.token,
+    bridgeCurrency: canonical.bridgeCurrency,
+    payCurrency: canonical.bridgeCurrency,
+    receiveAddress: body.receiveAddress,
+    enabled: body.enabled,
+    active: body.active,
+    minAmountCents: body.minAmountCents,
+    maxAmountCents: body.maxAmountCents,
+    priority: body.priority,
+    sort: body.sort,
+    remark: body.remark,
+    confirmationSource: "provider_status"
+  };
+  const setting = (before?._id
+    ? await CryptoAcquiringSettingModel.findByIdAndUpdate(before._id, payload, { new: true })
+    : await CryptoAcquiringSettingModel.create(payload)) as any;
+  await reconcileAfterCryptoAcquiringChange(setting);
+  await writeAudit(req, before ? "update" : "create", "payment/acquiring-setting", setting._id.toString(), setting, before);
+  ok(res, setting);
+}));
+
+adminRouter.get("/payment/acquiring-settings", requireAdmin, asyncHandler(async (_req, res) => {
+  const list = await CryptoAcquiringSettingModel.find({ bridgeProvider: "crypto_bridge", deletedAt: null }).sort({ active: -1, sort: 1, priority: -1 }).lean();
+  ok(res, {
+    bridgeProvider: "crypto_bridge",
+    confirmationSource: "provider_status",
+    list
+  });
+}));
+
+adminRouter.post("/payment/acquiring-settings", requireAdmin, asyncHandler(async (req, res) => {
+  const body = z.object({
+    key: z.string(),
+    chainName: z.string(),
+    token: z.string(),
+    payCurrency: z.string().optional(),
+    active: z.boolean().optional(),
+    enabled: z.boolean().optional(),
+    receiveAddress: z.string().optional(),
+    sort: z.number().optional(),
+    priority: z.number().optional(),
+    minAmountCents: z.number().optional(),
+    maxAmountCents: z.number().optional()
+  }).parse(req.body);
+  const setting = await CryptoAcquiringSettingModel.create({
+    ...withCryptoBridgeAcquiringDefaults(body),
+    healthStatus: "unknown"
+  });
+  await reconcileAfterCryptoAcquiringChange(setting);
+  await writeAudit(req, "create", "payment/acquiring-settings", setting._id.toString(), setting);
+  created(res, setting);
+}));
+
+adminRouter.patch("/payment/acquiring-settings/:id", requireAdmin, asyncHandler(async (req, res) => {
+  const before = await CryptoAcquiringSettingModel.findById(req.params.id).lean() as Record<string, unknown> | null;
+  const setting = assertFound(
+    await CryptoAcquiringSettingModel.findByIdAndUpdate(
+      req.params.id,
+      withCryptoBridgeAcquiringDefaults(req.body || {}, before || {}),
+      { new: true }
+    ),
+    "Crypto 收单配置不存在"
+  );
+  await reconcileAfterCryptoAcquiringChange(setting);
+  await writeAudit(req, "update", "payment/acquiring-settings", req.params.id, setting, before);
+  ok(res, setting);
+}));
+
+adminRouter.get("/payment/crypto-orders", requireAdmin, asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  const query = buildQueryFromParams(req.query, "payment/crypto-orders");
+  const sort = buildSortFromParams(req.query);
+  const [list, total] = await Promise.all([
+    CryptoPaymentModel.find(query).sort(sort).skip(skip).limit(pageSize).lean(),
+    CryptoPaymentModel.countDocuments(query)
+  ]);
+  paged(res, list.map((item) => sanitizeAdminResource("payment/crypto-orders", item)), page, pageSize, total);
+}));
+
+adminRouter.get("/payment/crypto-orders/:id", requireAdmin, asyncHandler(async (req, res) => {
+  ok(res, assertFound(await CryptoPaymentModel.findById(req.params.id), "Crypto 订单不存在"));
+}));
+
+adminRouter.post("/payment/crypto-orders/:id/sync", requireAdmin, asyncHandler(async (req, res) => {
+  const before = await CryptoPaymentModel.findById(req.params.id).lean();
+  const result = await syncCryptoPaymentStatus(req.params.id);
+  await writeAudit(req, "sync", "payment/crypto-orders", req.params.id, result, before);
+  ok(res, result);
+}));
+
+adminRouter.get("/crypto-payments", requireAdmin, asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  const query = buildQueryFromParams(req.query, "crypto-payments");
+  const sort = buildSortFromParams(req.query);
+  const [list, total] = await Promise.all([
+    CryptoPaymentModel.find(query).sort(sort).skip(skip).limit(pageSize).lean(),
+    CryptoPaymentModel.countDocuments(query)
+  ]);
+  paged(res, list.map((item) => sanitizeAdminResource("crypto-payments", item)), page, pageSize, total);
+}));
+
+adminRouter.get("/crypto-payments/:id", requireAdmin, asyncHandler(async (req, res) => {
+  ok(res, assertFound(await CryptoPaymentModel.findById(req.params.id), "Crypto 订单不存在"));
+}));
+
+adminRouter.post("/crypto-payments/:id/sync", requireAdmin, asyncHandler(async (req, res) => {
+  const before = await CryptoPaymentModel.findById(req.params.id).lean();
+  const result = await syncCryptoPaymentStatus(req.params.id);
+  await writeAudit(req, "sync", "crypto-payments", req.params.id, result, before);
+  ok(res, result);
+}));
+
+adminRouter.get("/wallet-withdrawals", requireAdmin, asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  const query = buildQueryFromParams(req.query, "wallet-withdrawals");
+  const sort = buildSortFromParams(req.query);
+  const [list, total] = await Promise.all([
+    WalletWithdrawalModel.find(query).sort(sort).skip(skip).limit(pageSize).lean(),
+    WalletWithdrawalModel.countDocuments(query)
+  ]);
+  paged(res, list, page, pageSize, total);
+}));
+
+adminRouter.get("/wallet-withdrawals/:id", requireAdmin, asyncHandler(async (req, res) => {
+  ok(res, assertFound(await WalletWithdrawalModel.findById(req.params.id), "提现申请不存在"));
+}));
+
+adminRouter.patch("/wallet-withdrawals/:id", requireAdmin, asyncHandler(async (req, res) => {
+  const body = z.object({
+    status: z.enum(["approved", "rejected", "paid"]),
+    payoutRef: z.string().optional(),
+    adminNote: z.string().optional()
+  }).parse(req.body || {});
+  const before = await WalletWithdrawalModel.findById(req.params.id).lean();
+  const result = await adminUpdateWalletWithdrawal({
+    withdrawalId: req.params.id,
+    status: body.status,
+    payoutRef: body.payoutRef,
+    adminNote: body.adminNote,
+    adminId: req.auth!.objectId
+  });
+  await writeAudit(req, `wallet_withdrawal_${body.status}`, "wallet-withdrawals", req.params.id, result, before);
+  ok(res, result);
+}));
+
+adminRouter.get("/payment/telegram-stars-orders", requireAdmin, asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  const query = buildQueryFromParams(req.query, "payment/telegram-stars-orders");
+  const sort = buildSortFromParams(req.query);
+  const [list, total] = await Promise.all([
+    TelegramStarsPaymentModel.find(query).sort(sort).skip(skip).limit(pageSize).lean(),
+    TelegramStarsPaymentModel.countDocuments(query)
+  ]);
+  paged(res, list, page, pageSize, total);
+}));
+
+adminRouter.get("/payment/telegram-stars-orders/:id", requireAdmin, asyncHandler(async (req, res) => {
+  ok(res, assertFound(await TelegramStarsPaymentModel.findById(req.params.id), "Telegram Stars 订单不存在"));
+}));
+
+adminRouter.post("/payment/telegram-stars-orders/:id/sync", requireAdmin, asyncHandler(async (req, res) => {
+  const order = assertFound(await TelegramStarsPaymentModel.findById(req.params.id), "Telegram Stars 订单不存在");
+  await writeAudit(req, "sync", "payment/telegram-stars-orders", req.params.id, order);
+  ok(res, order);
+}));
+
+adminRouter.post("/payment-orders/:id/mark-paid", requireAdmin, asyncHandler(async (req, res) => {
+  const body = z.object({
+    providerTradeNo: z.string().trim().max(200).optional()
+  }).parse(req.body || {});
+  const before = await PaymentOrderModel.findById(req.params.id).lean();
+  const result = await adminMarkPaymentOrderPaid({
+    paymentOrderId: req.params.id,
+    providerTradeNo: body.providerTradeNo,
+    operatorId: req.auth!.objectId
+  });
+  await writeAudit(req, "mark_paid", "payment-orders", req.params.id, result, before);
+  ok(res, result);
+}));
+
+adminRouter.post("/payment-orders/:id/close", requireAdmin, asyncHandler(async (req, res) => {
+  const before = await PaymentOrderModel.findById(req.params.id).lean();
+  const result = await adminUpdatePaymentOrderStatus({
+    paymentOrderId: req.params.id,
+    status: "closed",
+    operatorId: req.auth!.objectId
+  });
+  await writeAudit(req, "close", "payment-orders", req.params.id, result, before);
+  ok(res, result);
+}));
+
+adminRouter.post("/payment-orders/:id/mark-failed", requireAdmin, asyncHandler(async (req, res) => {
+  const before = await PaymentOrderModel.findById(req.params.id).lean();
+  const result = await adminUpdatePaymentOrderStatus({
+    paymentOrderId: req.params.id,
+    status: "failed",
+    operatorId: req.auth!.objectId
+  });
+  await writeAudit(req, "mark_failed", "payment-orders", req.params.id, result, before);
+  ok(res, result);
+}));
+
+adminRouter.get("/bootstrap-configs/preview", requireAdmin, asyncHandler(async (_req, res) => {
+  ok(res, await previewSeed());
+}));
+
+adminRouter.post("/bootstrap-configs/import", requireAdmin, asyncHandler(async (req, res) => {
+  const result = await importSeed();
+  await writeAudit(req, "import", "bootstrap-configs", undefined, result);
+  ok(res, result);
+}));
+
+adminRouter.get("/audit-logs", requireAdmin, asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  const [list, total] = await Promise.all([
+    AuditLogModel.find({}).sort({ createdAt: -1 }).skip(skip).limit(pageSize).lean(),
+    AuditLogModel.countDocuments({})
+  ]);
+  paged(res, list, page, pageSize, total);
+}));
+
+adminRouter.get("/export-tasks/:id/download", requireAdmin, asyncHandler(async (req, res) => {
+  const task = assertFound(await ExportTaskModel.findById(req.params.id), "导出任务不存在");
+  if (task.status !== "success") {
+    throw new ApiError(
+      409,
+      task.status === "failed" ? "EXPORT_TASK_FAILED" : "EXPORT_TASK_NOT_READY",
+      task.status === "failed" ? (task.failureReason || "导出任务失败") : "导出任务尚未完成，请稍后重试",
+      {
+        retryable: task.status !== "failed",
+        action: task.status === "failed" ? "contact_support" : "retry",
+        fieldErrors: task.failureReason ? { exportTask: task.failureReason } : undefined
+      }
+    );
+  }
+  if (task.fileUrl && /^https?:\/\//.test(task.fileUrl)) {
+    const download = resolveDownloadUrl({
+      url: task.fileUrl,
+      ossKey: task.ossKey
+    });
+    if (!download.url) {
+      throw new ApiError(500, "EXPORT_DOWNLOAD_URL_EMPTY", "导出文件下载地址为空");
+    }
+    res.redirect(download.url);
+    return;
+  }
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  if (task.module === "dashboard-charts" && task.contentType === "image/png") {
+    const { chart, days, png } = await renderDashboardChartExport((task.filters || {}) as Record<string, unknown>);
+    res.setHeader("content-type", "image/png");
+    res.setHeader("content-disposition", `attachment; filename="seefactory-dashboard-${chart}-${days}d-${timestamp}.png"`);
+    res.send(png);
+    return;
+  }
+  const model = getModel(task.module);
+  const filters = (task.filters || {}) as Record<string, unknown>;
+  const query = buildQueryFromParams(filters, task.module);
+  const rows = await model.find(query).sort(buildSortFromParams(filters)).lean();
+  const csv = toCsv(rows.map((row) => sanitizeAdminResource(task.module, row)) as Record<string, unknown>[]);
+  res.setHeader("content-type", "text/csv; charset=utf-8");
+  res.setHeader("content-disposition", `attachment; filename="seefactory-${exportFileStem(task.module)}-${timestamp}.csv"`);
+  res.send(csv);
+}));
+
+adminRouter.post("/export-tasks", requireAdmin, asyncHandler(async (req, res) => {
+  const body = z.object({
+    module: z.string(),
+    filters: z.record(z.unknown()).optional(),
+    ids: z.array(z.string()).optional()
+  }).parse(req.body);
+  created(res, await createQueuedAdminExportTask(req, body.module, body.filters || {}, body.ids || []));
+}));
+
+adminRouter.get("/admin-users", requireAdmin, asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  const query = buildQueryFromParams(req.query, "users");
+  const finalQuery = { ...query, role: "super_admin" };
+  const [list, total] = await Promise.all([
+    UserModel.find(finalQuery).select(listSensitiveProjection).sort({ createdAt: -1 }).skip(skip).limit(pageSize).lean(),
+    UserModel.countDocuments(finalQuery)
+  ]);
+  paged(res, list.map(toAdminUser), page, pageSize, total);
+}));
+
+adminRouter.post("/admin-users", requireAdmin, asyncHandler(async (req, res) => {
+  const body = z.object({
+    account: z.string().min(3),
+    password: z.string().min(8),
+    nickname: z.string().min(1).default("超级管理员"),
+    email: z.string().email().optional(),
+    status: z.enum(["active", "disabled"]).default("active")
+  }).parse(req.body);
+  const exists = await UserModel.exists({
+    role: "super_admin",
+    deletedAt: null,
+    $or: [{ account: body.account }, ...(body.email ? [{ email: body.email }] : [])]
+  });
+  if (exists) {
+    throw new ApiError(409, "ADMIN_ACCOUNT_EXISTS", "管理员账号或邮箱已存在");
+  }
+  const doc = await UserModel.create({
+    role: "super_admin",
+    account: body.account,
+    email: body.email,
+    nickname: body.nickname,
+    status: body.status,
+    passwordHash: await hashPassword(body.password)
+  });
+  await writeAudit(req, "create", "admin-users", doc._id.toString(), toAdminUser(doc));
+  created(res, toAdminUser(doc));
+}));
+
+adminRouter.patch("/admin-users/:id", requireAdmin, asyncHandler(async (req, res) => {
+  const body = z.object({
+    account: z.string().min(3).optional(),
+    password: z.string().min(8).optional(),
+    nickname: z.string().min(1).optional(),
+    email: z.string().email().nullable().optional(),
+    status: z.enum(["active", "disabled"]).optional()
+  }).parse(req.body);
+  const before = await UserModel.findOne({ _id: req.params.id, role: "super_admin" }).select(listSensitiveProjection).lean();
+  if (!before) {
+    throw new ApiError(404, "ADMIN_USER_NOT_FOUND", "管理员不存在");
+  }
+  if (body.account || body.email) {
+    const exists = await UserModel.exists({
+      _id: { $ne: req.params.id },
+      role: "super_admin",
+      deletedAt: null,
+      $or: [
+        ...(body.account ? [{ account: body.account }] : []),
+        ...(body.email ? [{ email: body.email }] : [])
+      ]
+    });
+    if (exists) {
+      throw new ApiError(409, "ADMIN_ACCOUNT_EXISTS", "管理员账号或邮箱已存在");
+    }
+  }
+  const update: Record<string, unknown> = { ...body };
+  delete update.password;
+  if (body.password) {
+    update.passwordHash = await hashPassword(body.password);
+  }
+  const doc = assertFound(
+    await UserModel.findOneAndUpdate({ _id: req.params.id, role: "super_admin" }, update, { new: true }).select(listSensitiveProjection),
+    "管理员不存在"
+  );
+  await writeAudit(req, "update", "admin-users", req.params.id, toAdminUser(doc), before);
+  ok(res, toAdminUser(doc));
+}));
+
+adminRouter.delete("/admin-users/:id", requireAdmin, asyncHandler(async (req, res) => {
+  const doc = assertFound(
+    await UserModel.findOneAndUpdate(
+      { _id: req.params.id, role: "super_admin" },
+      { deletedAt: new Date(), deletedBy: req.auth!.objectId, status: "deleted" },
+      { new: true }
+    ).select(listSensitiveProjection),
+    "管理员不存在"
+  );
+  await writeAudit(req, "delete", "admin-users", req.params.id, toAdminUser(doc));
+  ok(res, toAdminUser(doc));
+}));
+
+adminRouter.post("/admin-users/:id/restore", requireAdmin, asyncHandler(async (req, res) => {
+  const doc = assertFound(
+    await UserModel.findOneAndUpdate(
+      { _id: req.params.id, role: "super_admin" },
+      { deletedAt: null, deletedBy: null, status: "active" },
+      { new: true }
+    ).select(listSensitiveProjection),
+    "管理员不存在"
+  );
+  await writeAudit(req, "restore", "admin-users", req.params.id, toAdminUser(doc));
+  ok(res, toAdminUser(doc));
+}));
+
+const paymentRuntimeRequirements = [
+  { runtime: "wechat-miniapp", label: "微信小程序", providers: ["wechat-pay"] },
+  { runtime: "alipay-miniapp", label: "支付宝小程序", providers: ["alipay"] },
+  { runtime: "douyin-miniapp", label: "抖音小程序", providers: ["douyin-pay"] },
+  { runtime: "qq-miniapp", label: "QQ 小程序", providers: ["qq-pay"] },
+  { runtime: "telegram-tma", label: "Telegram Mini App", providers: ["telegram-stars", "crypto_bridge"] },
+  { runtime: "h5-google", label: "H5 Google", providers: ["crypto_bridge"] },
+  { runtime: "h5-x", label: "H5 X", providers: ["crypto_bridge"] }
+];
+
+function compactProviderTest(result: Awaited<ReturnType<typeof testPaymentProviderConfig>>) {
+  return {
+    providerKey: result.providerKey,
+    providerName: result.providerName,
+    provider: result.provider,
+    enabled: result.enabled,
+    ok: result.ok,
+    failedChecks: result.checks
+      .filter((check) => check.required && !check.ok)
+      .map((check) => ({
+        key: check.key,
+        label: check.label,
+        source: check.source,
+        message: check.message || "配置不完整"
+      }))
+  };
+}
+
+function compactNewApiTest(result: Awaited<ReturnType<typeof testNewApiProviderConfig>>) {
+  return {
+    providerKey: result.providerKey,
+    providerName: result.providerName,
+    model: result.model,
+    ok: result.ok,
+    mode: result.mode,
+    endpoint: result.endpoint,
+    baseUrlOrigin: result.baseUrlOrigin,
+    hasApiKey: result.hasApiKey,
+    error: result.error
+  };
+}
+
+function buildPaymentCoverage(providers: any[]) {
+  return paymentRuntimeRequirements.map((requirement) => {
+    const matchedProviders = providers
+      .filter((provider) => {
+        const providerName = String(provider.provider || provider.key || "");
+        const scope = Array.isArray(provider.clientRuntimeScope) ? provider.clientRuntimeScope : [];
+        return requirement.providers.includes(providerName) && scope.includes(requirement.runtime);
+      })
+      .map((provider) => ({
+        key: provider.key,
+        name: provider.name,
+        provider: provider.provider
+      }));
+
+    return {
+      ...requirement,
+      ok: matchedProviders.length > 0,
+      matchedProviders
+    };
+  });
+}
+
+adminRouter.get("/system/health", requireAdmin, asyncHandler(async (_req, res) => {
+  const dbStateMap: Record<number, string> = {
+    0: "disconnected",
+    1: "connected",
+    2: "connecting",
+    3: "disconnecting"
+  };
+  const [
+    admins,
+    users,
+    pendingTasks,
+    pendingPayments,
+    enabledTools,
+    enabledNewApiProviders,
+    enabledPaymentProviders,
+    newApiProviders,
+    enabledCryptoRoutes,
+    activeCryptoRoutes
+  ] = await Promise.all([
+    UserModel.countDocuments({ role: "super_admin", status: "active", deletedAt: null }),
+    UserModel.countDocuments({ role: "user", deletedAt: null }),
+    GenerationTaskModel.countDocuments({ status: { $in: ["queued", "processing"] }, deletedAt: null }),
+    PaymentOrderModel.countDocuments({ status: "pending", deletedAt: null }),
+    ToolModel.countDocuments({ enabled: true, deletedAt: null }),
+    GenerationProviderConfigModel.countDocuments({ enabled: true, deletedAt: null }),
+    PaymentProviderConfigModel.find({ enabled: true, deletedAt: null }).sort({ sort: 1 }).lean(),
+    GenerationProviderConfigModel.find({ provider: "newapi", enabled: true, deletedAt: null }).sort({ sort: 1 }).lean(),
+    CryptoAcquiringSettingModel.find({ bridgeProvider: "crypto_bridge", enabled: true, deletedAt: null })
+      .select("key chainName token bridgeCurrency payCurrency active priority healthStatus receiveAddress")
+      .sort({ priority: -1, sort: 1 })
+      .lean(),
+    CryptoAcquiringSettingModel.find({ bridgeProvider: "crypto_bridge", enabled: true, active: true, deletedAt: null })
+      .select("key chainName token bridgeCurrency payCurrency active priority healthStatus receiveAddress")
+      .sort({ priority: -1, sort: 1 })
+      .lean()
+  ]);
+
+  const [paymentProviderTests, newApiProviderTests] = await Promise.all([
+    Promise.all(enabledPaymentProviders.map((provider) => testPaymentProviderConfig(provider, { dryRun: true }))),
+    Promise.all(newApiProviders.map((provider) => testNewApiProviderConfig(provider, { dryRun: true })))
+  ]);
+  const oss = getOssRuntimeStatus();
+  const paymentCoverage = buildPaymentCoverage(enabledPaymentProviders);
+  const activeCryptoRouteSummaries = activeCryptoRoutes.map((route: any) => ({
+    key: route.key,
+    chainName: route.chainName,
+    token: route.token,
+    bridgeCurrency: route.bridgeCurrency,
+    payCurrency: route.payCurrency,
+    priority: route.priority,
+    healthStatus: route.healthStatus,
+    receiveAddressConfigured: Boolean(route.receiveAddress)
+  }));
+  const newApiOk = newApiProviderTests.length > 0 && newApiProviderTests.every((result) => result.ok);
+  const paymentOk = paymentCoverage.every((item) => item.ok) && paymentProviderTests.every((result) => result.ok);
+  const cryptoBridgeOk = activeCryptoRoutes.length === 1
+    && activeCryptoRouteSummaries.every((route) => route.receiveAddressConfigured)
+    && env.CRYPTO_PAYMENT_POLLER_ENABLED;
+  const dependenciesOk = (
+    mongoose.connection.readyState === 1
+    && (oss.status === "ok" || env.NODE_ENV !== "production")
+    && newApiOk
+    && paymentOk
+    && cryptoBridgeOk
+  );
+
+  ok(res, {
+    status: dependenciesOk ? "ok" : "degraded",
+    checkedAt: new Date().toISOString(),
+    api: {
+      nodeEnv: env.NODE_ENV,
+      apiPrefix: env.API_PREFIX,
+      uptimeSeconds: Math.round(process.uptime()),
+      memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024)
+    },
+    database: {
+      status: dbStateMap[mongoose.connection.readyState] || "unknown",
+      name: mongoose.connection.name || "",
+      host: mongoose.connection.host || ""
+    },
+    counters: {
+      admins,
+      users,
+      pendingTasks,
+      pendingPayments,
+      enabledTools,
+      enabledNewApiProviders
+    },
+    dependencies: {
+      oss,
+      newapi: {
+        status: newApiOk ? "ok" : "degraded",
+        enabledProviders: newApiProviders.length,
+        providers: newApiProviderTests.map(compactNewApiTest)
+      },
+      payments: {
+        status: paymentOk ? "ok" : "degraded",
+        enabledProviders: enabledPaymentProviders.length,
+        providers: paymentProviderTests.map(compactProviderTest),
+        coverage: paymentCoverage
+      },
+      cryptoBridge: {
+        status: cryptoBridgeOk ? "ok" : "degraded",
+        enabledRoutes: enabledCryptoRoutes.length,
+        activeRoutes: activeCryptoRouteSummaries,
+        activeRouteCount: activeCryptoRoutes.length,
+        pollerEnabled: env.CRYPTO_PAYMENT_POLLER_ENABLED,
+        pollIntervalMs: env.BRIDGE_POLL_INTERVAL_MS
+      }
+    },
+    policy: {
+      cors: "allow_any_origin",
+      oss: "aliyun_oss_only",
+      exportFormat: "csv",
+      contentReview: "disabled",
+      maxActiveTasksPerUser: 5
+    },
+    workers: {
+      generation: {
+        enabled: env.GENERATION_WORKER_ENABLED,
+        intervalMs: env.GENERATION_WORKER_INTERVAL_MS,
+        batchSize: env.GENERATION_WORKER_BATCH_SIZE,
+        processingTimeoutMs: env.GENERATION_PROCESSING_TIMEOUT_MS
+      },
+      cryptoPayments: {
+        enabled: env.CRYPTO_PAYMENT_POLLER_ENABLED,
+        intervalMs: env.BRIDGE_POLL_INTERVAL_MS,
+        orderTtlMs: env.BRIDGE_ORDER_TTL_MS
+      }
+    }
+  });
+}));
+
+adminRouter.get("/system/readiness", requireAdmin, asyncHandler(async (_req, res) => {
+  ok(res, await getDeploymentReadiness());
+}));
+
+for (const newApiRoutePrefix of ["/newapi-providers", "/generation-provider-configs"]) {
+  adminRouter.post(`${newApiRoutePrefix}/reorder`, requireAdmin, handleNewApiProviderReorder);
+  adminRouter.post(`${newApiRoutePrefix}/:id/test`, requireAdmin, handleNewApiProviderTest);
+  adminRouter.post(`${newApiRoutePrefix}/:id/test-model`, requireAdmin, handleNewApiProviderModelTest);
+}
+
+function routeAgreementType(req: any, next: any) {
+  const result = agreementTypeSchema.safeParse(req.params.type);
+  if (!result.success) {
+    next();
+    return null;
+  }
+  return result.data;
+}
+
+adminRouter.get("/agreements/:type", requireAdmin, asyncHandler(async (req, res, next) => {
+  const type = routeAgreementType(req, next);
+  if (!type) return;
+  const agreement = assertFound(await findAdminAgreementByType(type), "协议不存在，请先新建协议草稿");
+  ok(res, agreement);
+}));
+
+adminRouter.patch("/agreements/:type", requireAdmin, asyncHandler(async (req, res, next) => {
+  const type = routeAgreementType(req, next);
+  if (!type) return;
+  const agreement = await findAdminAgreementByType(type);
+  const result = agreement
+    ? await updateAgreementDraft(req, agreement, req.body || {})
+    : await createAgreementDraft(req, type, req.body || {});
+  ok(res, sanitizeAdminResource("agreements", result));
+}));
+
+adminRouter.post("/agreements/:type/publish", requireAdmin, asyncHandler(async (req, res, next) => {
+  const type = routeAgreementType(req, next);
+  if (!type) return;
+  const agreement = assertFound(await findAdminAgreementByType(type), "协议不存在，请先新建协议草稿");
+  const before = agreement.toObject();
+  const result = await publishAgreement(req, agreement, before);
+  ok(res, sanitizeAdminResource("agreements", result));
+}));
+
+adminRouter.post("/agreements/by-id/:id/publish", requireAdmin, asyncHandler(async (req, res) => {
+  assertObjectId(req.params.id, "协议 ID 不合法");
+  const agreement = assertFound(await AgreementModel.findById(req.params.id), "协议不存在");
+  const before = agreement.toObject();
+  const result = await publishAgreement(req, agreement, before);
+  ok(res, sanitizeAdminResource("agreements", result));
+}));
+
+adminRouter.post("/agent-relations/:id/unbind", requireAdmin, asyncHandler(async (req, res) => {
+  assertObjectId(req.params.id, "邀请关系 ID 不合法");
+  const relation = assertFound(await AgentRelationModel.findById(req.params.id), "邀请关系不存在");
+  const result = await unbindAdminAgentRelation(req, relation);
+  ok(res, sanitizeAdminResource("agent-relations", result));
+}));
+
+adminRouter.post("/agent-relations/:id/rebind", requireAdmin, asyncHandler(async (req, res) => {
+  assertObjectId(req.params.id, "邀请关系 ID 不合法");
+  const relation = assertFound(await AgentRelationModel.findById(req.params.id), "邀请关系不存在");
+  const result = await rebindAdminAgentRelation(req, relation, req.body || {});
+  ok(res, sanitizeAdminResource("agent-relations", result));
+}));
+
+adminRouter.post("/commission-records/settle-due", requireAdmin, asyncHandler(async (req, res) => {
+  const body = agentCommissionSettleBodySchema.parse(req.body || {});
+  const result = await settleDueAgentCommissions({ limit: body.limit });
+  await writeAudit(req, "agent_commission_settle_due", "commission-records", undefined, result);
+  ok(res, result);
+}));
+
+adminRouter.get("/:resource", requireAdmin, asyncHandler(async (req, res) => {
+  const resource = req.params.resource;
+  const model = getModel(resource);
+  const { page, pageSize, skip } = getPagination(req);
+  const query = buildQuery(req, resource);
+  const sort = buildSortFromParams(req.query);
+  const [list, total] = await Promise.all([
+    model.find(query).select(listSensitiveProjection).sort(sort).skip(skip).limit(pageSize).lean(),
+    model.countDocuments(query)
+  ]);
+  paged(res, list.map((item) => sanitizeAdminResource(resource, item)), page, pageSize, total);
+}));
+
+adminRouter.post("/:resource/export", requireAdmin, asyncHandler(async (req, res) => {
+  const body = z.object({
+    filters: z.record(z.unknown()).optional(),
+    ids: z.array(z.string()).optional()
+  }).parse(req.body || {});
+  created(res, await createQueuedAdminExportTask(req, req.params.resource, body.filters || {}, body.ids || []));
+}));
+
+adminRouter.post("/:resource", requireAdmin, asyncHandler(async (req, res) => {
+  const resource = req.params.resource;
+  if (resource === "agreements") {
+    const body = agreementBodySchema.extend({ type: agreementTypeSchema }).parse(req.body || {});
+    const doc = await createAgreementDraft(req, body.type, body);
+    created(res, sanitizeAdminResource(resource, doc));
+    return;
+  }
+  if (resource === "agent-relations") {
+    created(res, sanitizeAdminResource(resource, await createAdminAgentRelation(req, req.body || {})));
+    return;
+  }
+  const model = assertGenericMutationResource(resource, "create");
+  assertCryptoBridgeProviderConfigPolicy(resource, req.body || {});
+  const doc = await model.create(
+    resource === "crypto-acquiring-settings"
+      ? withCryptoBridgeAcquiringDefaults(req.body || {})
+      : req.body
+  );
+  if (resource === "crypto-acquiring-settings") {
+    await reconcileAfterCryptoAcquiringChange(doc);
+  }
+  await writeAudit(req, "create", resource, doc._id.toString(), doc);
+  created(res, sanitizeAdminResource(resource, doc));
+}));
+
+adminRouter.post("/:resource/batch-delete", requireAdmin, asyncHandler(async (req, res) => {
+  const resource = req.params.resource;
+  const ids = parseBulkObjectIds(req.body);
+
+  if (resource === "auth-identities") {
+    const items = [];
+    for (const id of ids) {
+      const identity = await assertIdentityById(id);
+      if (identity.deletedAt) continue;
+      const result = await removeIdentity(req, identity);
+      items.push(toAdminIdentity(result.identity));
+    }
+    ok(res, {
+      ids,
+      matchedCount: ids.length,
+      modifiedCount: items.length,
+      items
+    });
+    return;
+  }
+
+  if (resource === "agent-relations") {
+    const items = [];
+    for (const id of ids) {
+      const relation = await AgentRelationModel.findById(id);
+      if (!relation || relation.deletedAt) continue;
+      await unbindAdminAgentRelation(req, relation);
+      relation.deletedAt = new Date();
+      relation.deletedBy = req.auth!.objectId;
+      await relation.save();
+      items.push(sanitizeAdminResource(resource, relation));
+    }
+    ok(res, {
+      ids,
+      matchedCount: ids.length,
+      modifiedCount: items.length,
+      items
+    });
+    return;
+  }
+
+  const model = assertGenericBulkResource(resource);
+  const before = await model.find({ _id: { $in: ids } }).select(listSensitiveProjection).lean();
+  const result = await model.updateMany(
+    { _id: { $in: ids }, deletedAt: null },
+    { $set: softDeleteUpdateForResource(resource, req.auth!.objectId) }
+  );
+  const payload = {
+    ids,
+    matchedCount: result.matchedCount,
+    modifiedCount: result.modifiedCount
+  };
+  await writeAudit(req, "bulk_delete", resource, undefined, payload, before);
+  ok(res, payload);
+}));
+
+adminRouter.post("/:resource/batch-restore", requireAdmin, asyncHandler(async (req, res) => {
+  const resource = req.params.resource;
+  const ids = parseBulkObjectIds(req.body);
+
+  if (resource === "auth-identities") {
+    const items = [];
+    for (const id of ids) {
+      const identity = await assertIdentityById(id);
+      if (!identity.deletedAt) continue;
+      const result = await restoreIdentity(req, identity);
+      items.push(toAdminIdentity(result.identity));
+    }
+    ok(res, {
+      ids,
+      matchedCount: ids.length,
+      modifiedCount: items.length,
+      items
+    });
+    return;
+  }
+
+  const model = assertGenericBulkResource(resource);
+  const before = await model.find({ _id: { $in: ids } }).select(listSensitiveProjection).lean();
+  const result = await model.updateMany(
+    { _id: { $in: ids }, deletedAt: { $ne: null } },
+    { $set: restoreUpdateForResource(resource) }
+  );
+  if (resource === "crypto-acquiring-settings") {
+    await reconcileSingleActiveCryptoAcquiringSetting(ids[0]);
+  }
+  const payload = {
+    ids,
+    matchedCount: result.matchedCount,
+    modifiedCount: result.modifiedCount
+  };
+  await writeAudit(req, "bulk_restore", resource, undefined, payload, before);
+  ok(res, payload);
+}));
+
+adminRouter.get("/:resource/:id", requireAdmin, asyncHandler(async (req, res) => {
+  const resource = req.params.resource;
+  const model = getModel(resource);
+  const doc = assertFound(await model.findById(req.params.id).select(alwaysSensitiveProjection), "数据不存在");
+  ok(res, sanitizeAdminResource(resource, doc, { includeConfigEncrypted: true }));
+}));
+
+adminRouter.patch("/:resource/:id", requireAdmin, asyncHandler(async (req, res) => {
+  const resource = req.params.resource;
+  if (resource === "payment-orders" && Object.prototype.hasOwnProperty.call(req.body || {}, "status")) {
+    throw new ApiError(400, "PAYMENT_ORDER_STATUS_ACTION_REQUIRED", "支付订单状态必须通过人工处理动作接口修改");
+  }
+  if (resource === "agreements") {
+    const agreement = assertFound(await AgreementModel.findById(req.params.id), "协议不存在");
+    const doc = await updateAgreementDraft(req, agreement, req.body || {});
+    ok(res, sanitizeAdminResource(resource, doc));
+    return;
+  }
+  if (resource === "agent-relations") {
+    const relation = assertFound(await AgentRelationModel.findById(req.params.id), "邀请关系不存在");
+    const doc = await updateAdminAgentRelation(req, relation, req.body || {});
+    ok(res, sanitizeAdminResource(resource, doc));
+    return;
+  }
+  const model = assertGenericMutationResource(resource, "update");
+  const before = await model.findById(req.params.id).lean() as Record<string, unknown> | null;
+  assertCryptoBridgeProviderConfigPolicy(resource, req.body || {}, before);
+  const doc = assertFound(await model.findByIdAndUpdate(
+    req.params.id,
+    resource === "crypto-acquiring-settings"
+      ? withCryptoBridgeAcquiringDefaults(req.body || {}, before || {})
+      : req.body,
+    { new: true }
+  ), "数据不存在");
+  if (resource === "crypto-acquiring-settings") {
+    await reconcileAfterCryptoAcquiringChange(doc);
+  }
+  await writeAudit(req, "update", resource, req.params.id, doc, before);
+  ok(res, sanitizeAdminResource(resource, doc));
+}));
+
+adminRouter.delete("/:resource/:id", requireAdmin, asyncHandler(async (req, res) => {
+  const resource = req.params.resource;
+  if (resource === "agent-relations") {
+    const relation = assertFound(await AgentRelationModel.findById(req.params.id), "邀请关系不存在");
+    await unbindAdminAgentRelation(req, relation);
+    relation.deletedAt = new Date();
+    relation.deletedBy = req.auth!.objectId;
+    await relation.save();
+    ok(res, sanitizeAdminResource(resource, relation));
+    return;
+  }
+  const model = assertGenericMutationResource(resource, "delete");
+  const doc = assertFound(
+    await model.findByIdAndUpdate(req.params.id, softDeleteUpdateForResource(resource, req.auth!.objectId), { new: true }),
+    "数据不存在"
+  );
+  await writeAudit(req, "delete", resource, req.params.id, doc);
+  ok(res, sanitizeAdminResource(resource, doc));
+}));
+
+adminRouter.post("/:resource/:id/restore", requireAdmin, asyncHandler(async (req, res) => {
+  const resource = req.params.resource;
+  const model = assertGenericMutationResource(resource, "restore");
+  const doc = assertFound(await model.findByIdAndUpdate(req.params.id, restoreUpdateForResource(resource), { new: true }), "数据不存在");
+  if (resource === "crypto-acquiring-settings") {
+    await reconcileAfterCryptoAcquiringChange(doc);
+  }
+  await writeAudit(req, "restore", resource, req.params.id, doc);
+  ok(res, sanitizeAdminResource(resource, doc));
+}));

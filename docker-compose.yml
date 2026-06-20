@@ -1,0 +1,25 @@
+services:
+  mongo:
+    image: mongo:7
+    container_name: seefactory-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+  api:
+    image: node:22-alpine
+    container_name: seefactory-backend
+    working_dir: /app
+    command: sh -c "corepack enable && pnpm install && pnpm dev"
+    ports:
+      - "10087:10087"
+    env_file:
+      - .env
+    volumes:
+      - ./:/app
+    depends_on:
+      - mongo
+
+volumes:
+  mongo-data:

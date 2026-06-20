@@ -1,0 +1,522 @@
+import crypto from "node:crypto";
+import path from "node:path";
+import { nanoid } from "nanoid";
+import { env, isProduction } from "../config/env.js";
+import { ApiError } from "../utils/apiError.js";
+
+export type UploadPolicyInput = {
+  userId: string;
+  contentType: "image" | "video" | "audio" | "file";
+  filename?: string;
+  mimeType?: string;
+  size?: number;
+};
+
+export type PutObjectResult = {
+  provider: "aliyun-oss";
+  configured: boolean;
+  ossKey: string;
+  publicUrl: string;
+  etag?: string | null;
+};
+
+export type UploadedAssetRecordInput = UploadPolicyInput & {
+  url: string;
+  ossKey?: string;
+};
+
+export type ResolveDownloadUrlInput = {
+  url?: string;
+  ossKey?: string | null;
+  expiresIn?: number;
+};
+
+const uploadLimits: Record<UploadPolicyInput["contentType"], {
+  maxSize: number;
+  extensions: string[];
+  mimePrefixes: string[];
+}> = {
+  image: {
+    maxSize: 20 * 1024 * 1024,
+    extensions: ["jpg", "jpeg", "png", "webp"],
+    mimePrefixes: ["image/"]
+  },
+  video: {
+    maxSize: 500 * 1024 * 1024,
+    extensions: ["mp4", "mov", "webm"],
+    mimePrefixes: ["video/"]
+  },
+  audio: {
+    maxSize: 100 * 1024 * 1024,
+    extensions: ["mp3", "wav", "m4a", "aac"],
+    mimePrefixes: ["audio/"]
+  },
+  file: {
+    maxSize: 20 * 1024 * 1024,
+    extensions: ["jpg", "jpeg", "png", "webp", "mp4", "mov", "webm", "mp3", "wav", "m4a", "aac"],
+    mimePrefixes: ["image/", "video/", "audio/", "application/octet-stream"]
+  }
+};
+
+function isOssConfigured() {
+  return Boolean(env.ALIYUN_OSS_BUCKET && env.ALIYUN_OSS_ACCESS_KEY_ID && env.ALIYUN_OSS_ACCESS_KEY_SECRET);
+}
+
+function publicBaseUrl() {
+  return (env.ALIYUN_OSS_PUBLIC_BASE_URL || env.ALIYUN_OSS_CDN_BASE_URL || "https://cdn.seefactory.ai").replace(/\/$/, "");
+}
+
+function uploadUrl() {
+  if (env.ALIYUN_OSS_UPLOAD_URL) return env.ALIYUN_OSS_UPLOAD_URL;
+  const bucket = env.ALIYUN_OSS_BUCKET || "seefactory";
+  return `https://${bucket}.${env.ALIYUN_OSS_REGION}.aliyuncs.com`;
+}
+
+function downloadBaseUrl() {
+  return uploadUrl().replace(/\/$/, "");
+}
+
+function safeUrlOrigin(value: string) {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return "invalid_url";
+  }
+}
+
+export function getOssRuntimeStatus() {
+  const configured = isOssConfigured();
+  const publicBaseConfigured = Boolean(env.ALIYUN_OSS_PUBLIC_BASE_URL || env.ALIYUN_OSS_CDN_BASE_URL);
+  const checks = [
+    {
+      key: "bucket",
+      label: "OSS Bucket",
+      ok: Boolean(env.ALIYUN_OSS_BUCKET),
+      required: true
+    },
+    {
+      key: "accessKeyId",
+      label: "OSS AccessKey ID",
+      ok: Boolean(env.ALIYUN_OSS_ACCESS_KEY_ID),
+      required: true
+    },
+    {
+      key: "accessKeySecret",
+      label: "OSS AccessKey Secret",
+      ok: Boolean(env.ALIYUN_OSS_ACCESS_KEY_SECRET),
+      required: true
+    },
+    {
+      key: "publicBaseUrl",
+      label: "OSS 公开访问域名",
+      ok: publicBaseConfigured,
+      required: isProduction
+    },
+    {
+      key: "providerPolicy",
+      label: "对象存储供应商策略",
+      ok: true,
+      required: true,
+      message: "仅允许阿里云 OSS"
+    }
+  ];
+
+  return {
+    provider: "aliyun-oss",
+    status: configured && (!isProduction || publicBaseConfigured) ? "ok" : "degraded",
+    configured,
+    requiredInProduction: true,
+    region: env.ALIYUN_OSS_REGION,
+    publicBaseUrlOrigin: safeUrlOrigin(publicBaseUrl()),
+    uploadEndpointOrigin: safeUrlOrigin(uploadUrl()),
+    checks
+  };
+}
+
+function normalizeExt(input: UploadPolicyInput) {
+  const raw = path.extname(input.filename || "").replace(".", "").toLowerCase();
+  const limit = uploadLimits[input.contentType];
+  if (raw && limit.extensions.includes(raw)) {
+    return raw;
+  }
+  if (input.contentType === "image") return "png";
+  if (input.contentType === "video") return "mp4";
+  if (input.contentType === "audio") return "mp3";
+  return "bin";
+}
+
+export function validateUploadInput(input: UploadPolicyInput) {
+  const limit = uploadLimits[input.contentType];
+  if (input.size && input.size > limit.maxSize) {
+    throw new ApiError(422, "UPLOAD_FILE_TOO_LARGE", "文件大小超过限制", {
+      fieldErrors: { size: `当前类型最大允许 ${Math.floor(limit.maxSize / 1024 / 1024)} MB` },
+      action: "fix_form"
+    });
+  }
+  if (input.mimeType && !limit.mimePrefixes.some((prefix) => input.mimeType!.startsWith(prefix))) {
+    throw new ApiError(422, "UPLOAD_MIME_INVALID", "文件类型不支持", {
+      fieldErrors: { mimeType: "请上传当前工具允许的图片、视频或音频文件" },
+      action: "fix_form"
+    });
+  }
+}
+
+function normalizeOssKey(ossKey?: string) {
+  const normalized = String(ossKey || "").trim().replace(/^\/+/, "");
+  if (
+    !normalized ||
+    normalized.includes("\\") ||
+    normalized.split("/").some((segment) => !segment || segment === "." || segment === "..")
+  ) {
+    throw new ApiError(422, "UPLOAD_OSS_KEY_INVALID", "素材 OSS 路径不合法", {
+      fieldErrors: { ossKey: "请使用后端签发的上传路径创建素材" },
+      action: "fix_form"
+    });
+  }
+  return normalized;
+}
+
+function safeNormalizeOssKey(ossKey?: string | null) {
+  if (!ossKey) return undefined;
+  try {
+    return normalizeOssKey(ossKey);
+  } catch {
+    return undefined;
+  }
+}
+
+function assertUrlMatchesOssKey(url: string, ossKey: string) {
+  let parsed: URL;
+  let expected: URL;
+  try {
+    parsed = new URL(url);
+    expected = new URL(ossPublicUrl(ossKey));
+  } catch {
+    throw new ApiError(422, "UPLOAD_URL_INVALID", "素材 URL 不合法", {
+      fieldErrors: { url: "请提交后端签发的素材访问地址" },
+      action: "fix_form"
+    });
+  }
+  if (parsed.protocol !== "https:") {
+    throw new ApiError(422, "UPLOAD_URL_INVALID", "素材 URL 必须使用 HTTPS", {
+      fieldErrors: { url: "素材访问地址必须使用 HTTPS" },
+      action: "fix_form"
+    });
+  }
+  const normalizedPath = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
+  const expectedPath = decodeURIComponent(expected.pathname.replace(/^\/+/, ""));
+  if (
+    parsed.origin !== expected.origin ||
+    normalizedPath !== expectedPath ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new ApiError(422, "UPLOAD_URL_OSS_KEY_MISMATCH", "素材 URL 与 OSS 路径不匹配", {
+      fieldErrors: { url: "素材 URL 必须对应本次上传的 OSS 对象路径" },
+      action: "fix_form"
+    });
+  }
+}
+
+export function validateUploadedAssetRecord(input: UploadedAssetRecordInput) {
+  validateUploadInput(input);
+  const ossKey = normalizeOssKey(input.ossKey);
+  const expectedPrefix = `uploads/${input.userId}/`;
+  if (!ossKey.startsWith(expectedPrefix)) {
+    throw new ApiError(403, "UPLOAD_OSS_KEY_FORBIDDEN", "不能创建其他用户的素材记录", {
+      fieldErrors: { ossKey: "素材路径必须来自当前登录用户的上传策略" },
+      action: "fix_form"
+    });
+  }
+  assertUrlMatchesOssKey(input.url, ossKey);
+  return {
+    ...input,
+    ossKey,
+    url: ossPublicUrl(ossKey)
+  };
+}
+
+export function createOssObjectKey(input: UploadPolicyInput) {
+  validateUploadInput(input);
+  const now = new Date();
+  const yyyy = String(now.getUTCFullYear());
+  const mm = String(now.getUTCMonth() + 1).padStart(2, "0");
+  const assetId = nanoid(18);
+  const ext = normalizeExt(input);
+  return `uploads/${input.userId}/${yyyy}/${mm}/${assetId}.${ext}`;
+}
+
+export function createGenerationObjectKey(taskId: string, index = 0, ext = "jpg") {
+  const safeExt = ext.replace(/[^a-zA-Z0-9]/g, "").toLowerCase() || "jpg";
+  return `generations/${taskId}/${index}.${safeExt}`;
+}
+
+export function createExportObjectKey(exportTaskId: string, ext = "csv") {
+  const safeExt = ext.replace(/[^a-zA-Z0-9]/g, "").toLowerCase() || "csv";
+  return `exports/${exportTaskId}.${safeExt}`;
+}
+
+export function ossPublicUrl(ossKey: string) {
+  return `${publicBaseUrl()}/${ossKey.replace(/^\/+/, "")}`;
+}
+
+function signPolicy(policyBase64: string) {
+  return crypto
+    .createHmac("sha1", env.ALIYUN_OSS_ACCESS_KEY_SECRET || "")
+    .update(policyBase64)
+    .digest("base64");
+}
+
+function encodeOssKey(ossKey: string) {
+  return ossKey.split("/").map((part) => encodeURIComponent(part)).join("/");
+}
+
+function decodeObjectKeyFromKnownBase(url: string | undefined, base: string | undefined) {
+  if (!url || !base) return undefined;
+  try {
+    const parsed = new URL(url);
+    const baseUrl = new URL(base);
+    if (parsed.origin !== baseUrl.origin) return undefined;
+    const basePath = baseUrl.pathname.replace(/\/+$/, "");
+    const parsedPath = parsed.pathname;
+    const rawRelativePath = basePath && basePath !== "/"
+      ? parsedPath.startsWith(`${basePath}/`)
+        ? parsedPath.slice(basePath.length + 1)
+        : ""
+      : parsedPath.replace(/^\/+/, "");
+    if (!rawRelativePath) return undefined;
+    return safeNormalizeOssKey(decodeURIComponent(rawRelativePath));
+  } catch {
+    return undefined;
+  }
+}
+
+function ossKeyFromKnownUrl(url?: string) {
+  const bases = Array.from(new Set([
+    publicBaseUrl(),
+    uploadUrl(),
+    env.ALIYUN_OSS_PUBLIC_BASE_URL,
+    env.ALIYUN_OSS_CDN_BASE_URL,
+    env.ALIYUN_OSS_UPLOAD_URL
+  ].filter(Boolean) as string[]));
+  for (const base of bases) {
+    const ossKey = decodeObjectKeyFromKnownBase(url, base);
+    if (ossKey) return ossKey;
+  }
+  return undefined;
+}
+
+function canonicalizedOssHeaders(headers: Record<string, string>) {
+  return Object.entries(headers)
+    .filter(([key]) => key.toLowerCase().startsWith("x-oss-"))
+    .map(([key, value]) => [key.toLowerCase(), String(value).trim()] as const)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `${key}:${value}\n`)
+    .join("");
+}
+
+function signPutObject(input: {
+  ossKey: string;
+  contentMd5: string;
+  contentType: string;
+  date: string;
+  ossHeaders: Record<string, string>;
+}) {
+  const bucket = env.ALIYUN_OSS_BUCKET || "";
+  const canonicalResource = `/${bucket}/${input.ossKey}`;
+  const stringToSign = [
+    "PUT",
+    input.contentMd5,
+    input.contentType,
+    input.date,
+    `${canonicalizedOssHeaders(input.ossHeaders)}${canonicalResource}`
+  ].join("\n");
+  return crypto
+    .createHmac("sha1", env.ALIYUN_OSS_ACCESS_KEY_SECRET || "")
+    .update(stringToSign)
+    .digest("base64");
+}
+
+export async function putObjectToOss(ossKey: string, body: string | Buffer | Uint8Array, contentType: string): Promise<PutObjectResult> {
+  const configured = isOssConfigured();
+  const publicUrl = ossPublicUrl(ossKey);
+  if (!configured) {
+    if (isProduction) {
+      throw new ApiError(500, "OSS_NOT_CONFIGURED", "阿里云 OSS 尚未配置，无法写入导出文件");
+    }
+    return {
+      provider: "aliyun-oss",
+      configured,
+      ossKey,
+      publicUrl
+    };
+  }
+
+  const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  const date = new Date().toUTCString();
+  const contentMd5 = crypto.createHash("md5").update(bytes).digest("base64");
+  const ossHeaders = {
+    ...(env.ALIYUN_OSS_SECURITY_TOKEN ? { "x-oss-security-token": env.ALIYUN_OSS_SECURITY_TOKEN } : {})
+  };
+  const signature = signPutObject({
+    ossKey,
+    contentMd5,
+    contentType,
+    date,
+    ossHeaders
+  });
+  const headers: Record<string, string> = {
+    date,
+    "content-md5": contentMd5,
+    "content-type": contentType,
+    authorization: `OSS ${env.ALIYUN_OSS_ACCESS_KEY_ID}:${signature}`,
+    ...ossHeaders
+  };
+  const endpoint = `${uploadUrl().replace(/\/$/, "")}/${encodeOssKey(ossKey)}`;
+  const response = await fetch(endpoint, {
+    method: "PUT",
+    headers,
+    body: bytes
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new ApiError(502, "OSS_PUT_OBJECT_FAILED", "导出文件写入阿里云 OSS 失败", {
+      action: "retry",
+      retryable: true,
+      fieldErrors: detail ? { oss: detail.slice(0, 500) } : undefined
+    });
+  }
+  return {
+    provider: "aliyun-oss",
+    configured,
+    ossKey,
+    publicUrl,
+    etag: response.headers.get("etag")
+  };
+}
+
+export function createUploadPolicy(input: UploadPolicyInput) {
+  const configured = isOssConfigured();
+  if (isProduction && !configured) {
+    throw new ApiError(500, "OSS_NOT_CONFIGURED", "阿里云 OSS 尚未配置，无法上传文件");
+  }
+
+  const ossKey = createOssObjectKey(input);
+  const limit = uploadLimits[input.contentType];
+  const contentTypePrefix = input.mimeType
+    ? input.mimeType
+    : input.contentType === "file"
+      ? ""
+      : `${input.contentType}/`;
+  const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+  const policy = {
+    expiration: expiresAt,
+    conditions: [
+      ["content-length-range", 1, limit.maxSize],
+      ["starts-with", "$key", `uploads/${input.userId}/`],
+      ["starts-with", "$Content-Type", contentTypePrefix]
+    ]
+  };
+  const policyBase64 = Buffer.from(JSON.stringify(policy)).toString("base64");
+  const signature = configured ? signPolicy(policyBase64) : "";
+
+  return {
+    provider: "aliyun-oss",
+    configured,
+    uploadMode: "signed-post",
+    uploadUrl: uploadUrl(),
+    ossKey,
+    publicUrl: ossPublicUrl(ossKey),
+    expiresAt,
+    expiresIn: 900,
+    maxSize: limit.maxSize,
+    allowedExtensions: limit.extensions,
+    mimeType: input.mimeType,
+    fields: {
+      key: ossKey,
+      policy: policyBase64,
+      signature,
+      OSSAccessKeyId: env.ALIYUN_OSS_ACCESS_KEY_ID || "",
+      success_action_status: "200",
+      ...(input.mimeType ? { "Content-Type": input.mimeType } : {}),
+      ...(env.ALIYUN_OSS_SECURITY_TOKEN ? { "x-oss-security-token": env.ALIYUN_OSS_SECURITY_TOKEN } : {})
+    },
+    note: configured
+      ? "请使用 multipart/form-data 将文件直传到阿里云 OSS。"
+      : "开发环境未配置阿里云 OSS 密钥，仅返回对象 key 和预览 URL。生产环境必须配置 OSS。"
+  };
+}
+
+function downloadExpiresIn(expiresIn?: number) {
+  const raw = Number(expiresIn ?? env.ALIYUN_OSS_DOWNLOAD_URL_EXPIRES_SECONDS);
+  if (!Number.isFinite(raw)) return 900;
+  return Math.max(1, Math.min(86400, Math.floor(raw)));
+}
+
+function signDownloadUrl(ossKey: string, expiresIn?: number) {
+  const ttl = downloadExpiresIn(expiresIn);
+  const expiresAtSeconds = Math.floor(Date.now() / 1000) + ttl;
+  const bucket = env.ALIYUN_OSS_BUCKET || "";
+  const canonicalResource = `/${bucket}/${ossKey}`;
+  const stringToSign = ["GET", "", "", String(expiresAtSeconds), canonicalResource].join("\n");
+  const signature = crypto
+    .createHmac("sha1", env.ALIYUN_OSS_ACCESS_KEY_SECRET || "")
+    .update(stringToSign)
+    .digest("base64");
+  const signedUrl = new URL(`${downloadBaseUrl()}/${encodeOssKey(ossKey)}`);
+  signedUrl.searchParams.set("OSSAccessKeyId", env.ALIYUN_OSS_ACCESS_KEY_ID || "");
+  signedUrl.searchParams.set("Expires", String(expiresAtSeconds));
+  signedUrl.searchParams.set("Signature", signature);
+  if (env.ALIYUN_OSS_SECURITY_TOKEN) {
+    signedUrl.searchParams.set("security-token", env.ALIYUN_OSS_SECURITY_TOKEN);
+  }
+  return {
+    url: signedUrl.toString(),
+    expiresIn: ttl,
+    expiresAt: new Date(expiresAtSeconds * 1000).toISOString()
+  };
+}
+
+export function resolveDownloadUrl(input?: string | ResolveDownloadUrlInput) {
+  const payload: ResolveDownloadUrlInput = typeof input === "string" || input === undefined
+    ? { url: input }
+    : input;
+  const ossKey = safeNormalizeOssKey(payload.ossKey) || ossKeyFromKnownUrl(payload.url);
+  const configured = isOssConfigured();
+  if (ossKey && configured) {
+    const signed = signDownloadUrl(ossKey, payload.expiresIn);
+    return {
+      ...signed,
+      provider: "aliyun-oss",
+      permanent: false,
+      signed: true,
+      configured,
+      source: "signed-oss-key",
+      env: env.NODE_ENV
+    };
+  }
+  if (ossKey) {
+    return {
+      url: ossPublicUrl(ossKey),
+      expiresIn: null,
+      expiresAt: null,
+      provider: "aliyun-oss",
+      permanent: true,
+      signed: false,
+      configured,
+      source: "unsigned-oss-key",
+      env: env.NODE_ENV
+    };
+  }
+  return {
+    url: payload.url,
+    expiresIn: null,
+    expiresAt: null,
+    provider: "aliyun-oss",
+    permanent: true,
+    signed: false,
+    configured,
+    source: payload.url ? "fallback-url" : "empty",
+    env: env.NODE_ENV
+  };
+}

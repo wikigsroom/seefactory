@@ -1,0 +1,564 @@
+import mongoose, { Schema, type InferSchemaType, type Model } from "mongoose";
+
+const objectId = Schema.Types.ObjectId;
+
+function withBase(schema: Schema) {
+  schema.add({
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: objectId, ref: "User", default: null }
+  });
+  schema.set("timestamps", true);
+  schema.set("toJSON", {
+    virtuals: true,
+    versionKey: false,
+    transform: (_doc, ret) => {
+      ret.id = ret._id?.toString();
+      delete ret._id;
+      delete ret.passwordHash;
+      return ret;
+    }
+  });
+  return schema;
+}
+
+function modelOf<T>(name: string, schema: Schema<T>): Model<T> {
+  return (mongoose.models[name] as Model<T>) || mongoose.model<T>(name, schema);
+}
+
+const userSchema = withBase(
+  new Schema({
+    role: { type: String, enum: ["user", "super_admin"], default: "user", index: true },
+    account: { type: String, trim: true, index: true },
+    email: { type: String, trim: true },
+    phone: { type: String, trim: true },
+    nickname: { type: String, default: "seeFactory 用户" },
+    avatarUrl: { type: String, default: "" },
+    status: { type: String, enum: ["active", "disabled", "deleted"], default: "active", index: true },
+    passwordHash: { type: String },
+    creditBalance: { type: Number, default: 0 },
+    agreementVersion: { type: String },
+    primaryIdentityId: { type: objectId, ref: "AuthIdentity" },
+    lastLoginAt: { type: Date },
+    remark: { type: String }
+  })
+);
+userSchema.index({ email: 1 }, { unique: true, sparse: true });
+userSchema.index({ phone: 1 }, { unique: true, sparse: true });
+
+const authIdentitySchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    provider: { type: String, required: true, index: true },
+    providerUserId: { type: String, required: true },
+    appId: { type: String, default: "default" },
+    unionId: { type: String },
+    nickname: { type: String },
+    avatarUrl: { type: String },
+    accessTokenEncrypted: { type: String },
+    refreshTokenEncrypted: { type: String },
+    sessionKeyEncrypted: { type: String }
+  }).index({ provider: 1, providerUserId: 1, appId: 1 }, { unique: true })
+);
+
+const authSessionSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    role: { type: String, enum: ["user", "super_admin"], default: "user", index: true },
+    refreshTokenId: { type: String, required: true, unique: true },
+    expiresAt: { type: Date, required: true, index: true },
+    revokedAt: { type: Date },
+    lastUsedAt: { type: Date },
+    userAgent: { type: String },
+    ip: { type: String }
+  }).index({ userId: 1, revokedAt: 1, expiresAt: 1 })
+);
+
+const authOAuthStateSchema = withBase(
+  new Schema({
+    provider: { type: String, required: true, index: true },
+    stateHash: { type: String, required: true, unique: true },
+    redirectUri: { type: String },
+    expiresAt: { type: Date, required: true },
+    usedAt: { type: Date, default: null, index: true }
+  }).index({ expiresAt: 1 }, { expireAfterSeconds: 86400 })
+);
+
+const walletAccountSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, unique: true },
+    currency: { type: String, default: "USD" },
+    availableBalance: { type: Number, default: 0 },
+    frozenBalance: { type: Number, default: 0 },
+    totalRecharged: { type: Number, default: 0 }
+  })
+);
+
+const walletTransactionSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    accountId: { type: objectId, ref: "WalletAccount", required: true, index: true },
+    type: {
+      type: String,
+      enum: ["recharge", "withdrawal_freeze", "withdrawal_paid", "withdrawal_unfreeze", "adjustment"],
+      required: true,
+      index: true
+    },
+    amount: { type: Number, required: true },
+    currency: { type: String, default: "USD" },
+    refType: { type: String },
+    refId: { type: String },
+    balanceBefore: { type: Number, required: true },
+    balanceAfter: { type: Number, required: true },
+    frozenBefore: { type: Number, required: true },
+    frozenAfter: { type: Number, required: true },
+    metadata: { type: Schema.Types.Mixed, default: {} }
+  }).index({ userId: 1, createdAt: -1 }).index(
+    { refType: 1, refId: 1, type: 1 },
+    { unique: true, sparse: true }
+  )
+);
+
+const walletWithdrawalAddressSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, unique: true },
+    chain: { type: String, required: true },
+    token: { type: String, required: true },
+    address: { type: String, required: true },
+    memo: { type: String }
+  })
+);
+
+const walletWithdrawalSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    amount: { type: Number, required: true },
+    currency: { type: String, default: "USD" },
+    chain: { type: String, required: true },
+    token: { type: String, required: true },
+    address: { type: String, required: true },
+    memo: { type: String },
+    status: {
+      type: String,
+      enum: ["pending", "approved", "rejected", "paid", "cancelled"],
+      default: "pending",
+      index: true
+    },
+    freezeTxId: { type: objectId, ref: "WalletTransaction", unique: true, sparse: true },
+    paidTxId: { type: objectId, ref: "WalletTransaction", unique: true, sparse: true },
+    unfreezeTxId: { type: objectId, ref: "WalletTransaction", unique: true, sparse: true },
+    payoutRef: { type: String },
+    adminNote: { type: String },
+    reviewedBy: { type: objectId, ref: "User" },
+    reviewedAt: { type: Date },
+    paidAt: { type: Date }
+  }).index({ userId: 1, createdAt: -1 }).index({ status: 1, createdAt: -1 })
+);
+
+const toolCategorySchema = withBase(
+  new Schema({
+    key: { type: String, required: true, unique: true },
+    name: { type: String, required: true },
+    sort: { type: Number, default: 0 },
+    enabled: { type: Boolean, default: true }
+  })
+);
+
+const toolSchema = withBase(
+  new Schema({
+    toolKey: { type: String, required: true, unique: true },
+    name: { type: String, required: true },
+    category: { type: String, index: true },
+    description: { type: String, default: "" },
+    icon: { type: String, default: "sparkles" },
+    cost: { type: Number, default: 0 },
+    fields: [{ type: String }],
+    options: { type: Schema.Types.Mixed, default: {} },
+    featured: { type: Boolean, default: false, index: true },
+    enabled: { type: Boolean, default: true, index: true },
+    sort: { type: Number, default: 0 }
+  })
+);
+
+const promptCaseSchema = withBase(
+  new Schema({
+    title: { type: String, required: true },
+    coverUrl: { type: String, default: "" },
+    outputUrl: { type: String, default: "" },
+    contentType: { type: String, enum: ["image", "video", "audio"], default: "image" },
+    toolKey: { type: String, index: true },
+    prompt: { type: String, required: true },
+    params: { type: Schema.Types.Mixed, default: {} },
+    tags: [{ type: String }],
+    category: { type: String, index: true },
+    public: { type: Boolean, default: true, index: true },
+    sort: { type: Number, default: 0 },
+    viewCount: { type: Number, default: 0 },
+    useCount: { type: Number, default: 0 }
+  })
+);
+promptCaseSchema.index({ category: 1, public: 1, sort: -1, createdAt: -1 });
+promptCaseSchema.index({ title: "text", tags: "text", prompt: "text" });
+
+const assetSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", index: true },
+    type: { type: String, enum: ["image", "video", "audio", "file"], default: "image" },
+    url: { type: String, required: true },
+    ossKey: { type: String },
+    mimeType: { type: String },
+    size: { type: Number },
+    width: { type: Number },
+    height: { type: Number },
+    duration: { type: Number }
+  })
+);
+
+const generationTaskSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    toolKey: { type: String, required: true, index: true },
+    prompt: { type: String, required: true },
+    params: { type: Schema.Types.Mixed, default: {} },
+    inputAssetIds: [{ type: objectId, ref: "Asset" }],
+    status: {
+      type: String,
+      enum: ["queued", "processing", "success", "failed", "canceled"],
+      default: "queued",
+      index: true
+    },
+    resultAssetIds: [{ type: objectId, ref: "Asset" }],
+    resultUrls: [{ type: String }],
+    coverUrl: { type: String },
+    costPoints: { type: Number, default: 0 },
+    consumedTransactionId: { type: objectId, ref: "CreditTransaction" },
+    rollbackTransactionId: { type: objectId, ref: "CreditTransaction" },
+    retryFromTaskId: { type: objectId, ref: "GenerationTask", index: true },
+    providerKey: { type: String },
+    newApiModel: { type: String },
+    providerRequestId: { type: String },
+    providerAttempts: { type: Number, default: 0 },
+    maxAttempts: { type: Number, default: 5 },
+    processingStartedAt: { type: Date },
+    lastAttemptAt: { type: Date },
+    failureReason: { type: String },
+    finishedAt: { type: Date }
+  }).index({ userId: 1, status: 1 })
+);
+
+const workSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    generationTaskId: { type: objectId, ref: "GenerationTask", index: true },
+    toolKey: { type: String, index: true },
+    title: { type: String, default: "" },
+    prompt: { type: String, default: "" },
+    params: { type: Schema.Types.Mixed, default: {} },
+    type: { type: String, enum: ["image", "video", "audio"], default: "image" },
+    resultAssetIds: [{ type: objectId, ref: "Asset" }],
+    resultUrls: [{ type: String }],
+    coverUrl: { type: String },
+    status: { type: String, enum: ["queued", "processing", "success", "failed", "canceled"], default: "queued" },
+    failureReason: { type: String },
+    downloadEnabled: { type: Boolean, default: true },
+    shareTicket: { type: String },
+    galleryVisible: { type: Boolean, default: false, index: true },
+    galleryStatus: { type: String, enum: ["private", "published", "hidden"], default: "private", index: true },
+    galleryTitle: { type: String },
+    gallerySummary: { type: String },
+    galleryPublishedAt: { type: Date },
+    galleryFeatured: { type: Boolean, default: false, index: true },
+    gallerySort: { type: Number, default: 0 },
+    viewCount: { type: Number, default: 0 },
+    likeCount: { type: Number, default: 0 }
+  }).index({ userId: 1, deletedAt: 1, createdAt: -1 })
+    .index({ userId: 1, toolKey: 1, createdAt: -1 })
+    .index({ shareTicket: 1 }, { unique: true, sparse: true })
+    .index({ galleryVisible: 1, galleryStatus: 1, galleryFeatured: -1, gallerySort: -1, galleryPublishedAt: -1 })
+);
+
+const creditTransactionSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    type: { type: String, enum: ["grant", "consume", "rollback", "recharge", "adjust", "direct_pay_grant"], required: true },
+    amount: { type: Number, required: true },
+    balanceAfter: { type: Number, required: true },
+    reason: { type: String },
+    relatedId: { type: objectId },
+    operatorId: { type: objectId, ref: "User" },
+    idempotencyKey: { type: String, unique: true, sparse: true }
+  })
+);
+
+const simpleConfigSchema = withBase(
+  new Schema({
+    key: { type: String, required: true, unique: true },
+    value: { type: Schema.Types.Mixed, default: null },
+    enabled: { type: Boolean, default: true }
+  })
+);
+
+const agreementSchema = withBase(
+  new Schema({
+    type: { type: String, enum: ["user", "privacy", "creator", "agent"], required: true, index: true },
+    title: { type: String, required: true },
+    version: { type: String, required: true },
+    contentMarkdown: { type: String, required: true },
+    externalUrl: { type: String },
+    status: { type: String, enum: ["draft", "published", "archived"], default: "draft", index: true },
+    publishedAt: { type: Date },
+    createdBy: { type: objectId, ref: "User" },
+    updatedBy: { type: objectId, ref: "User" }
+  }).index({ type: 1, version: 1 }, { unique: true })
+);
+
+const agentProfileSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    inviteCode: { type: String, unique: true, sparse: true },
+    level: { type: Number, default: 1 },
+    status: { type: String, enum: ["active", "disabled"], default: "active" },
+    parentAgentId: { type: objectId, ref: "AgentProfile" },
+    commissionRate: { type: Number, default: 0.2 },
+    secondCommissionRate: { type: Number, default: 0.05 },
+    totalCommission: { type: Number, default: 0 },
+    commissionBalance: { type: Number, default: 0 }
+  })
+);
+
+const agentRelationSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true },
+    agentId: { type: objectId, ref: "AgentProfile", required: true, index: true },
+    inviteCode: { type: String },
+    status: { type: String, enum: ["active", "disabled"], default: "active" },
+    boundAt: { type: Date, default: Date.now },
+    unboundAt: { type: Date },
+    operatorId: { type: objectId, ref: "User" }
+  })
+);
+agentRelationSchema.index({ userId: 1, status: 1, deletedAt: 1 });
+agentRelationSchema.index(
+  { userId: 1 },
+  { unique: true, partialFilterExpression: { status: "active", deletedAt: null } }
+);
+
+const agentCommissionSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    agentId: { type: objectId, ref: "AgentProfile", required: true, index: true },
+    agentUserId: { type: objectId, ref: "User", required: true, index: true },
+    relationId: { type: objectId, ref: "AgentRelation" },
+    paymentOrderId: { type: objectId, ref: "PaymentOrder", required: true, index: true },
+    level: { type: Number, enum: [1, 2], default: 1, index: true },
+    sourceAmountCents: { type: Number, required: true },
+    commissionRate: { type: Number, required: true },
+    commissionAmountCents: { type: Number, required: true },
+    status: { type: String, enum: ["pending", "settled", "void"], default: "pending", index: true },
+    paidAt: { type: Date },
+    settleAt: { type: Date },
+    settledAt: { type: Date },
+    reason: { type: String, default: "payment_paid" }
+  }).index({ paymentOrderId: 1, agentId: 1, level: 1 }, { unique: true })
+    .index({ status: 1, settleAt: 1, deletedAt: 1 })
+);
+
+const paymentOrderSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    orderNo: { type: String, required: true, unique: true },
+    provider: { type: String, required: true },
+    clientRuntime: { type: String, required: true },
+    amount: { type: Number, required: true },
+    currency: { type: String, default: "CNY" },
+    points: { type: Number, required: true },
+    payScene: { type: String, enum: ["recharge", "generation"], default: "recharge" },
+    generationTaskId: { type: objectId, ref: "GenerationTask" },
+    status: { type: String, enum: ["pending", "paid", "closed", "failed"], default: "pending", index: true },
+    providerTradeNo: { type: String },
+    providerPayload: { type: Schema.Types.Mixed, default: {} },
+    cryptoPaymentId: { type: objectId, ref: "CryptoPayment" },
+    telegramStarsPaymentId: { type: objectId, ref: "TelegramStarsPayment" },
+    paidAt: { type: Date }
+  }).index({ userId: 1, createdAt: -1 })
+    .index({ status: 1, createdAt: 1 })
+    .index({ provider: 1, providerTradeNo: 1 }, { sparse: true })
+);
+
+const cryptoPaymentSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    paymentOrderId: { type: objectId, ref: "PaymentOrder", unique: true, sparse: true },
+    bridgeProvider: { type: String, default: "crypto_bridge" },
+    amount: { type: Number, default: 0 },
+    amountCents: { type: Number, default: 0 },
+    payAmount: { type: String, required: true },
+    currency: { type: String, default: "USD" },
+    payCurrency: { type: String, required: true },
+    points: { type: Number, default: 0 },
+    status: {
+      type: String,
+      enum: ["pending", "processing", "paid", "expired", "failed"],
+      default: "pending",
+      index: true
+    },
+    chainId: { type: Number },
+    chainName: { type: String },
+    token: { type: String },
+    payChain: { type: String },
+    payToken: { type: String },
+    payBridgeCurrency: { type: String },
+    receiveChain: { type: String },
+    receiveToken: { type: String },
+    receiveBridgeCurrency: { type: String },
+    receiveAddress: { type: String },
+    cnyUsdRate: { type: Number, default: 7 },
+    bridgeOrderId: { type: String, unique: true, sparse: true },
+    bridgeToken: { type: String },
+    bridgeDepositAddress: { type: String },
+    bridgeReceiveAddress: { type: String },
+    bridgeFromCurrency: { type: String },
+    bridgeToCurrency: { type: String },
+    bridgeReceiveAmount: { type: String },
+    bridgeStatus: { type: String },
+    creditedTransactionId: { type: objectId, ref: "CreditTransaction" },
+    walletTransactionId: { type: objectId, ref: "WalletTransaction", unique: true, sparse: true },
+    rawCreateResponse: { type: Schema.Types.Mixed, default: {} },
+    rawStatusResponse: { type: Schema.Types.Mixed, default: {} },
+    expiresAt: { type: Date },
+    paidAt: { type: Date }
+  }).index({ userId: 1, createdAt: -1 }).index({ status: 1, createdAt: 1 })
+);
+
+const telegramStarsPaymentSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    paymentOrderId: { type: objectId, ref: "PaymentOrder", required: true, unique: true },
+    amountCents: { type: Number, required: true },
+    starsAmount: { type: Number, required: true },
+    starCnyRate: { type: Number, default: 0.1 },
+    invoiceLink: { type: String },
+    payload: { type: String, required: true, unique: true },
+    status: { type: String, enum: ["PENDING", "PAID", "EXPIRED", "FAILED"], default: "PENDING", index: true },
+    telegramPaymentChargeId: { type: String },
+    providerPaymentChargeId: { type: String },
+    creditedTransactionId: { type: objectId, ref: "CreditTransaction" },
+    expiresAt: { type: Date }
+  })
+);
+
+const providerConfigSchema = withBase(
+  new Schema({
+    key: { type: String, required: true, unique: true },
+    name: { type: String, required: true },
+    provider: { type: String, required: true },
+    enabled: { type: Boolean, default: false, index: true },
+    sort: { type: Number, default: 0 },
+    maxAttempts: { type: Number, default: 5 },
+    clientRuntimeScope: [{ type: String }],
+    configEncrypted: { type: Schema.Types.Mixed, default: {} },
+    healthStatus: { type: String, default: "unknown" }
+  })
+);
+
+const cryptoAcquiringSettingSchema = withBase(
+  new Schema({
+    key: { type: String, required: true, unique: true },
+    bridgeProvider: { type: String, default: "crypto_bridge", index: true },
+    chain: { type: String },
+    chainName: { type: String, required: true },
+    token: { type: String, required: true },
+    bridgeCurrency: { type: String },
+    receiveAddress: { type: String },
+    active: { type: Boolean, default: false, index: true },
+    payCurrency: { type: String, required: true },
+    minAmountCents: { type: Number, default: 100 },
+    maxAmountCents: { type: Number, default: 999900 },
+    enabled: { type: Boolean, default: false, index: true },
+    sort: { type: Number, default: 0 },
+    priority: { type: Number, default: 0 },
+    confirmationSource: { type: String, default: "provider_status" },
+    healthStatus: { type: String, default: "unknown" },
+    configEncrypted: { type: Schema.Types.Mixed, default: {} },
+    remark: { type: String }
+  }).index({ bridgeProvider: 1, chainName: 1, token: 1 }, { unique: true })
+);
+
+const exportTaskSchema = withBase(
+  new Schema({
+    module: { type: String, required: true },
+    status: { type: String, enum: ["queued", "processing", "success", "failed"], default: "queued", index: true },
+    filters: { type: Schema.Types.Mixed, default: {} },
+    provider: { type: String, default: "aliyun-oss" },
+    ossKey: { type: String },
+    fileUrl: { type: String },
+    contentType: { type: String, default: "text/csv; charset=utf-8" },
+    fileSize: { type: Number, default: 0 },
+    totalRows: { type: Number, default: 0 },
+    createdBy: { type: objectId, ref: "User" },
+    failureReason: { type: String }
+  }).index({ status: 1, createdAt: -1 })
+    .index({ module: 1, createdAt: -1 })
+);
+
+const auditLogSchema = new Schema(
+  {
+    actorId: { type: objectId, ref: "User", index: true },
+    action: { type: String, required: true, index: true },
+    module: { type: String, required: true, index: true },
+    targetId: { type: String },
+    ip: { type: String },
+    userAgent: { type: String },
+    before: { type: Schema.Types.Mixed },
+    after: { type: Schema.Types.Mixed },
+    requestId: { type: String },
+    clientRuntime: { type: String },
+    clientVersion: { type: String },
+    adminClientVersion: { type: String }
+  },
+  { timestamps: true }
+);
+auditLogSchema.index({ createdAt: -1 });
+auditLogSchema.index({ module: 1, createdAt: -1 });
+auditLogSchema.index({ actorId: 1, createdAt: -1 });
+
+auditLogSchema.set("toJSON", {
+  versionKey: false,
+  transform: (_doc, ret: any) => {
+    ret.id = ret._id?.toString();
+    delete ret._id;
+    return ret;
+  }
+});
+
+export type User = InferSchemaType<typeof userSchema>;
+
+export const UserModel = modelOf("User", userSchema);
+export const AuthIdentityModel = modelOf("AuthIdentity", authIdentitySchema);
+export const AuthSessionModel = modelOf("AuthSession", authSessionSchema);
+export const AuthOAuthStateModel = modelOf("AuthOAuthState", authOAuthStateSchema);
+export const WalletAccountModel = modelOf("WalletAccount", walletAccountSchema);
+export const WalletTransactionModel = modelOf("WalletTransaction", walletTransactionSchema);
+export const WalletWithdrawalAddressModel = modelOf("WalletWithdrawalAddress", walletWithdrawalAddressSchema);
+export const WalletWithdrawalModel = modelOf("WalletWithdrawal", walletWithdrawalSchema);
+export const ToolCategoryModel = modelOf("ToolCategory", toolCategorySchema);
+export const ToolModel = modelOf("Tool", toolSchema);
+export const PromptCaseModel = modelOf("PromptCase", promptCaseSchema);
+export const AssetModel = modelOf("Asset", assetSchema);
+export const GenerationTaskModel = modelOf("GenerationTask", generationTaskSchema);
+export const GenerationProviderConfigModel = modelOf("GenerationProviderConfig", providerConfigSchema);
+export const WorkModel = modelOf("Work", workSchema);
+export const CreditTransactionModel = modelOf("CreditTransaction", creditTransactionSchema);
+export const CreditRuleModel = modelOf("CreditRule", simpleConfigSchema);
+export const RechargeSettingModel = modelOf("RechargeSetting", simpleConfigSchema);
+export const PaymentOrderModel = modelOf("PaymentOrder", paymentOrderSchema);
+export const PaymentProviderConfigModel = modelOf("PaymentProviderConfig", providerConfigSchema);
+export const CryptoAcquiringSettingModel = modelOf("CryptoAcquiringSetting", cryptoAcquiringSettingSchema);
+export const CryptoPaymentModel = modelOf("CryptoPayment", cryptoPaymentSchema);
+export const TelegramStarsPaymentModel = modelOf("TelegramStarsPayment", telegramStarsPaymentSchema);
+export const AgentProfileModel = modelOf("AgentProfile", agentProfileSchema);
+export const AgentRelationModel = modelOf("AgentRelation", agentRelationSchema);
+export const AgentCommissionModel = modelOf("AgentCommission", agentCommissionSchema);
+export const AppConfigModel = modelOf("AppConfig", simpleConfigSchema);
+export const AgreementModel = modelOf("Agreement", agreementSchema);
+export const ExportTaskModel = modelOf("ExportTask", exportTaskSchema);
+export const AuditLogModel = modelOf("AuditLog", auditLogSchema);

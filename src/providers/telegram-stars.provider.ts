@@ -1,0 +1,99 @@
+import { nanoid } from "nanoid";
+import { env, isProduction } from "../config/env.js";
+import { ApiError } from "../utils/apiError.js";
+
+export type TelegramStarsInvoiceInput = {
+  orderNo: string;
+  amountCents: number;
+  starCnyRate?: number;
+};
+
+export type TelegramStarsInvoice = {
+  configured: boolean;
+  currency: "XTR";
+  starsAmount: number;
+  starCnyRate: number;
+  payload: string;
+  invoiceLink: string;
+  expiresAt: Date;
+};
+
+function requireTelegramBotToken() {
+  if (!env.TELEGRAM_BOT_TOKEN) {
+    if (isProduction) {
+      throw new ApiError(500, "TELEGRAM_STARS_NOT_CONFIGURED", "Telegram Bot Token 尚未配置，无法创建 Stars invoice");
+    }
+    return "";
+  }
+  return env.TELEGRAM_BOT_TOKEN;
+}
+
+export async function createTelegramStarsInvoice(input: TelegramStarsInvoiceInput): Promise<TelegramStarsInvoice> {
+  const starCnyRate = input.starCnyRate || env.TELEGRAM_STARS_CNY_RATE;
+  const starsAmount = Math.max(1, Math.ceil(input.amountCents / 100 / starCnyRate));
+  const token = requireTelegramBotToken();
+  const configured = Boolean(token);
+  const payload = `sf_stars_${input.orderNo}_${nanoid(8)}`;
+  const expiresAt = new Date(Date.now() + 1800_000);
+
+  if (!configured) {
+    return {
+      configured,
+      currency: "XTR",
+      starsAmount,
+      starCnyRate,
+      payload,
+      invoiceLink: "Telegram Bot Token 未配置，开发环境仅返回预览 invoice",
+      expiresAt
+    };
+  }
+
+  const response = await fetch(`https://api.telegram.org/bot${token}/createInvoiceLink`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      title: "seeFactory 创作点数",
+      description: `seeFactory order ${input.orderNo}`,
+      payload,
+      provider_token: "",
+      currency: "XTR",
+      prices: [{ label: "seeFactory", amount: starsAmount }]
+    })
+  });
+  const json = await response.json().catch(() => ({})) as {
+    ok?: boolean;
+    result?: string;
+    description?: string;
+  };
+  if (!response.ok || !json.ok || !json.result) {
+    throw new ApiError(502, "TELEGRAM_STARS_INVOICE_FAILED", json.description || "Telegram Stars invoice 创建失败", {
+      retryable: true,
+      action: "retry"
+    });
+  }
+
+  return {
+    configured,
+    currency: "XTR",
+    starsAmount,
+    starCnyRate,
+    payload,
+    invoiceLink: json.result,
+    expiresAt
+  };
+}
+
+export async function answerTelegramPreCheckoutQuery(preCheckoutQueryId: string, ok: boolean, errorMessage?: string) {
+  const token = requireTelegramBotToken();
+  if (!token) return false;
+  const response = await fetch(`https://api.telegram.org/bot${token}/answerPreCheckoutQuery`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      pre_checkout_query_id: preCheckoutQueryId,
+      ok,
+      ...(ok ? {} : { error_message: errorMessage || "订单暂不可支付" })
+    })
+  });
+  return response.ok;
+}

@@ -1,0 +1,486 @@
+import { GenerationProviderConfigModel } from "../models/index.js";
+import { env } from "../config/env.js";
+import { ApiError } from "../utils/apiError.js";
+import { createGenerationObjectKey, putObjectToOss } from "./storage.provider.js";
+
+export type NewApiGenerationInput = {
+  taskId: string;
+  toolKey: string;
+  prompt: string;
+  params: Record<string, unknown>;
+  inputAssets?: Array<{
+    url: string;
+    type?: string;
+    mimeType?: string;
+  }>;
+  resultCount: 1;
+};
+
+export type NewApiAttemptResult = {
+  ok: boolean;
+  providerKey?: string;
+  requestId?: string;
+  model?: string;
+  attempt: number;
+  resultUrls?: string[];
+  resultFiles?: Array<{
+    url: string;
+    ossKey: string;
+    mimeType: string;
+    size: number;
+    type: "image" | "video" | "audio" | "file";
+  }>;
+  coverUrl?: string;
+  error?: string;
+};
+
+type ProviderConfig = {
+  apiKey?: string;
+  baseUrl?: string;
+  endpoint?: string;
+  healthEndpoint?: string;
+  healthMethod?: string;
+  method?: string;
+  model?: string;
+  modelMap?: Record<string, string>;
+  timeoutMs?: number;
+  requestTemplate?: Record<string, unknown>;
+  responseUrlPath?: string;
+  headers?: Record<string, string>;
+};
+
+type GeneratedPayload = {
+  bytes: Buffer;
+  contentType: string;
+};
+
+const MAX_NEWAPI_ATTEMPTS = 5;
+
+export type NewApiProviderTestOptions = {
+  dryRun?: boolean;
+  model?: string;
+  prompt?: string;
+  toolKey?: string;
+  params?: Record<string, unknown>;
+};
+
+export type NewApiProviderTestResult = {
+  ok: boolean;
+  mode: "dry_run" | "health_endpoint";
+  providerKey?: string;
+  providerName?: string;
+  model?: string;
+  method?: string;
+  endpoint?: string;
+  healthEndpoint?: string;
+  baseUrlOrigin?: string;
+  timeoutMs?: number;
+  hasApiKey?: boolean;
+  requestPreview?: unknown;
+  statusCode?: number;
+  error?: string;
+};
+
+export async function getEnabledNewApiProviders() {
+  return GenerationProviderConfigModel.find({
+    provider: "newapi",
+    enabled: true,
+    deletedAt: null
+  }).sort({ sort: 1 }).lean();
+}
+
+function configuredMaxAttempts(provider: any) {
+  const value = Number(provider?.maxAttempts);
+  if (!Number.isFinite(value) || value <= 0) return MAX_NEWAPI_ATTEMPTS;
+  return Math.min(MAX_NEWAPI_ATTEMPTS, Math.max(1, Math.floor(value)));
+}
+
+function resolveMaxAttempts(providers: any[]) {
+  return Math.min(
+    MAX_NEWAPI_ATTEMPTS,
+    Math.max(1, Math.min(...providers.map((provider) => configuredMaxAttempts(provider))))
+  );
+}
+
+function asConfig(provider: any): ProviderConfig {
+  return (provider?.configEncrypted || {}) as ProviderConfig;
+}
+
+function trimSlash(value: string) {
+  return value.replace(/\/+$/, "");
+}
+
+function joinUrl(baseUrl: string, endpoint = "/v1/images/generations") {
+  if (/^https?:\/\//.test(endpoint)) return endpoint;
+  return `${trimSlash(baseUrl)}${endpoint.startsWith("/") ? "" : "/"}${endpoint}`;
+}
+
+function safeOrigin(url: string) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return trimSlash(url);
+  }
+}
+
+function ratioToImageSize(ratio?: unknown) {
+  const text = String(ratio || "");
+  if (text === "9:16") return "1024x1792";
+  if (text === "16:9") return "1792x1024";
+  if (text === "3:4") return "1024x1365";
+  return "1024x1024";
+}
+
+function resolveModel(config: ProviderConfig, params: Record<string, unknown>) {
+  const requested = String(params.model || "");
+  return (requested && config.modelMap?.[requested]) || config.model || requested || "gpt-image-1";
+}
+
+function replaceTemplate(value: unknown, context: Record<string, unknown>): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => replaceTemplate(item, context));
+  }
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, replaceTemplate(item, context)])
+    );
+  }
+  if (typeof value !== "string") return value;
+  const whole = value.match(/^\{\{([^}]+)\}\}$/);
+  if (whole) return context[whole[1].trim()];
+  return value.replace(/\{\{([^}]+)\}\}/g, (_match, key) => {
+    const resolved = context[String(key).trim()];
+    return resolved === undefined || resolved === null ? "" : String(resolved);
+  });
+}
+
+function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, model: string) {
+  const inputAssetUrls = (input.inputAssets || []).map((asset) => asset.url).filter(Boolean);
+  const context = {
+    ...input.params,
+    taskId: input.taskId,
+    toolKey: input.toolKey,
+    prompt: input.prompt,
+    model,
+    count: input.resultCount,
+    size: ratioToImageSize(input.params.ratio),
+    inputAssetUrls
+  };
+  if (config.requestTemplate) {
+    return replaceTemplate(config.requestTemplate, context);
+  }
+  return {
+    model,
+    prompt: input.prompt,
+    n: input.resultCount,
+    size: ratioToImageSize(input.params.ratio),
+    response_format: "url",
+    ...(inputAssetUrls.length ? { input_images: inputAssetUrls, image_urls: inputAssetUrls } : {})
+  };
+}
+
+function valueAtPath(source: unknown, path?: string): unknown {
+  if (!path) return undefined;
+  return path.split(".").reduce((current: any, segment) => {
+    if (current === undefined || current === null) return undefined;
+    if (/^\d+$/.test(segment)) return current[Number(segment)];
+    return current[segment];
+  }, source as any);
+}
+
+function findFirstUrl(value: unknown): string | undefined {
+  if (!value) return undefined;
+  if (typeof value === "string" && /^https?:\/\//.test(value)) return value;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findFirstUrl(item);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (typeof value === "object") {
+    const object = value as Record<string, unknown>;
+    for (const key of ["url", "image_url", "output_url", "coverUrl", "cover_url"]) {
+      const found = findFirstUrl(object[key]);
+      if (found) return found;
+    }
+    for (const item of Object.values(object)) {
+      const found = findFirstUrl(item);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+function findFirstBase64(value: unknown): string | undefined {
+  if (!value) return undefined;
+  if (typeof value === "string" && value.length > 128 && /^[A-Za-z0-9+/=_-]+$/.test(value)) return value;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findFirstBase64(item);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (typeof value === "object") {
+    const object = value as Record<string, unknown>;
+    for (const key of ["b64_json", "base64", "image_base64", "data"]) {
+      const found = findFirstBase64(object[key]);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+function extFromContentType(contentType: string) {
+  if (contentType.includes("png")) return "png";
+  if (contentType.includes("webp")) return "webp";
+  if (contentType.includes("gif")) return "gif";
+  if (contentType.includes("mp4")) return "mp4";
+  if (contentType.includes("webm")) return "webm";
+  return "jpg";
+}
+
+function assetTypeFromContentType(contentType: string): "image" | "video" | "audio" | "file" {
+  if (contentType.startsWith("image/")) return "image";
+  if (contentType.startsWith("video/")) return "video";
+  if (contentType.startsWith("audio/")) return "audio";
+  return "file";
+}
+
+async function fetchGeneratedUrl(url: string): Promise<GeneratedPayload> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new ApiError(502, "NEWAPI_RESULT_DOWNLOAD_FAILED", "生成结果下载失败", { retryable: true, action: "retry" });
+  }
+  const contentType = response.headers.get("content-type") || "image/jpeg";
+  const bytes = Buffer.from(await response.arrayBuffer());
+  return { bytes, contentType };
+}
+
+function decodeGeneratedBase64(base64: string): GeneratedPayload {
+  const normalized = base64.includes(",") ? base64.split(",").pop() || "" : base64;
+  const dataUrlType = base64.match(/^data:([^;]+);base64,/)?.[1];
+  return {
+    bytes: Buffer.from(normalized, "base64"),
+    contentType: dataUrlType || "image/png"
+  };
+}
+
+async function callProvider(input: NewApiGenerationInput, provider: any, attempt: number): Promise<NewApiAttemptResult> {
+  const config = asConfig(provider);
+  const apiKey = config.apiKey || env.NEWAPI_API_KEY || env.NEWAPI_KEYS?.split(",").find(Boolean);
+  const baseUrl = config.baseUrl || env.NEWAPI_BASE_URL;
+  if (!apiKey || !baseUrl) {
+    return {
+      ok: false,
+      providerKey: provider.key,
+      attempt,
+      error: "NewAPI 渠道缺少 apiKey 或 baseUrl"
+    };
+  }
+
+  const model = resolveModel(config, input.params);
+  const body = buildRequestBody(input, config, model);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), config.timeoutMs || 120000);
+  try {
+    const response = await fetch(joinUrl(baseUrl, config.endpoint), {
+      method: config.method || "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${apiKey}`,
+        ...(config.headers || {})
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    const requestId = response.headers.get("x-request-id") || response.headers.get("request-id") || undefined;
+    const text = await response.text();
+    let json: any = {};
+    try {
+      json = text ? JSON.parse(text) : {};
+    } catch {
+      return {
+        ok: false,
+        providerKey: provider.key,
+        requestId,
+        model,
+        attempt,
+        error: "NewAPI 响应不是合法 JSON"
+      };
+    }
+    if (!response.ok) {
+      return {
+        ok: false,
+        providerKey: provider.key,
+        requestId,
+        model,
+        attempt,
+        error: json?.error?.message || json?.message || `NewAPI 请求失败：${response.status}`
+      };
+    }
+
+    const configuredUrl = valueAtPath(json, config.responseUrlPath);
+    const resultUrl = findFirstUrl(configuredUrl) || findFirstUrl(json);
+    const base64 = findFirstBase64(configuredUrl) || findFirstBase64(json);
+    if (!resultUrl && !base64) {
+      return {
+        ok: false,
+        providerKey: provider.key,
+        requestId,
+        model,
+        attempt,
+        error: "NewAPI 响应中未找到生成结果"
+      };
+    }
+    const generated = resultUrl ? await fetchGeneratedUrl(resultUrl) : decodeGeneratedBase64(base64!);
+    const ossKey = createGenerationObjectKey(input.taskId, 0, extFromContentType(generated.contentType));
+    const uploaded = await putObjectToOss(ossKey, generated.bytes, generated.contentType);
+    return {
+      ok: true,
+      providerKey: provider.key,
+      requestId,
+      model,
+      attempt,
+      resultUrls: [uploaded.publicUrl],
+      resultFiles: [{
+        url: uploaded.publicUrl,
+        ossKey: uploaded.ossKey,
+        mimeType: generated.contentType,
+        size: generated.bytes.byteLength,
+        type: assetTypeFromContentType(generated.contentType)
+      }],
+      coverUrl: uploaded.publicUrl
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      providerKey: provider.key,
+      model,
+      attempt,
+      error: error instanceof Error ? error.message : "NewAPI 调用异常"
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function testNewApiProviderConfig(
+  provider: any,
+  options: NewApiProviderTestOptions = {}
+): Promise<NewApiProviderTestResult> {
+  const config = asConfig(provider);
+  const apiKey = config.apiKey || env.NEWAPI_API_KEY || env.NEWAPI_KEYS?.split(",").find(Boolean);
+  const baseUrl = config.baseUrl || env.NEWAPI_BASE_URL;
+  const params = {
+    ratio: "1:1",
+    ...(options.params || {}),
+    ...(options.model ? { model: options.model } : {})
+  };
+  const input: NewApiGenerationInput = {
+    taskId: "admin-newapi-test",
+    toolKey: options.toolKey || "admin-newapi-test",
+    prompt: options.prompt || "seeFactory admin NewAPI test",
+    params,
+    resultCount: 1
+  };
+  const model = resolveModel(config, params);
+  const timeoutMs = config.timeoutMs || 120000;
+  const method = config.method || "POST";
+  const requestPreview = buildRequestBody(input, config, model);
+  const resultBase: NewApiProviderTestResult = {
+    ok: false,
+    mode: "dry_run",
+    providerKey: provider.key,
+    providerName: provider.name,
+    model,
+    method,
+    endpoint: config.endpoint || "/v1/images/generations",
+    baseUrlOrigin: baseUrl ? safeOrigin(baseUrl) : undefined,
+    timeoutMs,
+    hasApiKey: Boolean(apiKey),
+    requestPreview
+  };
+
+  if (!apiKey || !baseUrl) {
+    return {
+      ...resultBase,
+      error: "NewAPI 渠道缺少 apiKey 或 baseUrl"
+    };
+  }
+
+  if (options.dryRun !== false || !config.healthEndpoint) {
+    return {
+      ...resultBase,
+      ok: true
+    };
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), Math.min(timeoutMs, 30000));
+  try {
+    const response = await fetch(joinUrl(baseUrl, config.healthEndpoint), {
+      method: config.healthMethod || "GET",
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        ...(config.headers || {})
+      },
+      signal: controller.signal
+    });
+    return {
+      ...resultBase,
+      ok: response.ok,
+      mode: "health_endpoint",
+      healthEndpoint: config.healthEndpoint,
+      statusCode: response.status,
+      error: response.ok ? undefined : `NewAPI 健康检查失败：${response.status}`
+    };
+  } catch (error) {
+    return {
+      ...resultBase,
+      mode: "health_endpoint",
+      healthEndpoint: config.healthEndpoint,
+      error: error instanceof Error ? error.message : "NewAPI 健康检查异常"
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function runNewApiGenerationWithProvider(
+  input: NewApiGenerationInput,
+  provider: any
+): Promise<NewApiAttemptResult> {
+  return callProvider(input, provider, 1);
+}
+
+export async function runNewApiGeneration(input: NewApiGenerationInput): Promise<NewApiAttemptResult> {
+  const providers = await getEnabledNewApiProviders();
+  if (!providers.length) {
+    return {
+      ok: false,
+      attempt: 0,
+      error: "未配置可用 NewAPI 渠道"
+    };
+  }
+
+  const maxAttempts = resolveMaxAttempts(providers as any[]);
+  let lastError = "NewAPI 渠道均不可用";
+  for (let index = 0; index < maxAttempts; index += 1) {
+    const provider = providers[index % providers.length] as any;
+    const result = await callProvider(input, provider, index + 1);
+    if (result.ok) {
+      await GenerationProviderConfigModel.updateOne({ _id: provider._id }, { healthStatus: "ok" });
+      return result;
+    }
+    lastError = result.error || lastError;
+    await GenerationProviderConfigModel.updateOne({ _id: provider._id }, { healthStatus: "degraded" });
+  }
+
+  return {
+    ok: false,
+    attempt: maxAttempts,
+    error: lastError
+  };
+}

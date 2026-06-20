@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const backendRoot = resolve(scriptDir, "..");
+const workspaceRoot = resolve(backendRoot, "..");
+
+function readBackend(relativePath: string) {
+  return readFileSync(resolve(backendRoot, relativePath), "utf8");
+}
+
+function readWorkspace(relativePath: string) {
+  return readFileSync(resolve(workspaceRoot, relativePath), "utf8");
+}
+
+function assertIncludes(source: string, pattern: string, message: string) {
+  assert.ok(source.includes(pattern), message);
+}
+
+const packageSource = readBackend("package.json");
+const readinessServiceSource = readBackend("src/services/readiness.service.ts");
+const adminRoutesSource = readBackend("src/routes/admin.routes.ts");
+const openApiSource = readWorkspace("docs/api/openapi.yaml");
+const settingsPageSource = readWorkspace("admin/src/pages/SettingsPage.tsx");
+const workspacePolicySource = readWorkspace("scripts/verify-workspace-policy.mjs");
+
+for (const pattern of [
+  "\"verify:deployment-readiness\"",
+  "pnpm verify:deployment-readiness"
+]) {
+  assertIncludes(packageSource, pattern, `Backend package verification chain must include ${pattern}.`);
+}
+
+for (const pattern of [
+  "getDeploymentReadiness",
+  "paymentRuntimeRequirements",
+  "requiredAppConfigKeys",
+  "manualAcceptanceRequired",
+  "hasValidBridgeApiKeys",
+  "testPaymentProviderConfig(provider, { dryRun: true })",
+  "testNewApiProviderConfig(provider, { dryRun: true })",
+  "getOssRuntimeStatus()",
+  "AgreementModel.countDocuments",
+  "activeCryptoRoutes.length === 1",
+  "CRYPTO_PAYMENT_POLLER_ENABLED",
+  "NEWAPI_BASE_URL",
+  "ALIYUN_OSS_PUBLIC_BASE_URL",
+  "BRIDGE_API_KEYS"
+]) {
+  assertIncludes(readinessServiceSource, pattern, `Deployment readiness service must check ${pattern}.`);
+}
+
+for (const pattern of [
+  "import { getDeploymentReadiness }",
+  "adminRouter.get(\"/system/readiness\"",
+  "ok(res, await getDeploymentReadiness())"
+]) {
+  assertIncludes(adminRoutesSource, pattern, `Admin readiness route must include ${pattern}.`);
+}
+
+for (const pattern of [
+  "/admin/system/readiness:",
+  "DeploymentReadinessResponse:",
+  "DeploymentReadiness:",
+  "ReadinessSection:",
+  "ReadinessItem:",
+  "manualAcceptanceRequired:",
+  "assertDeploymentReadinessOpenApiContract"
+]) {
+  assertIncludes(openApiSource + readBackend("scripts/verifyOpenApiRoutes.ts"), pattern, `OpenAPI readiness contract must include ${pattern}.`);
+}
+
+for (const pattern of [
+  "type DeploymentReadiness",
+  "queryKey: [\"system-readiness\"]",
+  "apiRequest<DeploymentReadiness>(\"/system/readiness\")",
+  "上线 Readiness",
+  "readinessTone",
+  "manualAcceptanceRequired"
+]) {
+  assertIncludes(settingsPageSource, pattern, `Admin settings page must render readiness contract: ${pattern}.`);
+}
+
+for (const pattern of [
+  "20260620-109",
+  "verify:deployment-readiness",
+  "DeploymentReadinessResponse",
+  "getDeploymentReadiness",
+  "上线 Readiness"
+]) {
+  assertIncludes(workspacePolicySource, pattern, `Workspace policy must keep deployment readiness guard: ${pattern}.`);
+}
+
+console.log(JSON.stringify({
+  checked: [
+    "backend deployment readiness verify script registration",
+    "deployment readiness service launch blockers",
+    "admin readiness API route",
+    "OpenAPI typed readiness response",
+    "Admin settings readiness panel",
+    "workspace policy readiness guard"
+  ]
+}, null, 2));
+
