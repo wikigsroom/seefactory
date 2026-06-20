@@ -1,0 +1,1692 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Activity, CheckCircle2, Coins, Download, Eye, KeyRound, Pencil, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Trash2, Undo2, X, XCircle } from "lucide-react";
+import { useParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { apiRequest, downloadExportTask, type AdminApiError, type ExportTask, type Paged } from "../lib/api";
+import { formatDate } from "../lib/utils";
+import { resourceTitles } from "../data/navigation";
+import { DataTable } from "../components/DataTable";
+import { DetailModal } from "../components/DetailModal";
+import { useFeedback } from "../components/FeedbackProvider";
+import { Input } from "../components/ui/input";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+
+type Row = Record<string, unknown>;
+
+type BulkActionResult = {
+  matchedCount: number;
+  modifiedCount: number;
+};
+
+type FieldConfig = {
+  key: string;
+  label: string;
+  type?: "text" | "number" | "boolean" | "textarea" | "json" | "array";
+  placeholder?: string;
+};
+
+type SortOrder = "asc" | "desc";
+
+const readonlyResources = new Set([
+  "audit-logs",
+  "export-tasks",
+  "credit-transactions",
+  "payment-orders",
+  "payment/crypto-orders",
+  "payment/telegram-stars-orders",
+  "wallet-withdrawals",
+  "commission-records"
+]);
+
+const noCreateEditResources = new Set([
+  ...readonlyResources,
+  "assets",
+  "works",
+  "generation-tasks"
+]);
+
+const noDeleteRestoreResources = new Set([
+  "audit-logs",
+  "export-tasks",
+  "credit-transactions",
+  "generation-tasks",
+  "payment-orders",
+  "payment/crypto-orders",
+  "payment/telegram-stars-orders",
+  "gallery-works",
+  "wallet-withdrawals"
+]);
+
+const noCreateResources = new Set([
+  ...noCreateEditResources,
+  "gallery-works"
+]);
+
+const resourceFields: Record<string, FieldConfig[]> = {
+  users: [
+    { key: "nickname", label: "昵称" },
+    { key: "email", label: "邮箱" },
+    { key: "phone", label: "手机号" },
+    { key: "status", label: "状态" },
+    { key: "creditBalance", label: "点数余额", type: "number" },
+    { key: "remark", label: "备注", type: "textarea" }
+  ],
+  "auth-identities": [
+    { key: "userId", label: "用户 ID" },
+    { key: "provider", label: "平台" },
+    { key: "providerUserId", label: "平台用户 ID" },
+    { key: "appId", label: "应用 ID" },
+    { key: "unionId", label: "Union ID" },
+    { key: "nickname", label: "平台昵称" },
+    { key: "avatarUrl", label: "平台头像 URL" },
+    { key: "setPrimary", label: "设为主身份", type: "boolean" }
+  ],
+  tools: [
+    { key: "toolKey", label: "工具 Key" },
+    { key: "name", label: "名称" },
+    { key: "category", label: "分类" },
+    { key: "description", label: "描述", type: "textarea" },
+    { key: "icon", label: "图标" },
+    { key: "cost", label: "消耗点数", type: "number" },
+    { key: "fields", label: "字段", type: "array", placeholder: "prompt,style,ratio" },
+    { key: "options", label: "选项 JSON", type: "json" },
+    { key: "featured", label: "推荐", type: "boolean" },
+    { key: "enabled", label: "启用", type: "boolean" },
+    { key: "sort", label: "排序", type: "number" }
+  ],
+  "tool-categories": [
+    { key: "key", label: "分类 Key" },
+    { key: "name", label: "分类名称" },
+    { key: "enabled", label: "启用", type: "boolean" },
+    { key: "sort", label: "排序", type: "number" }
+  ],
+  "prompt-cases": [
+    { key: "title", label: "标题" },
+    { key: "coverUrl", label: "封面 URL" },
+    { key: "outputUrl", label: "结果 URL" },
+    { key: "toolKey", label: "工具 Key" },
+    { key: "category", label: "分类" },
+    { key: "prompt", label: "完整提示词", type: "textarea" },
+    { key: "params", label: "参数 JSON", type: "json" },
+    { key: "tags", label: "标签", type: "array" },
+    { key: "public", label: "公开", type: "boolean" },
+    { key: "sort", label: "排序", type: "number" }
+  ],
+  "app-configs": [
+    { key: "key", label: "配置 Key" },
+    { key: "value", label: "配置值 JSON/文本", type: "json" },
+    { key: "enabled", label: "启用", type: "boolean" }
+  ],
+  "credit-rules": [
+    { key: "key", label: "规则 Key" },
+    { key: "value", label: "规则值 JSON", type: "json", placeholder: '{"pointRate":7,"newUserGrantPoints":70}' },
+    { key: "enabled", label: "启用", type: "boolean" }
+  ],
+  "recharge-settings": [
+    { key: "key", label: "配置 Key" },
+    { key: "value", label: "充值配置 JSON", type: "json", placeholder: '{"pointRate":7,"minAmountCents":100}' },
+    { key: "enabled", label: "启用", type: "boolean" }
+  ],
+  agreements: [
+    { key: "type", label: "类型" },
+    { key: "title", label: "标题" },
+    { key: "version", label: "版本" },
+    { key: "contentMarkdown", label: "正文 Markdown", type: "textarea" },
+    { key: "status", label: "状态" },
+    { key: "externalUrl", label: "外部链接" }
+  ],
+  "payment-providers": [
+    { key: "key", label: "渠道 Key" },
+    { key: "name", label: "名称" },
+    { key: "provider", label: "Provider" },
+    { key: "clientRuntimeScope", label: "运行端范围", type: "array" },
+    { key: "enabled", label: "启用", type: "boolean" },
+    { key: "sort", label: "排序", type: "number" },
+    { key: "configEncrypted", label: "配置 JSON", type: "json" }
+  ],
+  "newapi-providers": [
+    { key: "key", label: "渠道 Key" },
+    { key: "name", label: "名称" },
+    { key: "provider", label: "Provider" },
+    { key: "enabled", label: "启用", type: "boolean" },
+    { key: "sort", label: "轮换顺序", type: "number" },
+    { key: "maxAttempts", label: "最大尝试", type: "number" },
+    { key: "configEncrypted", label: "配置 JSON", type: "json" }
+  ],
+  "crypto-acquiring-settings": [
+    { key: "key", label: "线路 Key" },
+    { key: "chainName", label: "公链" },
+    { key: "token", label: "稳定币" },
+    { key: "payCurrency", label: "Provider 币种" },
+    { key: "enabled", label: "启用", type: "boolean" },
+    { key: "priority", label: "优先级", type: "number" },
+    { key: "sort", label: "排序", type: "number" },
+    { key: "remark", label: "备注", type: "textarea" }
+  ],
+  agents: [
+    { key: "userId", label: "用户 ID" },
+    { key: "inviteCode", label: "邀请码" },
+    { key: "level", label: "等级", type: "number" },
+    { key: "status", label: "状态" },
+    { key: "commissionRate", label: "一级佣金比例", type: "number" },
+    { key: "secondCommissionRate", label: "二级佣金比例", type: "number" }
+  ],
+  "agent-relations": [
+    { key: "userId", label: "用户 ID" },
+    { key: "agentId", label: "代理 ID" },
+    { key: "inviteCode", label: "邀请码" },
+    { key: "status", label: "状态" }
+  ],
+  "gallery-works": [
+    { key: "galleryTitle", label: "广场标题" },
+    { key: "gallerySummary", label: "广场摘要", type: "textarea" },
+    { key: "galleryFeatured", label: "精选", type: "boolean" },
+    { key: "gallerySort", label: "排序", type: "number" },
+    { key: "downloadEnabled", label: "允许下载", type: "boolean" }
+  ]
+};
+
+const statusOptions: Record<string, Array<{ label: string; value: string }>> = {
+  users: [
+    { label: "启用", value: "active" },
+    { label: "停用", value: "disabled" }
+  ],
+  works: [
+    { label: "排队中", value: "queued" },
+    { label: "生成中", value: "processing" },
+    { label: "成功", value: "success" },
+    { label: "失败", value: "failed" },
+    { label: "已取消", value: "canceled" }
+  ],
+  "generation-tasks": [
+    { label: "排队中", value: "queued" },
+    { label: "生成中", value: "processing" },
+    { label: "成功", value: "success" },
+    { label: "失败", value: "failed" },
+    { label: "已取消", value: "canceled" }
+  ],
+  "payment-orders": [
+    { label: "待支付", value: "pending" },
+    { label: "已支付", value: "paid" },
+    { label: "已关闭", value: "closed" },
+    { label: "失败", value: "failed" }
+  ],
+  "payment/crypto-orders": [
+    { label: "待支付", value: "pending" },
+    { label: "已支付", value: "paid" },
+    { label: "已过期", value: "expired" },
+    { label: "失败", value: "failed" }
+  ],
+  "payment/telegram-stars-orders": [
+    { label: "待支付", value: "pending" },
+    { label: "已支付", value: "paid" },
+    { label: "已过期", value: "expired" },
+    { label: "失败", value: "failed" }
+  ],
+  agreements: [
+    { label: "草稿", value: "draft" },
+    { label: "已发布", value: "published" },
+    { label: "已归档", value: "archived" }
+  ],
+  agents: [
+    { label: "启用", value: "active" },
+    { label: "停用", value: "disabled" }
+  ],
+  "agent-relations": [
+    { label: "启用", value: "active" },
+    { label: "停用", value: "disabled" }
+  ],
+  "commission-records": [
+    { label: "待统计", value: "pending" },
+    { label: "已统计", value: "settled" },
+    { label: "已作废", value: "void" }
+  ],
+  "export-tasks": [
+    { label: "排队中", value: "queued" },
+    { label: "处理中", value: "processing" },
+    { label: "成功", value: "success" },
+    { label: "失败", value: "failed" }
+  ],
+  "wallet-withdrawals": [
+    { label: "待审核", value: "pending" },
+    { label: "已批准", value: "approved" },
+    { label: "已驳回", value: "rejected" },
+    { label: "已打款", value: "paid" },
+    { label: "已取消", value: "cancelled" }
+  ]
+};
+
+const enabledFilterResources = new Set([
+  "tools",
+  "tool-categories",
+  "prompt-cases",
+  "app-configs",
+  "credit-rules",
+  "recharge-settings",
+  "payment-providers",
+  "newapi-providers",
+  "generation-provider-configs",
+  "crypto-acquiring-settings"
+]);
+
+function rowId(row: Row) {
+  return String(row.id || row._id || "");
+}
+
+function exportFileStem(resource: string) {
+  return resource.replace(/[\\/]+/g, "-");
+}
+
+function errorMessage(error: unknown, fallback = "操作失败，请稍后再试") {
+  return error instanceof Error ? error.message : fallback;
+}
+
+function apiFieldErrors(error: unknown) {
+  return (error as AdminApiError | undefined)?.fieldErrors || {};
+}
+
+function taskCanCancel(status: unknown) {
+  return ["queued", "processing"].includes(String(status || ""));
+}
+
+export function ResourcePage({
+  resourceOverride,
+  extraHeaderActions
+}: {
+  resourceOverride?: string;
+  extraHeaderActions?: ReactNode;
+} = {}) {
+  const params = useParams();
+  const resource = resourceOverride || params.resource || "users";
+  const { notify } = useFeedback();
+  const [keyword, setKeyword] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [enabledFilter, setEnabledFilter] = useState<"all" | "true" | "false">("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [includeDeleted, setIncludeDeleted] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [sortBy, setSortBy] = useState("createdAt");
+  const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [exportingKey, setExportingKey] = useState("");
+  const [bulkActionKey, setBulkActionKey] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [viewingRow, setViewingRow] = useState<Row | null>(null);
+  const [editingRow, setEditingRow] = useState<Row | null>(null);
+  const [creditAdjustRow, setCreditAdjustRow] = useState<Row | null>(null);
+  const [withdrawalAction, setWithdrawalAction] = useState<{ row: Row; status: "paid" } | null>(null);
+  const [agentRebindRow, setAgentRebindRow] = useState<Row | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [adjustingCredits, setAdjustingCredits] = useState(false);
+  const [updatingWithdrawal, setUpdatingWithdrawal] = useState(false);
+  const [loadingDetailId, setLoadingDetailId] = useState("");
+  const [viewingDetailId, setViewingDetailId] = useState("");
+  const [actionLoadingKey, setActionLoadingKey] = useState("");
+  const [formError, setFormError] = useState("");
+  const [formFieldErrors, setFormFieldErrors] = useState<Record<string, string>>({});
+
+  const buildListParams = () => {
+    const queryParams = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize),
+      includeDeleted: includeDeleted ? "true" : "false",
+      sortBy,
+      sortOrder
+    });
+    if (keyword.trim()) queryParams.set("keyword", keyword.trim());
+    if (statusFilter) queryParams.set("status", statusFilter);
+    if (enabledFilter !== "all") queryParams.set("enabled", enabledFilter);
+    if (dateFrom) queryParams.set("dateFrom", dateFrom);
+    if (dateTo) queryParams.set("dateTo", dateTo);
+    return queryParams;
+  };
+
+  const buildExportFilters = (mode: "filtered" | "selected" | "all") => {
+    if (mode === "all") return {};
+    return {
+      keyword: keyword.trim() || undefined,
+      includeDeleted: includeDeleted ? "true" : "false",
+      status: statusFilter || undefined,
+      enabled: enabledFilter !== "all" ? enabledFilter : undefined,
+      dateFrom: dateFrom || undefined,
+      dateTo: dateTo || undefined,
+      sortBy,
+      sortOrder
+    };
+  };
+
+  const query = useQuery({
+    queryKey: ["resource", resource, keyword, statusFilter, enabledFilter, dateFrom, dateTo, includeDeleted, page, pageSize, sortBy, sortOrder],
+    queryFn: () => apiRequest<Paged<Row>>(`/${resource}?${buildListParams().toString()}`)
+  });
+
+  useEffect(() => {
+    setSelectedIds([]);
+    setPage(1);
+  }, [resource, keyword, statusFilter, enabledFilter, dateFrom, dateTo, includeDeleted, pageSize, sortBy, sortOrder]);
+
+  useEffect(() => {
+    if (!filtersOpen || typeof document === "undefined") return undefined;
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = originalOverflow;
+    };
+  }, [filtersOpen]);
+
+  const runAction = async (path: string, successMessage = "操作已完成") => {
+    setActionLoadingKey(path);
+    try {
+      await apiRequest(path, { method: "POST" });
+      await query.refetch();
+      notify({ title: successMessage, variant: "success" });
+    } catch (error) {
+      notify({ title: "操作失败", description: errorMessage(error), variant: "danger" });
+    } finally {
+      setActionLoadingKey("");
+    }
+  };
+
+  const canCreate = !noCreateResources.has(resource);
+  const canEdit = !noCreateEditResources.has(resource);
+  const canDeleteRestore = !noDeleteRestoreResources.has(resource);
+  const canFilterStatus = Boolean(statusOptions[resource]?.length);
+  const canFilterEnabled = enabledFilterResources.has(resource);
+  const activeFilterCount = [
+    statusFilter,
+    enabledFilter !== "all",
+    dateFrom,
+    dateTo,
+    includeDeleted
+  ].filter(Boolean).length;
+  const fields = resourceFields[resource] || [
+    { key: "name", label: "名称" },
+    { key: "title", label: "标题" },
+    { key: "enabled", label: "启用", type: "boolean" },
+    { key: "sort", label: "排序", type: "number" }
+  ];
+
+  const openCreate = () => {
+    setEditingRow(null);
+    setFormError("");
+    setFormFieldErrors({});
+    setFormOpen(true);
+  };
+
+  const openDetail = async (row: Row) => {
+    const id = rowId(row);
+    setViewingDetailId(id);
+    try {
+      const detail = await apiRequest<Row>(`/${resource}/${id}`);
+      setViewingRow(detail || row);
+    } catch (error) {
+      setViewingRow(row);
+      notify({ title: "详情加载失败", description: `${errorMessage(error)}，已使用列表数据展示。`, variant: "warning" });
+    } finally {
+      setViewingDetailId("");
+    }
+  };
+
+  const openEdit = async (row: Row) => {
+    const id = rowId(row);
+    setLoadingDetailId(id);
+    try {
+      const detail = await apiRequest<Row>(`/${resource}/${id}`);
+      setEditingRow(detail || row);
+      setFormError("");
+      setFormFieldErrors({});
+    } catch (error) {
+      setEditingRow(row);
+      notify({ title: "详情加载失败", description: `${errorMessage(error)}，已使用列表数据打开表单。`, variant: "warning" });
+    } finally {
+      setLoadingDetailId("");
+      setFormOpen(true);
+    }
+  };
+
+  const saveRow = async (payload: Row) => {
+    setSaving(true);
+    setFormError("");
+    setFormFieldErrors({});
+    try {
+      const id = editingRow ? rowId(editingRow) : "";
+      await apiRequest(editingRow ? `/${resource}/${id}` : `/${resource}`, {
+        method: editingRow ? "PATCH" : "POST",
+        body: JSON.stringify(payload)
+      });
+      setFormOpen(false);
+      setEditingRow(null);
+      notify({ title: editingRow ? "修改已保存" : "新建已完成", variant: "success" });
+      await query.refetch();
+    } catch (error) {
+      setFormError(errorMessage(error));
+      setFormFieldErrors(apiFieldErrors(error));
+      notify({ title: "保存失败", description: errorMessage(error), variant: "danger" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteRow = async (row: Row) => {
+    const id = rowId(row);
+    try {
+      await apiRequest(`/${resource}/${id}`, { method: "DELETE" });
+      await query.refetch();
+      notify({ title: "已软删除", variant: "success" });
+    } catch (error) {
+      notify({ title: "删除失败", description: errorMessage(error), variant: "danger" });
+    }
+  };
+
+  const restoreRow = async (row: Row) => {
+    const id = rowId(row);
+    try {
+      await apiRequest(`/${resource}/${id}/restore`, { method: "POST" });
+      await query.refetch();
+      notify({ title: "已恢复", variant: "success" });
+    } catch (error) {
+      notify({ title: "恢复失败", description: errorMessage(error), variant: "danger" });
+    }
+  };
+
+  const adjustUserCredits = async (row: Row, payload: { amount: number; reason: string }) => {
+    setAdjustingCredits(true);
+    try {
+      await apiRequest(`/users/${rowId(row)}/credits-adjust`, {
+        method: "POST",
+        body: JSON.stringify(payload)
+      });
+      setCreditAdjustRow(null);
+      await query.refetch();
+      notify({ title: "点数已调整", description: `本次调整 ${payload.amount > 0 ? "+" : ""}${payload.amount} 点。`, variant: "success" });
+    } catch (error) {
+      notify({ title: "点数调整失败", description: errorMessage(error), variant: "danger" });
+    } finally {
+      setAdjustingCredits(false);
+    }
+  };
+
+  const updateWalletWithdrawal = async (row: Row, status: "approved" | "rejected" | "paid", payload: { payoutRef?: string; adminNote?: string } = {}) => {
+    setUpdatingWithdrawal(true);
+    try {
+      await apiRequest(`/wallet-withdrawals/${rowId(row)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status, ...payload })
+      });
+      setWithdrawalAction(null);
+      await query.refetch();
+      notify({
+        title: status === "approved" ? "提现已批准" : status === "rejected" ? "提现已驳回" : "提现已标记打款",
+        variant: "success"
+      });
+    } catch (error) {
+      notify({ title: "提现处理失败", description: errorMessage(error), variant: "danger" });
+    } finally {
+      setUpdatingWithdrawal(false);
+    }
+  };
+
+  const unbindAgentRelation = async (row: Row) => {
+    const path = `/agent-relations/${rowId(row)}/unbind`;
+    setActionLoadingKey(path);
+    try {
+      await apiRequest(path, { method: "POST" });
+      await query.refetch();
+      notify({ title: "邀请关系已解绑", variant: "success" });
+    } catch (error) {
+      notify({ title: "解绑失败", description: errorMessage(error), variant: "danger" });
+    } finally {
+      setActionLoadingKey("");
+    }
+  };
+
+  const rebindAgentRelation = async (row: Row, payload: { agentId: string; inviteCode?: string }) => {
+    const path = `/agent-relations/${rowId(row)}/rebind`;
+    setActionLoadingKey(path);
+    try {
+      await apiRequest(path, { method: "POST", body: JSON.stringify(payload) });
+      setAgentRebindRow(null);
+      await query.refetch();
+      notify({ title: "邀请关系已改绑", variant: "success" });
+    } catch (error) {
+      notify({ title: "改绑失败", description: errorMessage(error), variant: "danger" });
+    } finally {
+      setActionLoadingKey("");
+    }
+  };
+
+  const exportRows = async (mode: "filtered" | "selected" | "all", ids?: string[]) => {
+    setExportingKey(mode);
+    try {
+      const task = await apiRequest<ExportTask>("/export-tasks", {
+        method: "POST",
+        body: JSON.stringify({
+          module: resource,
+          filters: buildExportFilters(mode),
+          ids: mode === "selected" && ids?.length ? ids : undefined
+        })
+      });
+      const readyTask = await downloadExportTask(task, `seefactory-${exportFileStem(resource)}.csv`);
+      task.totalRows = readyTask.totalRows;
+      notify({ title: "CSV 已导出", description: `共 ${task.totalRows || 0} 行。`, variant: "success" });
+    } catch (error) {
+      notify({ title: "导出失败", description: errorMessage(error), variant: "danger" });
+    } finally {
+      setExportingKey("");
+    }
+  };
+
+  const runBulkAction = async (action: "delete" | "restore") => {
+    if (!selectedIds.length) {
+      notify({ title: "请先选择数据", variant: "warning" });
+      return;
+    }
+    const actionKey = action === "delete" ? "bulk-delete" : "bulk-restore";
+    setBulkActionKey(actionKey);
+    try {
+      const result = await apiRequest<BulkActionResult>(`/${resource}/batch-${action}`, {
+        method: "POST",
+        body: JSON.stringify({ ids: selectedIds })
+      });
+      setSelectedIds([]);
+      await query.refetch();
+      notify({
+        title: action === "delete" ? "已批量软删除" : "已批量恢复",
+        description: `匹配 ${result.matchedCount || 0} 条，实际处理 ${result.modifiedCount || 0} 条。`,
+        variant: "success"
+      });
+    } catch (error) {
+      notify({
+        title: action === "delete" ? "批量删除失败" : "批量恢复失败",
+        description: errorMessage(error),
+        variant: "danger"
+      });
+    } finally {
+      setBulkActionKey("");
+    }
+  };
+
+  const clearFilters = () => {
+    setKeyword("");
+    setStatusFilter("");
+    setEnabledFilter("all");
+    setDateFrom("");
+    setDateTo("");
+    setIncludeDeleted(false);
+    setSortBy("createdAt");
+    setSortOrder("desc");
+  };
+
+  const renderFilterControls = (showClear = true) => (
+    <>
+      {canFilterStatus ? (
+        <select
+          className="focus-ring h-10 rounded-md border border-admin-line bg-black/20 px-3 text-sm text-admin-text"
+          value={statusFilter}
+          onChange={(event) => setStatusFilter(event.target.value)}
+        >
+          <option value="">全部状态</option>
+          {statusOptions[resource].map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
+        </select>
+      ) : null}
+      {canFilterEnabled ? (
+        <select
+          className="focus-ring h-10 rounded-md border border-admin-line bg-black/20 px-3 text-sm text-admin-text"
+          value={enabledFilter}
+          onChange={(event) => setEnabledFilter(event.target.value as "all" | "true" | "false")}
+        >
+          <option value="all">全部启用状态</option>
+          <option value="true">启用</option>
+          <option value="false">停用</option>
+        </select>
+      ) : null}
+      <Input className="lg:w-36" type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} />
+      <Input className="lg:w-36" type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} />
+      <Button
+        variant={includeDeleted ? "secondary" : "ghost"}
+        size="sm"
+        onClick={() => setIncludeDeleted((value) => !value)}
+      >
+        {includeDeleted ? "隐藏已删" : "显示已删"}
+      </Button>
+      {showClear ? (
+        <Button variant="ghost" size="sm" onClick={clearFilters}>
+          清空筛选
+        </Button>
+      ) : null}
+    </>
+  );
+
+  const columns = useMemo(() => {
+    const base = [
+      { key: "name", label: "名称" },
+      { key: "title", label: "标题" },
+      { key: "nickname", label: "昵称" },
+      { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || row.enabled || "-")} /> },
+      { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
+    ];
+    if (resource === "users") {
+      return [
+        { key: "nickname", label: "昵称" },
+        { key: "email", label: "邮箱" },
+        { key: "creditBalance", label: "点数" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "createdAt", label: "注册时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    if (resource === "auth-identities") {
+      return [
+        { key: "userId", label: "用户 ID" },
+        { key: "provider", label: "平台" },
+        { key: "providerUserId", label: "平台用户 ID" },
+        { key: "appId", label: "应用 ID" },
+        { key: "nickname", label: "平台昵称" },
+        {
+          key: "deletedAt",
+          label: "状态",
+          render: (row: Row) => <Status value={row.deletedAt ? "已解绑" : "已绑定"} />
+        },
+        { key: "createdAt", label: "绑定时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    if (resource === "tool-categories") {
+      return [
+        { key: "key", label: "分类 Key" },
+        { key: "name", label: "分类名称" },
+        { key: "enabled", label: "状态", render: (row: Row) => <Status value={String(row.enabled)} /> },
+        { key: "sort", label: "排序" },
+        { key: "updatedAt", label: "更新时间", render: (row: Row) => formatDate(row.updatedAt as string) }
+      ];
+    }
+    if (resource === "assets") {
+      return [
+        { key: "type", label: "类型" },
+        { key: "mimeType", label: "MIME" },
+        { key: "size", label: "大小/字节" },
+        { key: "userId", label: "用户 ID" },
+        { key: "url", label: "URL", render: (row: Row) => <span className="line-clamp-2">{String(row.url || "-")}</span> },
+        { key: "createdAt", label: "上传时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    if (resource === "works") {
+      return [
+        { key: "title", label: "标题" },
+        { key: "toolKey", label: "工具" },
+        { key: "type", label: "类型" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "galleryStatus", label: "广场状态", render: (row: Row) => <Status value={String(row.galleryStatus || "-")} /> },
+        { key: "downloadEnabled", label: "下载", render: (row: Row) => <Status value={String(row.downloadEnabled)} /> },
+        { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    if (resource === "generation-tasks") {
+      return [
+        { key: "toolKey", label: "工具" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "costPoints", label: "消耗" },
+        { key: "providerAttempts", label: "尝试" },
+        { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    if (resource === "payment-orders") {
+      return [
+        { key: "orderNo", label: "订单号" },
+        { key: "provider", label: "渠道" },
+        { key: "amount", label: "金额/分" },
+        { key: "points", label: "点数" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    if (resource === "payment/crypto-orders") {
+      return [
+        { key: "bridgeProvider", label: "Bridge" },
+        { key: "chainName", label: "公链" },
+        { key: "token", label: "稳定币" },
+        { key: "payAmount", label: "应付数量" },
+        { key: "payCurrency", label: "支付币种" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "bridgeStatus", label: "Provider 状态" },
+        { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    if (resource === "payment/telegram-stars-orders") {
+      return [
+        { key: "amountCents", label: "金额/分" },
+        { key: "starsAmount", label: "Stars" },
+        { key: "starCnyRate", label: "Stars 汇率" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "telegramPaymentChargeId", label: "Telegram Charge" },
+        { key: "expiresAt", label: "过期时间", render: (row: Row) => formatDate(row.expiresAt as string) },
+        { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    if (resource === "credit-rules" || resource === "recharge-settings") {
+      return [
+        { key: "key", label: "Key" },
+        { key: "value", label: "配置值", render: (row: Row) => <span className="line-clamp-2">{JSON.stringify(row.value || {})}</span> },
+        { key: "enabled", label: "状态", render: (row: Row) => <Status value={String(row.enabled)} /> },
+        { key: "updatedAt", label: "更新时间", render: (row: Row) => formatDate(row.updatedAt as string) }
+      ];
+    }
+    if (resource === "credit-transactions") {
+      return [
+        { key: "userId", label: "用户 ID" },
+        { key: "type", label: "类型" },
+        { key: "amount", label: "变动点数" },
+        { key: "balanceAfter", label: "变动后余额" },
+        { key: "reason", label: "原因" },
+        { key: "operatorId", label: "操作人" },
+        { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    if (resource === "commission-records") {
+      return [
+        { key: "agentUserId", label: "代理用户" },
+        { key: "paymentOrderId", label: "支付订单" },
+        { key: "level", label: "层级" },
+        { key: "sourceAmountCents", label: "来源金额/分" },
+        { key: "commissionAmountCents", label: "佣金/分" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "settleAt", label: "应结算时间", render: (row: Row) => formatDate(row.settleAt as string) },
+        { key: "settledAt", label: "实际结算", render: (row: Row) => formatDate(row.settledAt as string) },
+        { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    if (resource === "export-tasks") {
+      return [
+        { key: "module", label: "模块" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "totalRows", label: "行数" },
+        { key: "fileSize", label: "文件大小" },
+        { key: "provider", label: "存储" },
+        { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    if (resource === "wallet-withdrawals") {
+      return [
+        { key: "userId", label: "用户 ID" },
+        { key: "amount", label: "金额" },
+        { key: "currency", label: "币种" },
+        { key: "chain", label: "提现链" },
+        { key: "token", label: "代币" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "payoutRef", label: "付款凭证" },
+        { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    return base;
+  }, [resource]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
+        <div>
+          <h1 className="text-2xl font-semibold">{resourceTitles[resource] || "数据管理"}</h1>
+          <p className="mt-1 text-sm text-admin-muted">支持分页、搜索、批量选择、CSV 导出、软删除、恢复和关键业务操作。</p>
+        </div>
+        <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center lg:justify-end">
+          <div className="flex gap-2 lg:hidden">
+            <Input className="min-w-0 flex-1" placeholder="输入关键词筛选" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
+            <Button variant="secondary" size="sm" onClick={() => setFiltersOpen(true)}>
+              <SlidersHorizontal size={15} />
+              筛选{activeFilterCount ? ` ${activeFilterCount}` : ""}
+            </Button>
+          </div>
+          <div className="hidden flex-wrap items-center justify-end gap-2 lg:flex">
+            <Input className="lg:w-64" placeholder="输入关键词筛选" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
+            {renderFilterControls()}
+          </div>
+        </div>
+      </div>
+
+      <DataTable
+        title={resourceTitles[resource] || resource}
+        rows={query.data?.list}
+        columns={columns.map((column) => ({ sortable: true, ...column }))}
+        loading={query.isLoading}
+        refreshing={query.isFetching && !query.isLoading}
+        errorText={query.isError ? errorMessage(query.error, "列表加载失败") : ""}
+        onRefresh={() => query.refetch()}
+        pagination={{
+          page: query.data?.page || page,
+          pageSize: query.data?.pageSize || pageSize,
+          total: query.data?.total || 0,
+          hasMore: query.data?.hasMore,
+          onPageChange: setPage,
+          onPageSizeChange: setPageSize
+        }}
+        selectable
+        selectedIds={selectedIds}
+        onSelectedIdsChange={setSelectedIds}
+        rowId={rowId}
+        sortBy={sortBy}
+        sortOrder={sortOrder}
+        onSortChange={(nextSortBy, nextSortOrder) => {
+          setSortBy(nextSortBy);
+          setSortOrder(nextSortOrder);
+        }}
+        headerActions={
+          <>
+            {extraHeaderActions}
+            {resource === "commission-records" ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={actionLoadingKey === "/commission-records/settle-due"}
+                onClick={() => runAction("/commission-records/settle-due", "到期佣金已结算")}
+              >
+                <CheckCircle2 size={14} />
+                {actionLoadingKey === "/commission-records/settle-due" ? "结算中" : "结算到期"}
+              </Button>
+            ) : null}
+            {canCreate ? (
+              <Button size="sm" onClick={openCreate}>
+                <Plus size={14} />
+                新建
+              </Button>
+            ) : null}
+            {canDeleteRestore ? (
+              <>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  disabled={!selectedIds.length || Boolean(bulkActionKey)}
+                  onClick={() => runBulkAction("delete")}
+                >
+                  <Trash2 size={14} />
+                  {bulkActionKey === "bulk-delete" ? "删除中" : "删除已选"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={!selectedIds.length || Boolean(bulkActionKey)}
+                  onClick={() => runBulkAction("restore")}
+                >
+                  <Undo2 size={14} />
+                  {bulkActionKey === "bulk-restore" ? "恢复中" : "恢复已选"}
+                </Button>
+              </>
+            ) : null}
+            <Button variant="secondary" size="sm" disabled={Boolean(exportingKey)} onClick={() => exportRows("filtered")}>
+              <Download size={14} />
+              {exportingKey === "filtered" ? "导出中" : "导出筛选"}
+            </Button>
+            <Button variant="ghost" size="sm" disabled={!selectedIds.length || Boolean(exportingKey)} onClick={() => exportRows("selected", selectedIds)}>
+              <Download size={14} />
+              {exportingKey === "selected" ? "导出中" : "导出已选"}
+            </Button>
+            <Button variant="ghost" size="sm" disabled={Boolean(exportingKey)} onClick={() => exportRows("all")}>
+              <Download size={14} />
+              {exportingKey === "all" ? "导出中" : "导出全量"}
+            </Button>
+          </>
+        }
+        actions={(row) => {
+          const id = rowId(row);
+          return (
+            <>
+              <Button variant="secondary" size="sm" disabled={viewingDetailId === id} onClick={() => openDetail(row)}>
+                <Eye size={14} />
+                {viewingDetailId === id ? "加载" : "详情"}
+              </Button>
+              {resource === "generation-tasks" ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={String(row.status) !== "failed"}
+                    onClick={() => runAction(`/generation-tasks/${id}/retry`, "任务已重新排队")}
+                  >
+                    <RotateCcw size={14} />
+                    重试
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => runAction(`/generation-tasks/${id}/sync`, "任务状态已同步")}>
+                    <RefreshCw size={14} />
+                    同步
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={!taskCanCancel(row.status) || actionLoadingKey === `/generation-tasks/${id}/cancel`}
+                    onClick={() => runAction(`/generation-tasks/${id}/cancel`, "任务已取消")}
+                  >
+                    <XCircle size={14} />
+                    {actionLoadingKey === `/generation-tasks/${id}/cancel` ? "取消中" : "取消"}
+                  </Button>
+                </>
+              ) : null}
+              {resource === "auth-identities" && !row.deletedAt ? (
+                <Button variant="ghost" size="sm" onClick={() => runAction(`/auth-identities/${id}/set-primary`, "已设为主身份")}>
+                  <KeyRound size={14} />
+                  设主
+                </Button>
+              ) : null}
+              {resource === "users" ? (
+                <Button variant="secondary" size="sm" onClick={() => setCreditAdjustRow(row)}>
+                  <Coins size={14} />
+                  调点数
+                </Button>
+              ) : null}
+              {resource === "gallery-works" ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={actionLoadingKey === `/gallery-works/${id}/feature` || actionLoadingKey === `/gallery-works/${id}/unfeature`}
+                    onClick={() => {
+                      if (row.galleryFeatured) {
+                        void runAction(`/gallery-works/${id}/unfeature`, "已取消精选");
+                      } else {
+                        void runAction(`/gallery-works/${id}/feature`, "已设为精选");
+                      }
+                    }}
+                  >
+                    <CheckCircle2 size={14} />
+                    {row.galleryFeatured ? "取消精选" : "精选"}
+                  </Button>
+                  <Button
+                    variant={String(row.galleryStatus) === "hidden" || row.galleryVisible === false ? "secondary" : "ghost"}
+                    size="sm"
+                    disabled={actionLoadingKey === `/gallery-works/${id}/hide` || actionLoadingKey === `/gallery-works/${id}/restore`}
+                    onClick={() => {
+                      if (String(row.galleryStatus) === "hidden" || row.galleryVisible === false) {
+                        void runAction(`/gallery-works/${id}/restore`, "作品已恢复公开");
+                      } else {
+                        void runAction(`/gallery-works/${id}/hide`, "作品已隐藏");
+                      }
+                    }}
+                  >
+                    {String(row.galleryStatus) === "hidden" || row.galleryVisible === false ? <Undo2 size={14} /> : <XCircle size={14} />}
+                    {String(row.galleryStatus) === "hidden" || row.galleryVisible === false ? "恢复公开" : "隐藏"}
+                  </Button>
+                </>
+              ) : null}
+              {resource === "payment-orders" ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={String(row.status) === "paid" || actionLoadingKey === `/payment-orders/${id}/mark-paid`}
+                    onClick={() => runAction(`/payment-orders/${id}/mark-paid`, "订单已标记为已支付")}
+                  >
+                    <CheckCircle2 size={14} />
+                    {actionLoadingKey === `/payment-orders/${id}/mark-paid` ? "处理中" : "标已付"}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={String(row.status) === "paid" || actionLoadingKey === `/payment-orders/${id}/close`}
+                    onClick={() => runAction(`/payment-orders/${id}/close`, "订单已关闭")}
+                  >
+                    <XCircle size={14} />
+                    {actionLoadingKey === `/payment-orders/${id}/close` ? "处理中" : "关闭"}
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={String(row.status) === "paid" || actionLoadingKey === `/payment-orders/${id}/mark-failed`}
+                    onClick={() => runAction(`/payment-orders/${id}/mark-failed`, "订单已标记失败")}
+                  >
+                    <XCircle size={14} />
+                    {actionLoadingKey === `/payment-orders/${id}/mark-failed` ? "处理中" : "失败"}
+                  </Button>
+                </>
+              ) : null}
+              {resource === "payment-providers" ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={actionLoadingKey === `/payment-providers/${id}/test`}
+                  onClick={() => runAction(`/payment-providers/${id}/test`, "支付渠道测试完成")}
+                >
+                  <Activity size={14} />
+                  {actionLoadingKey === `/payment-providers/${id}/test` ? "测试中" : "测配置"}
+                </Button>
+              ) : null}
+              {(resource === "newapi-providers" || resource === "generation-provider-configs") ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={actionLoadingKey === `/newapi-providers/${id}/test`}
+                    onClick={() => runAction(`/newapi-providers/${id}/test`, "NewAPI 渠道测试完成")}
+                  >
+                    <Activity size={14} />
+                    {actionLoadingKey === `/newapi-providers/${id}/test` ? "测试中" : "测配置"}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={actionLoadingKey === `/newapi-providers/${id}/test-model`}
+                    onClick={() => runAction(`/newapi-providers/${id}/test-model`, "模型连通性测试完成")}
+                  >
+                    <RefreshCw size={14} />
+                    {actionLoadingKey === `/newapi-providers/${id}/test-model` ? "测试中" : "测模型"}
+                  </Button>
+                </>
+              ) : null}
+              {resource === "payment/crypto-orders" ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={actionLoadingKey === `/payment/crypto-orders/${id}/sync`}
+                  onClick={() => runAction(`/payment/crypto-orders/${id}/sync`, "Crypto 订单已同步")}
+                >
+                  <RefreshCw size={14} />
+                  {actionLoadingKey === `/payment/crypto-orders/${id}/sync` ? "同步中" : "同步"}
+                </Button>
+              ) : null}
+              {resource === "payment/telegram-stars-orders" ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={actionLoadingKey === `/payment/telegram-stars-orders/${id}/sync`}
+                  onClick={() => runAction(`/payment/telegram-stars-orders/${id}/sync`, "Stars 订单已同步")}
+                >
+                  <RefreshCw size={14} />
+                  {actionLoadingKey === `/payment/telegram-stars-orders/${id}/sync` ? "同步中" : "同步"}
+                </Button>
+              ) : null}
+              {resource === "wallet-withdrawals" ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={String(row.status) !== "pending" || updatingWithdrawal}
+                    onClick={() => updateWalletWithdrawal(row, "approved")}
+                  >
+                    <CheckCircle2 size={14} />
+                    批准
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={!["pending", "approved"].includes(String(row.status)) || updatingWithdrawal}
+                    onClick={() => updateWalletWithdrawal(row, "rejected")}
+                  >
+                    <XCircle size={14} />
+                    驳回
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={!["pending", "approved"].includes(String(row.status)) || updatingWithdrawal}
+                    onClick={() => setWithdrawalAction({ row, status: "paid" })}
+                  >
+                    <Coins size={14} />
+                    打款
+                  </Button>
+                </>
+              ) : null}
+              {resource === "agreements" ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={String(row.status) === "published" || actionLoadingKey === `/agreements/by-id/${id}/publish`}
+                  onClick={() => runAction(`/agreements/by-id/${id}/publish`, "协议已发布")}
+                >
+                  <CheckCircle2 size={14} />
+                  {actionLoadingKey === `/agreements/by-id/${id}/publish` ? "发布中" : "发布"}
+                </Button>
+              ) : null}
+              {resource === "agent-relations" ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={actionLoadingKey === `/agent-relations/${id}/rebind`}
+                    onClick={() => setAgentRebindRow(row)}
+                  >
+                    <KeyRound size={14} />
+                    改绑
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={String(row.status) !== "active" || actionLoadingKey === `/agent-relations/${id}/unbind`}
+                    onClick={() => unbindAgentRelation(row)}
+                  >
+                    <XCircle size={14} />
+                    {actionLoadingKey === `/agent-relations/${id}/unbind` ? "解绑中" : "解绑"}
+                  </Button>
+                </>
+              ) : null}
+              {(canEdit || canDeleteRestore) ? (
+                <>
+                  {canEdit ? (
+                    <Button variant="secondary" size="sm" disabled={loadingDetailId === id} onClick={() => openEdit(row)}>
+                      <Pencil size={14} />
+                      {loadingDetailId === id ? "加载" : "编辑"}
+                    </Button>
+                  ) : null}
+                  {canDeleteRestore ? (
+                    row.deletedAt ? (
+                      <Button variant="ghost" size="sm" onClick={() => restoreRow(row)}>
+                        <Undo2 size={14} />
+                        恢复
+                      </Button>
+                    ) : (
+                      <Button variant="danger" size="sm" onClick={() => deleteRow(row)}>
+                        <Trash2 size={14} />
+                        删除
+                      </Button>
+                    )
+                  ) : null}
+                </>
+              ) : null}
+            </>
+          );
+        }}
+      />
+      {formOpen ? (
+        <ResourceFormModal
+          title={`${editingRow ? "编辑" : "新建"}${resourceTitles[resource] || resource}`}
+          fields={fields}
+          row={editingRow}
+          saving={saving}
+          error={formError}
+          fieldErrors={formFieldErrors}
+          onClose={() => setFormOpen(false)}
+          onSave={saveRow}
+        />
+      ) : null}
+      {viewingRow ? (
+        <DetailModal
+          title={`${resourceTitles[resource] || resource}详情`}
+          subtitle={rowId(viewingRow) ? `ID：${rowId(viewingRow)}` : undefined}
+          data={viewingRow}
+          onClose={() => setViewingRow(null)}
+        />
+      ) : null}
+      {creditAdjustRow ? (
+        <CreditAdjustModal
+          row={creditAdjustRow}
+          saving={adjustingCredits}
+          onClose={() => setCreditAdjustRow(null)}
+          onSave={(payload) => adjustUserCredits(creditAdjustRow, payload)}
+        />
+      ) : null}
+      {withdrawalAction ? (
+        <WalletWithdrawalActionModal
+          row={withdrawalAction.row}
+          saving={updatingWithdrawal}
+          onClose={() => setWithdrawalAction(null)}
+          onSave={(payload) => updateWalletWithdrawal(withdrawalAction.row, "paid", payload)}
+        />
+      ) : null}
+      {agentRebindRow ? (
+        <AgentRelationRebindModal
+          row={agentRebindRow}
+          saving={actionLoadingKey === `/agent-relations/${rowId(agentRebindRow)}/rebind`}
+          onClose={() => setAgentRebindRow(null)}
+          onSave={(payload) => rebindAgentRelation(agentRebindRow, payload)}
+        />
+      ) : null}
+      {filtersOpen ? (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="筛选条件">
+          <button
+            type="button"
+            className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+            aria-label="关闭筛选"
+            onClick={() => setFiltersOpen(false)}
+          />
+          <div className="absolute inset-x-0 bottom-0 max-h-[86vh] overflow-y-auto rounded-t-lg border border-admin-line bg-admin-panel2 p-4 shadow-glow">
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-admin-text">筛选条件</h2>
+                <p className="mt-1 text-xs text-admin-muted">当前列表会按所选条件实时刷新。</p>
+              </div>
+              <Button variant="ghost" size="icon" onClick={() => setFiltersOpen(false)} aria-label="关闭筛选">
+                <X size={18} />
+              </Button>
+            </div>
+
+            <div className="grid gap-3">
+              {renderFilterControls(false)}
+            </div>
+
+            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button variant="secondary" onClick={clearFilters}>清空筛选</Button>
+              <Button onClick={() => setFiltersOpen(false)}>完成</Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function CreditAdjustModal({
+  row,
+  saving,
+  onClose,
+  onSave
+}: {
+  row: Row;
+  saving?: boolean;
+  onClose: () => void;
+  onSave: (payload: { amount: number; reason: string }) => Promise<void>;
+}) {
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("admin_adjust");
+  const [error, setError] = useState("");
+  const currentBalance = Number(row.creditBalance || 0);
+
+  const submit = async () => {
+    const numericAmount = Number(amount);
+    if (!Number.isFinite(numericAmount) || numericAmount === 0) {
+      setError("请输入非 0 的点数调整值");
+      return;
+    }
+    if (!Number.isInteger(numericAmount)) {
+      setError("点数调整值必须为整数");
+      return;
+    }
+    setError("");
+    await onSave({
+      amount: numericAmount,
+      reason: reason.trim() || "admin_adjust"
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:justify-center sm:p-6">
+      <div className="w-full rounded-t-lg border border-admin-line bg-admin-panel2 p-4 shadow-glow sm:max-w-lg sm:rounded-lg sm:p-5">
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-admin-text">调整用户点数</h2>
+            <p className="mt-1 text-xs text-admin-muted">直接写入点数流水和审计日志，不需要二次确认。</p>
+          </div>
+          <Button variant="ghost" size="icon" onClick={onClose} aria-label="关闭点数调整">
+            <X size={18} />
+          </Button>
+        </div>
+
+        <div className="grid gap-3">
+          <div className="rounded-md border border-admin-line bg-black/20 p-3">
+            <div className="text-xs text-admin-muted">用户</div>
+            <div className="mt-2 text-sm text-admin-text">{String(row.nickname || row.email || row.account || rowId(row))}</div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-md border border-admin-line bg-black/20 p-3">
+              <div className="text-xs text-admin-muted">当前余额</div>
+              <div className="mt-2 text-xl font-semibold text-admin-cyan">{currentBalance}</div>
+            </div>
+            <div className="rounded-md border border-admin-line bg-black/20 p-3">
+              <div className="text-xs text-admin-muted">调整后预估</div>
+              <div className="mt-2 text-xl font-semibold text-admin-text">{Number.isFinite(Number(amount)) ? currentBalance + Number(amount || 0) : currentBalance}</div>
+            </div>
+          </div>
+          <label className="space-y-2">
+            <span className="text-sm text-admin-muted">调整点数</span>
+            <Input
+              type="number"
+              value={amount}
+              placeholder="增加填正数，扣减填负数"
+              onChange={(event) => setAmount(event.target.value)}
+            />
+          </label>
+          <label className="space-y-2">
+            <span className="text-sm text-admin-muted">流水原因</span>
+            <Input
+              value={reason}
+              placeholder="admin_adjust"
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </label>
+          {error ? <div className="rounded-md border border-admin-rose/30 bg-admin-rose/10 p-3 text-sm text-admin-rose">{error}</div> : null}
+        </div>
+
+        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose}>取消</Button>
+          <Button disabled={saving} onClick={submit}>{saving ? "调整中" : "保存调整"}</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function WalletWithdrawalActionModal({
+  row,
+  saving,
+  onClose,
+  onSave
+}: {
+  row: Row;
+  saving?: boolean;
+  onClose: () => void;
+  onSave: (payload: { payoutRef: string; adminNote?: string }) => Promise<void>;
+}) {
+  const [payoutRef, setPayoutRef] = useState("");
+  const [adminNote, setAdminNote] = useState("");
+  const [error, setError] = useState("");
+
+  const submit = async () => {
+    if (!payoutRef.trim()) {
+      setError("请填写链上 tx hash 或付款凭证");
+      return;
+    }
+    setError("");
+    await onSave({
+      payoutRef: payoutRef.trim(),
+      adminNote: adminNote.trim() || undefined
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:justify-center sm:p-6">
+      <div className="w-full rounded-t-lg border border-admin-line bg-admin-panel2 p-4 shadow-glow sm:max-w-lg sm:rounded-lg sm:p-5">
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-admin-text">标记提现已打款</h2>
+            <p className="mt-1 text-xs text-admin-muted">该操作会扣减冻结余额并写入钱包流水和审计日志。</p>
+          </div>
+          <Button variant="ghost" size="icon" onClick={onClose} aria-label="关闭提现打款">
+            <X size={18} />
+          </Button>
+        </div>
+
+        <div className="grid gap-3">
+          <div className="rounded-md border border-admin-line bg-black/20 p-3">
+            <div className="text-xs text-admin-muted">提现金额</div>
+            <div className="mt-2 text-lg font-semibold text-admin-cyan">{String(row.amount || 0)} {String(row.currency || "USD")}</div>
+          </div>
+          <label className="space-y-2">
+            <span className="text-sm text-admin-muted">付款凭证</span>
+            <Input value={payoutRef} placeholder="链上 tx hash 或外部付款编号" onChange={(event) => setPayoutRef(event.target.value)} />
+          </label>
+          <label className="space-y-2">
+            <span className="text-sm text-admin-muted">管理员备注</span>
+            <textarea
+              className="focus-ring min-h-24 w-full rounded-md border border-admin-line bg-black/20 px-3 py-2 text-sm text-admin-text placeholder:text-admin-muted"
+              value={adminNote}
+              onChange={(event) => setAdminNote(event.target.value)}
+            />
+          </label>
+          {error ? <div className="rounded-md border border-admin-rose/30 bg-admin-rose/10 p-3 text-sm text-admin-rose">{error}</div> : null}
+        </div>
+
+        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose}>取消</Button>
+          <Button disabled={saving} onClick={submit}>{saving ? "处理中" : "标记已打款"}</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AgentRelationRebindModal({
+  row,
+  saving,
+  onClose,
+  onSave
+}: {
+  row: Row;
+  saving?: boolean;
+  onClose: () => void;
+  onSave: (payload: { agentId: string; inviteCode?: string }) => Promise<void>;
+}) {
+  const [agentId, setAgentId] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+  const [error, setError] = useState("");
+
+  const submit = async () => {
+    if (!agentId.trim()) {
+      setError("请填写新的代理 ID");
+      return;
+    }
+    setError("");
+    await onSave({
+      agentId: agentId.trim(),
+      inviteCode: inviteCode.trim() || undefined
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:justify-center sm:p-6">
+      <div className="w-full rounded-t-lg border border-admin-line bg-admin-panel2 p-4 shadow-glow sm:max-w-lg sm:rounded-lg sm:p-5">
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-admin-text">改绑邀请关系</h2>
+            <p className="mt-1 text-xs text-admin-muted">改绑后该用户只保留一个有效代理关系，并写入审计日志。</p>
+          </div>
+          <Button variant="ghost" size="icon" onClick={onClose} aria-label="关闭改绑邀请关系">
+            <X size={18} />
+          </Button>
+        </div>
+
+        <div className="grid gap-3">
+          <div className="rounded-md border border-admin-line bg-black/20 p-3">
+            <div className="text-xs text-admin-muted">当前绑定用户</div>
+            <div className="mt-2 text-sm text-admin-text">{String(row.userId || rowId(row))}</div>
+          </div>
+          <label className="space-y-2">
+            <span className="text-sm text-admin-muted">新代理 ID</span>
+            <Input value={agentId} placeholder="填写 AgentProfile ID" onChange={(event) => setAgentId(event.target.value)} />
+          </label>
+          <label className="space-y-2">
+            <span className="text-sm text-admin-muted">邀请码</span>
+            <Input value={inviteCode} placeholder="留空则使用代理身份的邀请码" onChange={(event) => setInviteCode(event.target.value)} />
+          </label>
+          {error ? <div className="rounded-md border border-admin-rose/30 bg-admin-rose/10 p-3 text-sm text-admin-rose">{error}</div> : null}
+        </div>
+
+        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose}>取消</Button>
+          <Button disabled={saving} onClick={submit}>{saving ? "改绑中" : "保存改绑"}</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ResourceFormModal({
+  title,
+  fields,
+  row,
+  saving,
+  error,
+  fieldErrors = {},
+  onClose,
+  onSave
+}: {
+  title: string;
+  fields: FieldConfig[];
+  row: Row | null;
+  saving?: boolean;
+  error?: string;
+  fieldErrors?: Record<string, string>;
+  onClose: () => void;
+  onSave: (payload: Row) => Promise<void>;
+}) {
+  const [localFieldErrors, setLocalFieldErrors] = useState<Record<string, string>>({});
+  const [form, setForm] = useState<Record<string, string | boolean>>(() => {
+    const initial: Record<string, string | boolean> = {};
+    for (const field of fields) {
+      const value = row?.[field.key];
+      if (field.type === "boolean") {
+        initial[field.key] = Boolean(value);
+      } else if (field.type === "array") {
+        initial[field.key] = Array.isArray(value) ? value.join(",") : String(value || "");
+      } else if (field.type === "json") {
+        initial[field.key] = value === undefined || value === null
+          ? ""
+          : typeof value === "string"
+            ? value
+            : JSON.stringify(value, null, 2);
+      } else {
+        initial[field.key] = String(value ?? "");
+      }
+    }
+    return initial;
+  });
+
+  const update = (key: string, value: string | boolean) => {
+    setForm((current) => ({ ...current, [key]: value }));
+    setLocalFieldErrors((current) => {
+      if (!current[key]) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const fieldError = (key: string) => {
+    if (localFieldErrors[key]) return localFieldErrors[key];
+    if (fieldErrors[key]) return fieldErrors[key];
+    const nested = Object.entries(fieldErrors).find(([fieldKey]) => fieldKey.startsWith(`${key}.`));
+    return nested?.[1] || "";
+  };
+
+  const formatJson = (key: string) => {
+    const text = String(form[key] || "").trim();
+    if (!text) return;
+    try {
+      update(key, JSON.stringify(JSON.parse(text), null, 2));
+    } catch {
+      setLocalFieldErrors((current) => ({ ...current, [key]: "JSON 格式错误，请检查括号、引号和逗号" }));
+    }
+  };
+
+  const submit = async () => {
+    const nextErrors: Record<string, string> = {};
+    const payload: Row = {};
+    for (const field of fields) {
+      const value = form[field.key];
+      if (field.type === "boolean") {
+        payload[field.key] = Boolean(value);
+      } else if (field.type === "number") {
+        if (value !== "") {
+          const numberValue = Number(value);
+          if (!Number.isFinite(numberValue)) {
+            nextErrors[field.key] = "请输入有效数字";
+          } else {
+            payload[field.key] = numberValue;
+          }
+        }
+      } else if (field.type === "array") {
+        payload[field.key] = String(value || "")
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean);
+      } else if (field.type === "json") {
+        const text = String(value || "").trim();
+        if (!text) {
+          if (row && (row[field.key] === undefined || row[field.key] === null)) {
+            continue;
+          }
+          payload[field.key] = null;
+        } else {
+          try {
+            payload[field.key] = JSON.parse(text);
+          } catch {
+            nextErrors[field.key] = "JSON 格式错误，请检查后再保存";
+          }
+        }
+      } else {
+        payload[field.key] = String(value || "");
+      }
+    }
+    if (Object.keys(nextErrors).length) {
+      setLocalFieldErrors(nextErrors);
+      return;
+    }
+    setLocalFieldErrors({});
+    await onSave(payload);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:justify-center sm:p-6">
+      <div className="max-h-[92vh] w-full overflow-y-auto rounded-t-lg border border-admin-line bg-admin-panel2 p-4 shadow-glow sm:max-w-2xl sm:rounded-lg sm:p-5">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold">{title}</h2>
+            <p className="mt-1 text-xs text-admin-muted">保存后立即写入后台，并记录审计日志。</p>
+          </div>
+          <Button variant="ghost" size="icon" onClick={onClose}>
+            <X size={18} />
+          </Button>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          {fields.map((field) => (
+            <label key={field.key} className={field.type === "textarea" || field.type === "json" ? "sm:col-span-2" : ""}>
+              <span className="mb-1 flex items-center justify-between gap-2 text-xs text-admin-muted">
+                <span>{field.label}</span>
+                {field.type === "json" ? (
+                  <button
+                    type="button"
+                    className="focus-ring rounded px-2 py-1 text-admin-cyan transition hover:bg-white/10"
+                    onClick={() => formatJson(field.key)}
+                  >
+                    格式化 JSON
+                  </button>
+                ) : null}
+              </span>
+              {field.type === "boolean" ? (
+                <span className="flex h-10 items-center gap-2 rounded-md border border-admin-line bg-black/20 px-3 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form[field.key])}
+                    onChange={(event) => update(field.key, event.target.checked)}
+                  />
+                  启用
+                </span>
+              ) : field.type === "textarea" || field.type === "json" ? (
+                <textarea
+                  className="focus-ring min-h-32 w-full rounded-md border border-admin-line bg-black/20 px-3 py-2 text-sm text-admin-text placeholder:text-admin-muted"
+                  value={String(form[field.key] || "")}
+                  placeholder={field.placeholder}
+                  onChange={(event) => update(field.key, event.target.value)}
+                />
+              ) : (
+                <Input
+                  type={field.type === "number" ? "number" : "text"}
+                  value={String(form[field.key] || "")}
+                  placeholder={field.placeholder}
+                  onChange={(event) => update(field.key, event.target.value)}
+                />
+              )}
+              {fieldError(field.key) ? (
+                <span className="mt-1 block text-xs text-admin-rose">{fieldError(field.key)}</span>
+              ) : null}
+            </label>
+          ))}
+        </div>
+
+        {error ? (
+          <div className="mt-4 rounded-md border border-admin-rose/30 bg-admin-rose/10 p-3 text-sm text-admin-rose">{error}</div>
+        ) : null}
+
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>取消</Button>
+          <Button disabled={saving} onClick={submit}>{saving ? "保存中" : "保存"}</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Status({ value }: { value: string }) {
+  const normalized = value.toLowerCase();
+  if (value === "已绑定") return <Badge variant="success">已绑定</Badge>;
+  if (value === "已解绑") return <Badge variant="warning">已解绑</Badge>;
+  if (normalized === "true") return <Badge variant="success">启用</Badge>;
+  if (normalized === "false") return <Badge variant="warning">停用</Badge>;
+  if (normalized === "archived") return <Badge variant="warning">已归档</Badge>;
+  if (normalized === "draft") return <Badge variant="info">草稿</Badge>;
+  if (normalized === "published") return <Badge variant="success">已发布</Badge>;
+  const variant = normalized.includes("fail") || normalized.includes("disabled")
+    ? "danger"
+    : normalized.includes("pending") || normalized.includes("queued")
+      ? "warning"
+      : "success";
+  return <Badge variant={variant}>{value}</Badge>;
+}

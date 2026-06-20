@@ -1,0 +1,362 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const adminRoot = resolve(scriptDir, "..");
+
+function readSource(relativePath) {
+  return readFileSync(resolve(adminRoot, relativePath), "utf8");
+}
+
+function assertIncludes(source, pattern, message) {
+  assert.ok(source.includes(pattern), message);
+}
+
+function assertNotIncludes(source, pattern, message) {
+  assert.ok(!source.includes(pattern), message);
+}
+
+function assertIncludesAll(source, label, patterns) {
+  for (const pattern of patterns) {
+    assertIncludes(source, pattern, `${label} must include ${pattern}.`);
+  }
+}
+
+const packageSource = readSource("package.json");
+const envExampleSource = readSource(".env.example");
+const appSource = readSource("src/App.tsx");
+const shellSource = readSource("src/components/AdminShell.tsx");
+const dataTableSource = readSource("src/components/DataTable.tsx");
+const navigationSource = readSource("src/data/navigation.ts");
+const authStoreSource = readSource("src/lib/authStore.ts");
+const apiSource = readSource("src/lib/api.ts");
+const resourcePageSource = readSource("src/pages/ResourcePage.tsx");
+const paymentAcquiringSource = readSource("src/pages/PaymentAcquiringPage.tsx");
+const appConfigSource = readSource("src/pages/AppConfigPage.tsx");
+const dashboardSource = readSource("src/pages/DashboardPage.tsx");
+
+assertIncludesAll(packageSource, "package.json stack contract", [
+  "\"react\"",
+  "\"vite\"",
+  "\"@vitejs/plugin-react\"",
+  "\"lucide-react\"",
+  "\"react-router-dom\"",
+  "\"zustand\"",
+  "\"class-variance-authority\"",
+  "\"tailwind-merge\"",
+  "\"verify:admin-contract\"",
+  "\"verify:env-example\"",
+  "pnpm build && pnpm verify:admin-contract && pnpm verify:env-example && pnpm verify:payment-admin-workflow && pnpm verify:feedback-system"
+]);
+
+assert.ok(existsSync(resolve(adminRoot, ".env.example")), "Admin must provide .env.example for independent deployment.");
+assertIncludesAll(envExampleSource, "Admin env example contract", [
+  "VITE_API_BASE=http://127.0.0.1:10087/api/v1/admin",
+  "VITE_ADMIN_CLIENT_VERSION=0.1.0"
+]);
+
+assertIncludesAll(appSource, "App route contract", [
+  "function Protected()",
+  "<Navigate to=\"/login\" replace />",
+  "<AdminShell />",
+  "path=\"/dashboard\"",
+  "path=\"/gallery-works\"",
+  "path=\"/app-configs\"",
+  "path=\"/settings\"",
+  "path=\"/payment/acquiring-setting\"",
+  "resourceOverride=\"payment/crypto-orders\"",
+  "resourceOverride=\"payment/telegram-stars-orders\"",
+  "path=\"/:resource\""
+]);
+
+for (const path of [
+  "/dashboard",
+  "/users",
+  "/auth-identities",
+  "/tools",
+  "/tool-categories",
+  "/prompt-cases",
+  "/generation-tasks",
+  "/assets",
+  "/works",
+  "/gallery-works",
+  "/credit-rules",
+  "/credit-transactions",
+  "/recharge-settings",
+  "/payment-orders",
+  "/payment/crypto-orders",
+  "/payment/telegram-stars-orders",
+  "/payment-providers",
+  "/payment/acquiring-setting",
+  "/crypto-acquiring-settings",
+  "/wallet-withdrawals",
+  "/newapi-providers",
+  "/agents",
+  "/agent-relations",
+  "/commission-records",
+  "/agreements",
+  "/app-configs",
+  "/audit-logs",
+  "/export-tasks",
+  "/settings"
+]) {
+  assertIncludes(navigationSource, `path: "${path}"`, `Navigation must expose ${path}.`);
+}
+
+assertIncludesAll(shellSource, "AdminShell layout contract", [
+  "Sidebar className=\"hidden lg:flex\"",
+  "className=\"lg:hidden\"",
+  "drawerOpen",
+  "role=\"dialog\"",
+  "aria-modal=\"true\"",
+  "navigation.map",
+  "NavLink",
+  "BrandLockup",
+  "logoUrl",
+  "sticky top-0 h-screen w-64",
+  "max-w-80",
+  "document.body.style.overflow = \"hidden\""
+]);
+
+assertIncludesAll(authStoreSource, "admin auth storage contract", [
+  "seeFactoryAdminToken",
+  "seeFactoryAdminRefreshToken",
+  "seeFactoryAdminUser",
+  "localStorage.getItem",
+  "localStorage.setItem",
+  "localStorage.removeItem"
+]);
+
+assertIncludesAll(apiSource, "admin api contract", [
+  "VITE_API_BASE",
+  "VITE_ADMIN_CLIENT_VERSION",
+  "ADMIN_CLIENT_VERSION",
+  ".replace(/\\/$/, \"\")",
+  "\"x-admin-client-version\": ADMIN_CLIENT_VERSION",
+  "authorization: `Bearer ${token}`",
+  "refreshAdminAuth",
+  "TOKEN_INVALID",
+  "AUTH_REQUIRED",
+  "fieldErrors",
+  "downloadAdminFile",
+  "resolveAdminUrl"
+]);
+
+assertIncludesAll(dataTableSource, "DataTable workflow contract", [
+  "selectable?: boolean",
+  "selectedIds?: string[]",
+  "toggleAll",
+  "toggleOne",
+  "sortBy?: string",
+  "onSortChange",
+  "pagination?:",
+  "onPageSizeChange",
+  "hidden overflow-x-auto md:block",
+  "space-y-3 p-3 md:hidden",
+  "Skeleton",
+  "RefreshCw"
+]);
+
+assertIncludesAll(resourcePageSource, "ResourcePage list workflow contract", [
+  "buildListParams",
+  "keyword.trim()",
+  "statusFilter",
+  "enabledFilter",
+  "dateFrom",
+  "dateTo",
+  "includeDeleted",
+  "buildExportFilters",
+  "exportRows(\"filtered\")",
+  "exportRows(\"selected\", selectedIds)",
+  "exportRows(\"all\")",
+  "const runBulkAction = async (action: \"delete\" | \"restore\")",
+  "`/${resource}/batch-${action}`",
+  "const actionKey = action === \"delete\" ? \"bulk-delete\" : \"bulk-restore\"",
+  "selectedIds",
+  "pagination={{",
+  "onPageSizeChange: setPageSize",
+  "ResourceFormModal",
+  "DetailModal",
+  "fieldErrors"
+]);
+
+assertIncludesAll(resourcePageSource, "ResourcePage operational contract", [
+  "const noCreateResources = new Set",
+  "\"gallery-works\"",
+  "{ key: \"galleryTitle\", label: \"广场标题\" }",
+  "{ key: \"gallerySummary\", label: \"广场摘要\", type: \"textarea\" }",
+  "{ key: \"galleryFeatured\", label: \"精选\", type: \"boolean\" }",
+  "{ key: \"gallerySort\", label: \"排序\", type: \"number\" }",
+  "{ key: \"downloadEnabled\", label: \"允许下载\", type: \"boolean\" }",
+  "runAction(`/gallery-works/${id}/feature`, \"已设为精选\")",
+  "runAction(`/gallery-works/${id}/unfeature`, \"已取消精选\")",
+  "runAction(`/gallery-works/${id}/hide`, \"作品已隐藏\")",
+  "runAction(`/gallery-works/${id}/restore`, \"作品已恢复公开\")",
+  "\"payment-providers\"",
+  "runAction(`/payment-providers/${id}/test`, \"",
+  "\"newapi-providers\"",
+  "runAction(`/newapi-providers/${id}/test`, \"",
+  "runAction(`/newapi-providers/${id}/test-model`, \"",
+  "runAction(`/payment/crypto-orders/${id}/sync`, \"",
+  "runAction(`/payment/telegram-stars-orders/${id}/sync`, \"",
+  "runAction(`/payment-orders/${id}/mark-paid`, \"",
+  "runAction(`/payment-orders/${id}/close`, \"",
+  "runAction(`/payment-orders/${id}/mark-failed`, \"",
+  "runAction(\"/commission-records/settle-due\", \"到期佣金已结算\")",
+  "结算到期",
+  "{ key: \"settleAt\", label: \"应结算时间\"",
+  "{ key: \"settledAt\", label: \"实际结算\"",
+  "CreditAdjustModal",
+  "WalletWithdrawalActionModal",
+  "updateWalletWithdrawal(row, \"approved\")",
+  "updateWalletWithdrawal(row, \"rejected\")",
+  "setWithdrawalAction({ row, status: \"paid\" })",
+  "if (!payoutRef.trim())"
+]);
+
+assertIncludesAll(paymentAcquiringSource, "Payment acquiring contract", [
+  "chainOptions",
+  "USDTTRC",
+  "USDCBASE",
+  "USDTTON",
+  "updateChain",
+  "updateToken",
+  "bridgeCurrency",
+  "receiveAddress",
+  "active",
+  "enabled",
+  "/payment/acquiring-setting",
+  "PageLoading",
+  "ErrorState",
+  "InlineNotice"
+]);
+
+assertIncludesAll(appConfigSource, "bootstrap config contract", [
+  "/bootstrap-configs/preview",
+  "/bootstrap-configs/import",
+  "previewing",
+  "importing",
+  "ResourcePage",
+  "resourceOverride=\"app-configs\""
+]);
+
+assertIncludesAll(appConfigSource, "app config brand home panel", [
+  "BRAND_HOME_INPUT_FIELDS",
+  "BRAND_HOME_CONFIG_KEYS",
+  "brand.name",
+  "brand.logoUrl",
+  "brand.faviconUrl",
+  "home.videoUrl",
+  "home.posterUrl",
+  "home.fallbackMode",
+  "home.videoFixed",
+  "home.videoMuted",
+  "home.videoLoop",
+  "home.overlayOpacity",
+  "home.mainCardOpacity",
+  "BRAND_HOME_TOGGLE_FIELDS",
+  "saveBrandHomeConfig",
+  "/app-configs?page=1&pageSize=50&keyword=brand.",
+  "/app-configs?page=1&pageSize=50&keyword=home.",
+  "品牌与首页视觉",
+  "用户端 /app/config",
+  "BrandHomePreviewItem"
+]);
+
+assertIncludesAll(appConfigSource, "app config feature switch panel", [
+  "FEATURE_SWITCHES",
+  "feature.generationEnabled",
+  "feature.galleryEnabled",
+  "feature.rechargeEnabled",
+  "feature.agentEnabled",
+  "toggleFeature",
+  "/app-configs?page=1&pageSize=50&keyword=feature.",
+  "apiRequest<Paged<AppConfigRow>>",
+  "运行开关",
+  "后台服务端也会同步拦截"
+]);
+
+assertIncludesAll(appConfigSource, "app config customer service panel", [
+  "CUSTOMER_CONFIG_FIELDS",
+  "customer.wechat",
+  "customer.telegram",
+  "customer.email",
+  "customer.qrCodeUrl",
+  "customer.note",
+  "customerDraft",
+  "saveCustomerConfig",
+  "/app-configs?page=1&pageSize=50&keyword=customer.",
+  "客服配置",
+  "用户端客服弹窗",
+  "ContactPreview"
+]);
+
+assertIncludesAll(appConfigSource, "app config legal operator panel", [
+  "LEGAL_CONFIG_FIELDS",
+  "legal.operatorName",
+  "legal.contactEmail",
+  "legal.contactAddress",
+  "legal.jurisdiction",
+  "legalDraft",
+  "saveLegalConfig",
+  "/app-configs?page=1&pageSize=50&keyword=legal.",
+  "法务主体",
+  "协议正文仍通过",
+  "LegalPreviewItem"
+]);
+
+assertIncludesAll(dashboardSource, "dashboard contract", [
+  "/dashboard/summary",
+  "/dashboard/charts?days=7",
+  "/dashboard/charts/export-png",
+  "downloadTrendPng",
+  "exportingChart",
+  "PageLoading",
+  "ErrorState",
+  "InlineNotice"
+]);
+
+const forbiddenNavigationSurface = `${navigationSource}\n${appSource}`;
+for (const forbidden of [
+  "/refund",
+  "refunds",
+  "Refund",
+  "agent-withdrawals",
+  "agent/withdraw",
+  "agentWithdrawal"
+]) {
+  assertNotIncludes(forbiddenNavigationSurface, forbidden, `Admin navigation/routes must not expose ${forbidden}.`);
+}
+
+console.log(JSON.stringify({
+  checked: [
+    "React/Vite/shadcn-style dependency contract",
+    "Admin env example deployment contract",
+    "protected admin routing",
+    "full left navigation resource coverage",
+    "desktop sidebar and mobile drawer",
+    "logo and localStorage admin auth",
+    "token refresh and export download API helpers",
+    "table selection, sorting, pagination and mobile cards",
+    "keyword/status/enabled/date/deleted filters",
+    "filtered/selected/all CSV export actions",
+    "batch soft delete and restore actions",
+    "generic create/edit/detail form workflow",
+    "gallery works dedicated action UI and no generic create/delete",
+    "payment provider and NewAPI test actions",
+    "payment order manual status actions",
+    "crypto/stars order sync actions",
+    "wallet withdrawal approval/reject/paid workflow",
+    "commission due settlement action",
+    "payment acquiring chain/token configuration",
+    "bootstrap config preview/import",
+    "app config brand home panel",
+    "app config feature switch panel",
+    "app config customer service panel",
+    "app config legal operator panel",
+    "dashboard chart PNG export",
+    "no refund or agent withdrawal navigation"
+  ]
+}, null, 2));
