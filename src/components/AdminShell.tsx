@@ -153,6 +153,7 @@ function Sidebar({
             <button
               type="button"
               className="focus-ring flex w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left transition hover:bg-white/5"
+              aria-label={`${openGroups.has(group.label) ? "折叠" : "展开"}${group.label}导航分组`}
               aria-expanded={openGroups.has(group.label)}
               aria-controls={`nav-group-${group.label}`}
               onClick={() => toggleGroup(group.label)}
