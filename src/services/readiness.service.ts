@@ -5,8 +5,12 @@ import {
   AppConfigModel,
   CryptoAcquiringSettingModel,
   GenerationProviderConfigModel,
+  ModelCapabilityModel,
   PaymentProviderConfigModel,
   PromptCaseModel,
+  ProviderJobModel,
+  ProviderModel,
+  ProviderModelRawModel,
   ToolCategoryModel,
   ToolModel,
   UserModel
@@ -186,6 +190,11 @@ export async function getDeploymentReadiness() {
     publishedAgreements,
     enabledPaymentProviders,
     enabledNewApiProviders,
+    enabledModelProviders,
+    onlineModelCapabilities,
+    unmappedProviderModels,
+    activeProviderJobs,
+    failedProviderJobs,
     enabledCryptoRoutes,
     activeCryptoRoutes
   ] = await Promise.all([
@@ -197,6 +206,11 @@ export async function getDeploymentReadiness() {
     AgreementModel.countDocuments({ type: { $in: agreementTypes }, status: "published", deletedAt: null }),
     PaymentProviderConfigModel.find({ enabled: true, deletedAt: null }).sort({ sort: 1 }).lean(),
     GenerationProviderConfigModel.find({ provider: "newapi", enabled: true, deletedAt: null }).sort({ sort: 1 }).lean(),
+    ProviderModel.countDocuments({ status: { $in: ["enabled", "testing"] }, deletedAt: null }),
+    ModelCapabilityModel.countDocuments({ status: "online", deletedAt: null }),
+    ProviderModelRawModel.countDocuments({ status: "available", deletedAt: null }),
+    ProviderJobModel.countDocuments({ status: { $in: ["queued", "processing"] }, deletedAt: null }),
+    ProviderJobModel.countDocuments({ status: "failed", deletedAt: null }),
     CryptoAcquiringSettingModel.countDocuments({ bridgeProvider: "crypto_bridge", enabled: true, deletedAt: null }),
     CryptoAcquiringSettingModel.find({ bridgeProvider: "crypto_bridge", enabled: true, active: true, deletedAt: null })
       .select("key chainName token bridgeCurrency payCurrency receiveAddress healthStatus")
@@ -242,6 +256,10 @@ export async function getDeploymentReadiness() {
     section("generation", "生成链路", [
       item("newapi_env", "NewAPI 环境变量", hasCredential(env.NEWAPI_BASE_URL) && (hasCredential(env.NEWAPI_API_KEY) || hasCredential(env.NEWAPI_KEYS)), "生成服务需要 NewAPI Base URL 与至少一个密钥。", "后端/运维", "配置 NEWAPI_BASE_URL 与 NEWAPI_API_KEY 或 NEWAPI_KEYS。"),
       item("newapi_providers", "NewAPI 渠道配置", enabledNewApiProviders.length > 0, `已启用 ${enabledNewApiProviders.length} 个 NewAPI 渠道。`, "运营/Admin", "在 Admin 配置至少一个启用 NewAPI 渠道。"),
+      item("model_providers", "模型供应方", enabledModelProviders > 0 || enabledNewApiProviders.length > 0, `模型中心供应方 ${enabledModelProviders} 个，旧 NewAPI 渠道 ${enabledNewApiProviders.length} 个。`, "运营/Admin", "在 Admin 模型接入中配置至少一个可用供应方，或保留旧 NewAPI 渠道作为兼容兜底。"),
+      item("online_models", "在线模型能力", onlineModelCapabilities > 0 || enabledNewApiProviders.length > 0, `已上线 ${onlineModelCapabilities} 个模型能力。`, "运营/Admin", "同步上游模型并映射为在线模型能力；旧 NewAPI 渠道仅作为过渡兜底。"),
+      item("unmapped_provider_models", "未映射上游模型", unmappedProviderModels === 0, `当前仍有 ${unmappedProviderModels} 个上游模型未映射。`, "运营/Admin", "在上游模型页面完成映射、禁用或保留待处理。", "warning"),
+      item("provider_jobs", "Provider 任务积压", failedProviderJobs === 0, `处理中 ${activeProviderJobs} 个，失败 ${failedProviderJobs} 个。`, "后端/Admin", "在 Provider 任务页手动刷新、排查或重试关联生成任务。", "warning"),
       item("newapi_dry_run", "NewAPI dry-run", newApiProviderTests.length > 0 && newApiProviderTests.every((result) => result.ok), newApiFailures.length ? newApiFailures.join("；") : "全部启用渠道 dry-run 通过。", "后端/运营", "修复 NewAPI 渠道 Base URL、Key、模型和请求模板。"),
       item("generation_worker", "生成 Worker", env.GENERATION_WORKER_ENABLED, "生成 Worker 必须开启，才能处理排队任务。", "后端/运维", "设置 GENERATION_WORKER_ENABLED=true。")
     ]),
@@ -280,6 +298,13 @@ export async function getDeploymentReadiness() {
       paymentCoverage,
       enabledPaymentProviders: enabledPaymentProviders.length,
       enabledNewApiProviders: enabledNewApiProviders.length,
+      enabledModelProviders,
+      onlineModelCapabilities,
+      unmappedProviderModels,
+      providerJobs: {
+        active: activeProviderJobs,
+        failed: failedProviderJobs
+      },
       enabledCryptoRoutes,
       activeCryptoRoutes: activeCryptoRoutes.map((route: any) => ({
         key: route.key,
@@ -300,4 +325,3 @@ export async function getDeploymentReadiness() {
     ]
   };
 }
-

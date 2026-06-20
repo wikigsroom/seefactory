@@ -7,6 +7,7 @@ const auditSecretKeys = new Set([
   "accessTokenEncrypted",
   "refreshTokenEncrypted",
   "sessionKeyEncrypted",
+  "apiKeyEncrypted",
   "configEncrypted",
   "privateKey",
   "apiKey",

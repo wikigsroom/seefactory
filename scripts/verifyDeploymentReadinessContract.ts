@@ -43,6 +43,14 @@ for (const pattern of [
   "testNewApiProviderConfig(provider, { dryRun: true })",
   "getOssRuntimeStatus()",
   "AgreementModel.countDocuments",
+  "ProviderModel.countDocuments",
+  "ModelCapabilityModel.countDocuments",
+  "ProviderModelRawModel.countDocuments",
+  "ProviderJobModel.countDocuments",
+  "model_providers",
+  "online_models",
+  "unmapped_provider_models",
+  "provider_jobs",
   "activeCryptoRoutes.length === 1",
   "CRYPTO_PAYMENT_POLLER_ENABLED",
   "NEWAPI_BASE_URL",
@@ -103,4 +111,3 @@ console.log(JSON.stringify({
     "workspace policy readiness guard"
   ]
 }, null, 2));
-

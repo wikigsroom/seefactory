@@ -170,6 +170,8 @@ function toPublicGenerationTaskPayload(task: any) {
   return {
     id: String(task._id || task.id),
     toolKey: task.toolKey,
+    modelKey: task.modelKey || task.params?.modelKey || task.params?.model,
+    capabilityKey: task.capabilityKey,
     prompt: task.prompt,
     params: task.params || {},
     inputAssetIds: stringifyObjectIds(task.inputAssetIds),
@@ -615,6 +617,7 @@ userRouter.post("/generation-tasks", requireAuth, generationRateLimit, asyncHand
   const body = z.object({
     toolKey: z.string(),
     prompt: z.string(),
+    modelKey: z.string().optional(),
     params: z.record(z.unknown()).optional(),
     inputAssetIds: z.array(z.string().refine((id) => Types.ObjectId.isValid(id), "素材 ID 格式不正确")).optional()
   }).parse(req.body);
@@ -623,6 +626,7 @@ userRouter.post("/generation-tasks", requireAuth, generationRateLimit, asyncHand
     user: user as any,
     toolKey: body.toolKey,
     prompt: body.prompt,
+    modelKey: body.modelKey,
     params: body.params,
     inputAssetIds: body.inputAssetIds?.map((id) => new Types.ObjectId(id))
   });

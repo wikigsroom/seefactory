@@ -213,6 +213,108 @@ const assetSchema = withBase(
   })
 );
 
+const providerSchema = withBase(
+  new Schema({
+    providerKey: { type: String, required: true, unique: true, index: true },
+    name: { type: String, required: true },
+    type: { type: String, enum: ["newapi", "local", "custom"], default: "newapi", index: true },
+    endpointBaseUrl: { type: String, required: true },
+    apiKeyEncrypted: { type: String },
+    status: {
+      type: String,
+      enum: ["testing", "enabled", "disabled", "failed"],
+      default: "testing",
+      index: true
+    },
+    weight: { type: Number, default: 1 },
+    priority: { type: Number, default: 100, index: true },
+    modelsRaw: { type: Schema.Types.Mixed, default: null },
+    modelMapping: { type: Schema.Types.Mixed, default: {} },
+    settings: { type: Schema.Types.Mixed, default: {} },
+    lastTestAt: { type: Date },
+    lastResponseMs: { type: Number },
+    failureReason: { type: String }
+  }).index({ status: 1, priority: 1, updatedAt: -1 })
+);
+
+const providerModelRawSchema = withBase(
+  new Schema({
+    providerKey: { type: String, required: true, index: true },
+    upstreamModelName: { type: String, required: true, index: true },
+    status: {
+      type: String,
+      enum: ["available", "mapped", "disabled"],
+      default: "available",
+      index: true
+    },
+    raw: { type: Schema.Types.Mixed, default: {} },
+    syncedAt: { type: Date, default: Date.now, index: true }
+  }).index({ providerKey: 1, upstreamModelName: 1 }, { unique: true })
+);
+
+const modelCapabilitySchema = withBase(
+  new Schema({
+    modelKey: { type: String, required: true, unique: true, index: true },
+    name: { type: String, required: true },
+    modality: { type: String, enum: ["image", "video", "audio", "text", "utility"], required: true, index: true },
+    providerKey: { type: String, required: true, index: true },
+    upstreamModelName: { type: String },
+    capabilityKey: { type: String, default: "image.generate", index: true },
+    nodeType: { type: String, default: "text_to_image", index: true },
+    inputModalities: [{ type: String }],
+    outputModalities: [{ type: String }],
+    pricePoints: { type: Number, default: 0 },
+    latencyMs: { type: Number, default: 1000 },
+    status: {
+      type: String,
+      enum: ["online", "testing", "offline"],
+      default: "testing",
+      index: true
+    },
+    schema: { type: Schema.Types.Mixed, default: {} }
+  }).index({ status: 1, modality: 1, updatedAt: -1 })
+);
+
+const componentDefinitionSchema = withBase(
+  new Schema({
+    componentKey: { type: String, required: true, unique: true, index: true },
+    label: { type: String, required: true },
+    category: { type: String, required: true, index: true },
+    description: { type: String, default: "" },
+    modelKey: { type: String, index: true },
+    inputSchema: { type: Schema.Types.Mixed, default: {} },
+    outputSchema: { type: Schema.Types.Mixed, default: {} },
+    uiSchema: { type: Schema.Types.Mixed, default: {} }
+  })
+);
+
+const providerJobSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", index: true },
+    providerKey: { type: String, required: true, index: true },
+    modelKey: { type: String, required: true, index: true },
+    upstreamModelName: { type: String },
+    upstreamJobId: { type: String, index: true },
+    localRefType: { type: String, default: "generation_task", index: true },
+    localRefId: { type: objectId, index: true },
+    assetId: { type: objectId, ref: "Asset" },
+    mode: { type: String, enum: ["polling", "callback", "sync"], default: "polling", index: true },
+    status: {
+      type: String,
+      enum: ["queued", "processing", "succeeded", "failed", "cancelled"],
+      default: "queued",
+      index: true
+    },
+    pollingUrl: { type: String },
+    requestPayload: { type: Schema.Types.Mixed, default: {} },
+    responsePayload: { type: Schema.Types.Mixed, default: {} },
+    errorMessage: { type: String },
+    lastPolledAt: { type: Date },
+    finishedAt: { type: Date }
+  }).index({ status: 1, updatedAt: 1 })
+    .index({ localRefType: 1, localRefId: 1 })
+);
+
 const generationTaskSchema = withBase(
   new Schema({
     userId: { type: objectId, ref: "User", required: true, index: true },
@@ -233,7 +335,12 @@ const generationTaskSchema = withBase(
     consumedTransactionId: { type: objectId, ref: "CreditTransaction" },
     rollbackTransactionId: { type: objectId, ref: "CreditTransaction" },
     retryFromTaskId: { type: objectId, ref: "GenerationTask", index: true },
+    modelKey: { type: String, index: true },
+    capabilityKey: { type: String, index: true },
     providerKey: { type: String },
+    upstreamModelName: { type: String },
+    providerJobId: { type: objectId, ref: "ProviderJob" },
+    providerMode: { type: String, enum: ["sync", "async"], default: "sync" },
     newApiModel: { type: String },
     providerRequestId: { type: String },
     providerAttempts: { type: Number, default: 0 },
@@ -253,6 +360,9 @@ const workSchema = withBase(
     title: { type: String, default: "" },
     prompt: { type: String, default: "" },
     params: { type: Schema.Types.Mixed, default: {} },
+    modelKey: { type: String, index: true },
+    capabilityKey: { type: String, index: true },
+    providerKey: { type: String },
     type: { type: String, enum: ["image", "video", "audio"], default: "image" },
     resultAssetIds: [{ type: objectId, ref: "Asset" }],
     resultUrls: [{ type: String }],
@@ -544,6 +654,11 @@ export const ToolCategoryModel = modelOf("ToolCategory", toolCategorySchema);
 export const ToolModel = modelOf("Tool", toolSchema);
 export const PromptCaseModel = modelOf("PromptCase", promptCaseSchema);
 export const AssetModel = modelOf("Asset", assetSchema);
+export const ProviderModel = modelOf("Provider", providerSchema);
+export const ProviderModelRawModel = modelOf("ProviderModelRaw", providerModelRawSchema);
+export const ModelCapabilityModel = modelOf("ModelCapability", modelCapabilitySchema);
+export const ComponentDefinitionModel = modelOf("ComponentDefinition", componentDefinitionSchema);
+export const ProviderJobModel = modelOf("ProviderJob", providerJobSchema);
 export const GenerationTaskModel = modelOf("GenerationTask", generationTaskSchema);
 export const GenerationProviderConfigModel = modelOf("GenerationProviderConfig", providerConfigSchema);
 export const WorkModel = modelOf("Work", workSchema);

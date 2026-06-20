@@ -20,9 +20,14 @@ import {
   ExportTaskModel,
   GenerationProviderConfigModel,
   GenerationTaskModel,
+  ComponentDefinitionModel,
   CreditRuleModel,
+  ModelCapabilityModel,
   PaymentOrderModel,
   PaymentProviderConfigModel,
+  ProviderJobModel,
+  ProviderModel,
+  ProviderModelRawModel,
   PromptCaseModel,
   RechargeSettingModel,
   TelegramStarsPaymentModel,
@@ -45,6 +50,15 @@ import { adminMarkPaymentOrderPaid, adminUpdatePaymentOrderStatus, syncCryptoPay
 import { testPaymentProviderConfig } from "../services/payment-provider-test.service.js";
 import { getDeploymentReadiness } from "../services/readiness.service.js";
 import { adminUpdateWalletWithdrawal } from "../services/wallet.service.js";
+import {
+  createProvider,
+  mapProviderModelToCapability,
+  refreshProviderJob,
+  saveProviderTestResult,
+  syncProviderModels,
+  testProvider,
+  updateProvider
+} from "../services/provider.service.js";
 import { createExportObjectKey, getOssRuntimeStatus, putObjectToOss, resolveDownloadUrl } from "../providers/storage.provider.js";
 import { runNewApiGenerationWithProvider, testNewApiProviderConfig } from "../providers/newapi.provider.js";
 import { findCryptoToken } from "../providers/crypto-bridge.provider.js";
@@ -88,6 +102,11 @@ const resources: Record<string, AnyModel> = {
   "wallet-withdrawals": WalletWithdrawalModel,
   "payment-providers": PaymentProviderConfigModel,
   "crypto-acquiring-settings": CryptoAcquiringSettingModel,
+  providers: ProviderModel,
+  "provider-models": ProviderModelRawModel,
+  models: ModelCapabilityModel,
+  components: ComponentDefinitionModel,
+  "provider-jobs": ProviderJobModel,
   "newapi-providers": GenerationProviderConfigModel,
   "generation-provider-configs": GenerationProviderConfigModel,
   agents: AgentProfileModel,
@@ -125,6 +144,10 @@ function buildQueryFromParams(params: Record<string, unknown>, resource: string)
   if (params.status) query.status = params.status;
   if (params.enabled) query.enabled = params.enabled === "true";
   if (params.provider) query.provider = params.provider;
+  if (params.providerKey) query.providerKey = params.providerKey;
+  if (params.modelKey) query.modelKey = params.modelKey;
+  if (params.modality) query.modality = params.modality;
+  if (params.type) query.type = params.type;
   if (params.toolKey) query.toolKey = params.toolKey;
   if (params.userId && mongoose.Types.ObjectId.isValid(String(params.userId))) {
     query.userId = new mongoose.Types.ObjectId(String(params.userId));
@@ -172,6 +195,46 @@ function buildQueryFromParams(params: Record<string, unknown>, resource: string)
           { telegramPaymentChargeId: keyword },
           { providerPaymentChargeId: keyword }
         ];
+      } else if (resource === "providers") {
+        query.$or = [
+          { providerKey: keyword },
+          { name: keyword },
+          { type: keyword },
+          { endpointBaseUrl: keyword },
+          { failureReason: keyword }
+        ];
+      } else if (resource === "provider-models") {
+        query.$or = [
+          { providerKey: keyword },
+          { upstreamModelName: keyword },
+          { status: keyword }
+        ];
+      } else if (resource === "models") {
+        query.$or = [
+          { modelKey: keyword },
+          { name: keyword },
+          { providerKey: keyword },
+          { upstreamModelName: keyword },
+          { capabilityKey: keyword },
+          { nodeType: keyword }
+        ];
+      } else if (resource === "components") {
+        query.$or = [
+          { componentKey: keyword },
+          { label: keyword },
+          { category: keyword },
+          { modelKey: keyword },
+          { description: keyword }
+        ];
+      } else if (resource === "provider-jobs") {
+        query.$or = [
+          { providerKey: keyword },
+          { modelKey: keyword },
+          { upstreamModelName: keyword },
+          { upstreamJobId: keyword },
+          { status: keyword },
+          { errorMessage: keyword }
+        ];
       } else {
         query.$or = [{ name: keyword }, { title: keyword }, { key: keyword }, { toolKey: keyword }];
       }
@@ -194,18 +257,20 @@ const exportOmitKeys = new Set([
   "accessTokenEncrypted",
   "refreshTokenEncrypted",
   "sessionKeyEncrypted",
+  "apiKeyEncrypted",
   "configEncrypted",
   "deletedBy"
 ]);
 
-const alwaysSensitiveProjection = "-passwordHash -accessTokenEncrypted -refreshTokenEncrypted -sessionKeyEncrypted";
+const alwaysSensitiveProjection = "-passwordHash -accessTokenEncrypted -refreshTokenEncrypted -sessionKeyEncrypted -apiKeyEncrypted";
 const listSensitiveProjection = `${alwaysSensitiveProjection} -configEncrypted`;
 const adminResponseSensitiveKeys = new Set([
   "__v",
   "passwordHash",
   "accessTokenEncrypted",
   "refreshTokenEncrypted",
-  "sessionKeyEncrypted"
+  "sessionKeyEncrypted",
+  "apiKeyEncrypted"
 ]);
 const configEditableResources = new Set([
   "payment-providers",
@@ -797,6 +862,47 @@ const newApiProviderReorderBodySchema = z.object({
 
 const paymentProviderTestBodySchema = z.object({
   dryRun: z.boolean().default(true)
+});
+
+const providerStatusSchema = z.enum(["testing", "enabled", "disabled", "failed"]);
+
+const providerBodySchema = z.object({
+  providerKey: z.string().trim().min(2).max(120).regex(/^[a-z0-9][a-z0-9._-]*$/i),
+  name: z.string().trim().min(1).max(160),
+  type: z.enum(["newapi", "local", "custom"]).default("newapi"),
+  endpointBaseUrl: z.string().trim().min(1).max(1024),
+  apiKey: z.string().trim().max(4096).optional(),
+  status: providerStatusSchema.default("testing"),
+  weight: z.coerce.number().int().min(0).default(1),
+  priority: z.coerce.number().int().min(0).default(100),
+  settings: z.record(z.unknown()).default({}),
+  modelMapping: z.record(z.unknown()).default({})
+});
+
+const providerPatchBodySchema = providerBodySchema.partial().extend({
+  apiKey: z.string().trim().max(4096).optional()
+});
+
+const providerModelMapBodySchema = z.object({
+  modelKey: z.string().trim().min(2).max(120).optional(),
+  name: z.string().trim().min(1).max(160).optional(),
+  nodeType: z.string().trim().max(80).optional(),
+  capabilityKey: z.string().trim().max(120).optional(),
+  modality: z.enum(["image", "video", "audio", "text", "utility"]).optional(),
+  inputModalities: z.array(z.string().trim().min(1)).optional(),
+  outputModalities: z.array(z.string().trim().min(1)).optional(),
+  pricePoints: z.coerce.number().min(0).optional(),
+  latencyMs: z.coerce.number().int().min(0).optional(),
+  status: z.enum(["online", "testing", "offline"]).optional(),
+  schema: z.record(z.unknown()).optional()
+});
+
+const providerModelPatchBodySchema = providerModelMapBodySchema.extend({
+  status: z.enum(["available", "mapped", "disabled", "online", "testing", "offline"]).optional()
+});
+
+const providerModelsBatchMapBodySchema = providerModelMapBodySchema.extend({
+  ids: z.array(z.string().trim().min(1)).min(1).max(200)
 });
 
 const agreementTypeSchema = z.enum(["user", "privacy", "creator", "agent"]);
@@ -2337,6 +2443,103 @@ for (const newApiRoutePrefix of ["/newapi-providers", "/generation-provider-conf
   adminRouter.post(`${newApiRoutePrefix}/:id/test`, requireAdmin, handleNewApiProviderTest);
   adminRouter.post(`${newApiRoutePrefix}/:id/test-model`, requireAdmin, handleNewApiProviderModelTest);
 }
+
+adminRouter.post("/providers", requireAdmin, asyncHandler(async (req, res) => {
+  const body = providerBodySchema.parse(req.body || {});
+  const doc = await createProvider(body);
+  await writeAudit(req, "create", "providers", doc._id.toString(), doc);
+  created(res, sanitizeAdminResource("providers", doc));
+}));
+
+adminRouter.patch("/providers/:id", requireAdmin, asyncHandler(async (req, res) => {
+  assertObjectId(req.params.id, "供应方 ID 不合法");
+  const body = providerPatchBodySchema.parse(req.body || {});
+  const provider = assertFound(await ProviderModel.findById(req.params.id), "供应方不存在");
+  const before = provider.toObject();
+  const doc = await updateProvider(provider, body);
+  await writeAudit(req, "update", "providers", doc._id.toString(), doc, before);
+  ok(res, sanitizeAdminResource("providers", doc));
+}));
+
+adminRouter.post("/providers/:id/test", requireAdmin, asyncHandler(async (req, res) => {
+  assertObjectId(req.params.id, "供应方 ID 不合法");
+  const provider = assertFound(await ProviderModel.findById(req.params.id), "供应方不存在");
+  const before = provider.toObject();
+  const result = await testProvider(provider);
+  await saveProviderTestResult(provider, result);
+  await writeAudit(req, "test", "providers", provider._id.toString(), result, before);
+  ok(res, result);
+}));
+
+adminRouter.post("/providers/:id/sync-models", requireAdmin, asyncHandler(async (req, res) => {
+  assertObjectId(req.params.id, "供应方 ID 不合法");
+  const provider = assertFound(await ProviderModel.findById(req.params.id), "供应方不存在");
+  const before = provider.toObject();
+  const result = await syncProviderModels(provider);
+  await writeAudit(req, "sync_models", "providers", provider._id.toString(), result, before);
+  ok(res, result);
+}));
+
+adminRouter.patch("/provider-models/:id", requireAdmin, asyncHandler(async (req, res) => {
+  assertObjectId(req.params.id, "上游模型 ID 不合法");
+  const body = providerModelPatchBodySchema.parse(req.body || {});
+  const providerModel = assertFound(await ProviderModelRawModel.findById(req.params.id), "上游模型不存在");
+  const before = providerModel.toObject();
+  const shouldMap = Boolean(body.modelKey || body.name || body.nodeType || body.capabilityKey || body.modality || body.pricePoints !== undefined || body.schema);
+  let result: any;
+  if (shouldMap) {
+    result = await mapProviderModelToCapability(providerModel, body);
+  } else {
+    if (["available", "mapped", "disabled"].includes(String(body.status))) {
+      providerModel.status = body.status as any;
+    }
+    await providerModel.save();
+    result = providerModel;
+  }
+  await writeAudit(req, shouldMap ? "map" : "update", "provider-models", req.params.id, result, before);
+  ok(res, sanitizeAdminResource(shouldMap ? "models" : "provider-models", result));
+}));
+
+adminRouter.post("/provider-models/batch-map", requireAdmin, asyncHandler(async (req, res) => {
+  const body = providerModelsBatchMapBodySchema.parse(req.body || {});
+  const ids = parseBulkObjectIds({ ids: body.ids });
+  const rows = await ProviderModelRawModel.find({ _id: { $in: ids }, deletedAt: null });
+  const mapped = [];
+  for (const row of rows) {
+    mapped.push(await mapProviderModelToCapability(row, body));
+  }
+  const payload = { matchedCount: rows.length, modifiedCount: mapped.length, items: mapped };
+  await writeAudit(req, "batch_map", "provider-models", undefined, payload, rows.map((row) => row.toObject()));
+  ok(res, payload);
+}));
+
+adminRouter.post("/provider-jobs/poll", requireAdmin, asyncHandler(async (req, res) => {
+  const jobs = await ProviderJobModel.find({
+    status: { $in: ["queued", "processing"] },
+    deletedAt: null
+  }).sort({ updatedAt: 1 }).limit(50);
+  let refreshed = 0;
+  let failed = 0;
+  for (const job of jobs) {
+    try {
+      await refreshProviderJob(job._id.toString());
+      refreshed += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  const payload = { matchedCount: jobs.length, refreshed, failed };
+  await writeAudit(req, "poll", "provider-jobs", undefined, payload);
+  ok(res, payload);
+}));
+
+adminRouter.post("/provider-jobs/:id/refresh", requireAdmin, asyncHandler(async (req, res) => {
+  assertObjectId(req.params.id, "上游任务 ID 不合法");
+  const before = await ProviderJobModel.findById(req.params.id).lean();
+  const job = await refreshProviderJob(req.params.id);
+  await writeAudit(req, "refresh", "provider-jobs", req.params.id, job, before);
+  ok(res, sanitizeAdminResource("provider-jobs", job));
+}));
 
 function routeAgreementType(req: any, next: any) {
   const result = agreementTypeSchema.safeParse(req.params.type);

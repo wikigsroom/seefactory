@@ -4,12 +4,14 @@ import { BUSINESS_LIMITS, PUBLIC_DOWNLOAD_DEFAULT } from "../config/business.js"
 import {
   AssetModel,
   GenerationTaskModel,
+  ModelCapabilityModel,
   ToolModel,
   UserModel,
   WorkModel,
   type User
 } from "../models/index.js";
 import { runNewApiGeneration } from "../providers/newapi.provider.js";
+import { runGenerationWithModel } from "./provider.service.js";
 import { ApiError, assertFound } from "../utils/apiError.js";
 import { assertAppFeatureEnabled } from "./app-config.service.js";
 import { adjustCredits } from "./credit.service.js";
@@ -61,6 +63,40 @@ function stringListOption(tool: any, keys: string[], fallback: string[]) {
     }
   }
   return fallback;
+}
+
+async function resolveTaskModel(tool: any, params: Record<string, unknown>) {
+  const options = toolOptions(tool);
+  const allowedModels = Array.isArray(options.models)
+    ? options.models.map((item: unknown) => String(item)).filter(Boolean)
+    : [];
+  const requested = String(params.modelKey || params.model || options.defaultModelKey || allowedModels[0] || "").trim();
+  if (!requested) return {};
+  if (allowedModels.length && !allowedModels.includes(requested)) {
+    throw new ApiError(400, "MODEL_NOT_ALLOWED_FOR_TOOL", "当前工具不允许使用该模型", {
+      fieldErrors: { modelKey: "请选择当前工具允许的模型" },
+      action: "fix_form"
+    });
+  }
+  const capability: any = await ModelCapabilityModel.findOne({ modelKey: requested, deletedAt: null }).lean();
+  if (!capability) {
+    return {
+      modelKey: requested
+    };
+  }
+  if (capability.status !== "online") {
+    throw new ApiError(400, "MODEL_OFFLINE", "模型未上线，暂不能用于生成", {
+      fieldErrors: { modelKey: "请选择已上线模型" },
+      action: "fix_form"
+    });
+  }
+  return {
+    modelKey: capability.modelKey,
+    capabilityKey: capability.capabilityKey,
+    providerKey: capability.providerKey,
+    upstreamModelName: capability.upstreamModelName,
+    costPoints: Number(capability.pricePoints || 0)
+  };
 }
 
 function inferAcceptedAssetTypes(tool: any, fields: string[]) {
@@ -198,6 +234,7 @@ export async function createGenerationTask(options: {
   toolKey: string;
   prompt: string;
   params?: Record<string, unknown>;
+  modelKey?: string;
   inputAssetIds?: Types.ObjectId[];
   retryFromTaskId?: Types.ObjectId;
 }) {
@@ -220,10 +257,14 @@ export async function createGenerationTask(options: {
     userId: options.user._id,
     tool,
     prompt,
-    params: options.params,
+    params: {
+      ...(options.params || {}),
+      ...(options.modelKey ? { modelKey: options.modelKey } : {})
+    },
     inputAssetIds: options.inputAssetIds
   });
-  const costPoints = Number(tool.cost || 0);
+  const modelMeta: any = await resolveTaskModel(tool, validated.params);
+  const costPoints = Number(modelMeta.costPoints || tool.cost || 0);
 
   const session = await mongoose.startSession();
   try {
@@ -258,12 +299,19 @@ export async function createGenerationTask(options: {
         userId: options.user._id,
         toolKey: options.toolKey,
         prompt,
-        params: validated.params,
+        params: {
+          ...validated.params,
+          ...(modelMeta.modelKey ? { modelKey: modelMeta.modelKey } : {})
+        },
         inputAssetIds: validated.inputAssetIds,
         status: "queued",
         costPoints,
         consumedTransactionId: consume._id,
         retryFromTaskId: options.retryFromTaskId,
+        modelKey: modelMeta.modelKey,
+        capabilityKey: modelMeta.capabilityKey,
+        providerKey: modelMeta.providerKey,
+        upstreamModelName: modelMeta.upstreamModelName,
         maxAttempts: 5,
         providerAttempts: 0
       }], { session });
@@ -274,7 +322,13 @@ export async function createGenerationTask(options: {
         toolKey: options.toolKey,
         title: prompt.slice(0, 32),
         prompt,
-        params: validated.params,
+        params: {
+          ...validated.params,
+          ...(modelMeta.modelKey ? { modelKey: modelMeta.modelKey } : {})
+        },
+        modelKey: modelMeta.modelKey,
+        capabilityKey: modelMeta.capabilityKey,
+        providerKey: modelMeta.providerKey,
         type: tool.category === "video" ? "video" : "image",
         status: "queued",
         downloadEnabled: PUBLIC_DOWNLOAD_DEFAULT,
@@ -316,6 +370,7 @@ export async function retryGenerationTask(taskId: Types.ObjectId, options: { use
     toolKey: task.toolKey,
     prompt: task.prompt,
     params: task.params as Record<string, unknown>,
+    modelKey: task.modelKey,
     inputAssetIds: task.inputAssetIds as Types.ObjectId[],
     retryFromTaskId: task._id
   });
@@ -459,7 +514,7 @@ export async function processGenerationTask(taskId: Types.ObjectId, options: { a
 
   let result;
   try {
-    result = await runNewApiGeneration({
+    const generationInput = {
       taskId: task._id.toString(),
       toolKey: task.toolKey,
       prompt: task.prompt,
@@ -470,7 +525,13 @@ export async function processGenerationTask(taskId: Types.ObjectId, options: { a
         mimeType: asset.mimeType
       })),
       resultCount: 1
-    });
+    } as const;
+    result = task.modelKey
+      ? await runGenerationWithModel({
+        ...generationInput,
+        modelKey: task.modelKey
+      })
+      : await runNewApiGeneration(generationInput);
   } catch (error) {
     return failProcessingTask(task, {
       failureReason: error instanceof Error ? error.message : "生成服务异常",
@@ -502,7 +563,11 @@ export async function processGenerationTask(taskId: Types.ObjectId, options: { a
             $set: {
               status: "success",
               providerAttempts: result.attempt,
-              providerKey: result.providerKey,
+              modelKey: task.modelKey,
+              capabilityKey: task.capabilityKey,
+              providerKey: result.providerKey || task.providerKey,
+              upstreamModelName: task.upstreamModelName,
+              providerMode: "sync",
               newApiModel: result.model,
               providerRequestId: result.requestId,
               resultAssetIds,
@@ -523,6 +588,9 @@ export async function processGenerationTask(taskId: Types.ObjectId, options: { a
           {
             $set: {
               status: "success",
+              modelKey: task.modelKey,
+              capabilityKey: task.capabilityKey,
+              providerKey: result.providerKey || task.providerKey,
               resultAssetIds,
               resultUrls: finishedTask.resultUrls,
               coverUrl: finishedTask.coverUrl
