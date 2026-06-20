@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, ChevronsUpDown, ChevronLeft, ChevronRight, RefreshC
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { Skeleton } from "./ui/skeleton";
+import { sanitizeAdminText } from "../lib/textSanitizer";
 
 type Column<T> = {
   key: keyof T | string;
@@ -167,7 +168,7 @@ export function DataTable<T extends Record<string, unknown>>({
                   ) : null}
                   {columns.map((column) => (
                     <td key={String(column.key)} className="max-w-[260px] px-4 py-3 text-admin-text">
-                      {column.render ? column.render(row) : String(row[column.key] ?? "-")}
+                      {column.render ? column.render(row) : sanitizeAdminText(row[column.key])}
                     </td>
                   ))}
                   {actions ? (
@@ -210,7 +211,7 @@ export function DataTable<T extends Record<string, unknown>>({
                 <div key={String(column.key)} className="mb-2 flex justify-between gap-4 text-sm">
                   <span className="text-admin-muted">{column.label}</span>
                   <span className="max-w-[62%] truncate text-right text-admin-text">
-                    {column.render ? column.render(row) : String(row[column.key] ?? "-")}
+                    {column.render ? column.render(row) : sanitizeAdminText(row[column.key])}
                   </span>
                 </div>
               ))}

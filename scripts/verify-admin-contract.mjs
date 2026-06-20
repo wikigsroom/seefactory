@@ -29,9 +29,11 @@ const envExampleSource = readSource(".env.example");
 const appSource = readSource("src/App.tsx");
 const shellSource = readSource("src/components/AdminShell.tsx");
 const dataTableSource = readSource("src/components/DataTable.tsx");
+const detailModalSource = readSource("src/components/DetailModal.tsx");
 const navigationSource = readSource("src/data/navigation.ts");
 const authStoreSource = readSource("src/lib/authStore.ts");
 const apiSource = readSource("src/lib/api.ts");
+const textSanitizerSource = readSource("src/lib/textSanitizer.ts");
 const loginSource = readSource("src/pages/LoginPage.tsx");
 const resourcePageSource = readSource("src/pages/ResourcePage.tsx");
 const paymentAcquiringSource = readSource("src/pages/PaymentAcquiringPage.tsx");
@@ -236,6 +238,38 @@ assertIncludesAll(resourcePageSource, "Model provider workflow contract", [
   "cleaned.status = \"online\""
 ]);
 
+assertIncludesAll(resourcePageSource, "Provider model batch mapping contract", [
+  "const [batchMapping, setBatchMapping] = useState(false)",
+  "const batchMapProviderModels = async () =>",
+  "\"/provider-models/batch-map\"",
+  "ids: selectedIds",
+  "status: \"online\"",
+  "已批量映射上游模型",
+  "批量映射失败",
+  "resource === \"provider-models\"",
+  "onClick={batchMapProviderModels}",
+  "批量映射"
+]);
+
+assertIncludesAll(textSanitizerSource, "Admin mojibake sanitizer contract", [
+  "export function looksBrokenText",
+  "mojibakeFragments",
+  "text.includes(\"\\uFFFD\")",
+  "/\\?{3,}/",
+  "内容编码异常",
+  "export function sanitizeAdminText",
+  "export function sanitizeAdminValue",
+  "export function stringifyAdminValue"
+]);
+assertIncludesAll(dataTableSource, "DataTable text sanitizer contract", [
+  "sanitizeAdminText(row[column.key])"
+]);
+assertIncludesAll(detailModalSource, "DetailModal text sanitizer contract", [
+  "sanitizeAdminText(value)",
+  "stringifyAdminValue(value)",
+  "const jsonText = stringifyAdminValue(data)"
+]);
+
 assertIncludesAll(resourcePageSource, "Resource row id contract", [
   "function idText(value: unknown)",
   "candidate.$oid",
@@ -424,6 +458,8 @@ console.log(JSON.stringify({
     "generic create/edit/detail form workflow",
     "admin placeholder guidance coverage",
     "model provider workflow contract",
+    "provider model batch mapping",
+    "admin mojibake sanitizer",
     "resource row id normalization",
     "gallery works dedicated action UI and no generic create/delete",
     "payment provider and NewAPI test actions",

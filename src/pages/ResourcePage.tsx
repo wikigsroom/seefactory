@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, downloadExportTask, type AdminApiError, type ExportTask, type Paged } from "../lib/api";
 import { formatDate } from "../lib/utils";
+import { sanitizeAdminText, stringifyAdminValue } from "../lib/textSanitizer";
 import { resourceTitles } from "../data/navigation";
 import { DataTable } from "../components/DataTable";
 import { DetailModal } from "../components/DetailModal";
@@ -17,6 +18,7 @@ type Row = Record<string, unknown>;
 type BulkActionResult = {
   matchedCount: number;
   modifiedCount: number;
+  items?: unknown[];
 };
 
 type FieldConfig = {
@@ -618,7 +620,15 @@ function exportFileStem(resource: string) {
 }
 
 function errorMessage(error: unknown, fallback = "操作失败，请稍后再试") {
-  return error instanceof Error ? error.message : fallback;
+  return error instanceof Error ? sanitizeAdminText(error.message, fallback) : fallback;
+}
+
+function displayText(value: unknown, fallback = "-") {
+  return sanitizeAdminText(value, fallback);
+}
+
+function displayJson(value: unknown) {
+  return stringifyAdminValue(value || {});
 }
 
 function apiFieldErrors(error: unknown) {
@@ -877,6 +887,7 @@ export function ResourcePage({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [exportingKey, setExportingKey] = useState("");
   const [bulkActionKey, setBulkActionKey] = useState("");
+  const [batchMapping, setBatchMapping] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [viewingRow, setViewingRow] = useState<Row | null>(null);
   const [editingRow, setEditingRow] = useState<Row | null>(null);
@@ -1175,6 +1186,34 @@ export function ResourcePage({
     }
   };
 
+  const batchMapProviderModels = async () => {
+    if (!selectedIds.length) {
+      notify({ title: "请先选择上游模型", variant: "warning" });
+      return;
+    }
+    setBatchMapping(true);
+    try {
+      const result = await apiRequest<BulkActionResult>("/provider-models/batch-map", {
+        method: "POST",
+        body: JSON.stringify({
+          ids: selectedIds,
+          status: "online"
+        })
+      });
+      setSelectedIds([]);
+      await query.refetch();
+      notify({
+        title: "已批量映射上游模型",
+        description: `匹配 ${result.matchedCount || 0} 条，完成映射 ${result.modifiedCount || 0} 条。`,
+        variant: "success"
+      });
+    } catch (error) {
+      notify({ title: "批量映射失败", description: errorMessage(error), variant: "danger" });
+    } finally {
+      setBatchMapping(false);
+    }
+  };
+
   const clearFilters = () => {
     setKeyword("");
     setStatusFilter("");
@@ -1275,7 +1314,7 @@ export function ResourcePage({
         { key: "mimeType", label: "MIME" },
         { key: "size", label: "大小/字节" },
         { key: "userId", label: "用户 ID" },
-        { key: "url", label: "URL", render: (row: Row) => <span className="line-clamp-2">{String(row.url || "-")}</span> },
+        { key: "url", label: "URL", render: (row: Row) => <span className="line-clamp-2">{displayText(row.url)}</span> },
         { key: "createdAt", label: "上传时间", render: (row: Row) => formatDate(row.createdAt as string) }
       ];
     }
@@ -1305,7 +1344,7 @@ export function ResourcePage({
       return [
         { key: "providerKey", label: "供应方标识" },
         { key: "name", label: "名称" },
-        { key: "endpointBaseUrl", label: "接口地址", render: (row: Row) => <span className="line-clamp-1">{String(row.endpointBaseUrl || "-")}</span> },
+        { key: "endpointBaseUrl", label: "接口地址", render: (row: Row) => <span className="line-clamp-1">{displayText(row.endpointBaseUrl)}</span> },
         { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
         { key: "weight", label: "权重" },
         { key: "priority", label: "优先级" },
@@ -1318,9 +1357,9 @@ export function ResourcePage({
         { key: "providerKey", label: "供应方" },
         { key: "upstreamModelName", label: "上游模型" },
         { key: "status", label: "上游状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
-        { key: "mappedModelKey", label: "平台模型", render: (row: Row) => String(row.mappedModelKey || row.mapped_model_key || "-") },
+        { key: "mappedModelKey", label: "平台模型", render: (row: Row) => displayText(row.mappedModelKey || row.mapped_model_key) },
         { key: "mappedCapabilityStatus", label: "平台状态", render: (row: Row) => <Status value={String(row.mappedCapabilityStatus || row.mapped_capability_status || "-")} /> },
-        { key: "mappedPriceCents", label: "价格/分", render: (row: Row) => String(row.mappedPriceCents ?? row.mapped_price_cents ?? "-") },
+        { key: "mappedPriceCents", label: "价格/分", render: (row: Row) => displayText(row.mappedPriceCents ?? row.mapped_price_cents) },
         { key: "syncedAt", label: "同步时间", render: (row: Row) => formatDate(row.syncedAt as string) }
       ];
     }
@@ -1330,9 +1369,9 @@ export function ResourcePage({
         { key: "name", label: "名称" },
         { key: "modality", label: "输出模态" },
         { key: "nodeType", label: "节点" },
-        { key: "provider", label: "供应方", render: (row: Row) => String(row.provider || row.providerKey || "-") },
+        { key: "provider", label: "供应方", render: (row: Row) => displayText(row.provider || row.providerKey) },
         { key: "upstreamModelName", label: "上游模型" },
-        { key: "priceCents", label: "价格/分", render: (row: Row) => String(row.priceCents ?? row.pricePoints ?? 0) },
+        { key: "priceCents", label: "价格/分", render: (row: Row) => displayText(row.priceCents ?? row.pricePoints ?? 0) },
         { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> }
       ];
     }
@@ -1392,7 +1431,7 @@ export function ResourcePage({
     if (resource === "credit-rules" || resource === "recharge-settings") {
       return [
         { key: "key", label: "Key" },
-        { key: "value", label: "配置值", render: (row: Row) => <span className="line-clamp-2">{JSON.stringify(row.value || {})}</span> },
+        { key: "value", label: "配置值", render: (row: Row) => <span className="line-clamp-2">{displayJson(row.value)}</span> },
         { key: "enabled", label: "状态", render: (row: Row) => <Status value={String(row.enabled)} /> },
         { key: "updatedAt", label: "更新时间", render: (row: Row) => formatDate(row.updatedAt as string) }
       ];
@@ -1518,6 +1557,17 @@ export function ResourcePage({
               >
                 <RefreshCw size={14} />
                 {actionLoadingKey === "/provider-jobs/poll" ? "轮询中" : "手动轮询"}
+              </Button>
+            ) : null}
+            {resource === "provider-models" ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!selectedIds.length || batchMapping}
+                onClick={batchMapProviderModels}
+              >
+                <CheckCircle2 size={14} />
+                {batchMapping ? "映射中" : "批量映射"}
               </Button>
             ) : null}
             {canCreate ? (
@@ -1986,7 +2036,7 @@ function CreditAdjustModal({
         <div className="grid gap-3">
           <div className="rounded-md border border-admin-line bg-black/20 p-3">
             <div className="text-xs text-admin-muted">用户</div>
-            <div className="mt-2 text-sm text-admin-text">{String(row.nickname || row.email || row.account || rowId(row))}</div>
+            <div className="mt-2 text-sm text-admin-text">{displayText(row.nickname || row.email || row.account || rowId(row))}</div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="rounded-md border border-admin-line bg-black/20 p-3">
@@ -2070,7 +2120,7 @@ function WalletWithdrawalActionModal({
         <div className="grid gap-3">
           <div className="rounded-md border border-admin-line bg-black/20 p-3">
             <div className="text-xs text-admin-muted">提现金额</div>
-            <div className="mt-2 text-lg font-semibold text-admin-cyan">{String(row.amount || 0)} {String(row.currency || "USD")}</div>
+            <div className="mt-2 text-lg font-semibold text-admin-cyan">{displayText(row.amount || 0)} {displayText(row.currency || "USD")}</div>
           </div>
           <label className="space-y-2">
             <span className="text-sm text-admin-muted">付款凭证</span>
@@ -2140,7 +2190,7 @@ function AgentRelationRebindModal({
         <div className="grid gap-3">
           <div className="rounded-md border border-admin-line bg-black/20 p-3">
             <div className="text-xs text-admin-muted">当前绑定用户</div>
-            <div className="mt-2 text-sm text-admin-text">{String(row.userId || rowId(row))}</div>
+            <div className="mt-2 text-sm text-admin-text">{displayText(row.userId || rowId(row))}</div>
           </div>
           <label className="space-y-2">
             <span className="text-sm text-admin-muted">新代理 ID</span>
@@ -2355,9 +2405,10 @@ function ResourceFormModal({
 }
 
 function Status({ value }: { value: string }) {
-  const normalized = value.toLowerCase();
-  if (value === "已绑定") return <Badge variant="success">已绑定</Badge>;
-  if (value === "已解绑") return <Badge variant="warning">已解绑</Badge>;
+  const label = displayText(value);
+  const normalized = label.toLowerCase();
+  if (label === "已绑定") return <Badge variant="success">已绑定</Badge>;
+  if (label === "已解绑") return <Badge variant="warning">已解绑</Badge>;
   if (normalized === "true") return <Badge variant="success">启用</Badge>;
   if (normalized === "false") return <Badge variant="warning">停用</Badge>;
   if (normalized === "archived") return <Badge variant="warning">已归档</Badge>;
@@ -2368,5 +2419,5 @@ function Status({ value }: { value: string }) {
     : normalized.includes("pending") || normalized.includes("queued")
       ? "warning"
       : "success";
-  return <Badge variant={variant}>{value}</Badge>;
+  return <Badge variant={variant}>{label}</Badge>;
 }

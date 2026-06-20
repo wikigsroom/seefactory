@@ -1,6 +1,7 @@
 import { Copy, X } from "lucide-react";
 import { useFeedback } from "./FeedbackProvider";
 import { Button } from "./ui/button";
+import { sanitizeAdminText, stringifyAdminValue } from "../lib/textSanitizer";
 
 type DetailModalProps = {
   title: string;
@@ -27,19 +28,11 @@ const compactKeys = [
   "updatedAt"
 ];
 
-function safeStringify(value: unknown) {
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
-}
-
 function valuePreview(value: unknown) {
   if (value === null || value === undefined) return "-";
   if (typeof value === "boolean") return value ? "是" : "否";
-  if (typeof value === "string" || typeof value === "number") return String(value);
-  return safeStringify(value);
+  if (typeof value === "string" || typeof value === "number") return sanitizeAdminText(value);
+  return stringifyAdminValue(value);
 }
 
 function collectSummaryEntries(data: Record<string, unknown>) {
@@ -58,7 +51,7 @@ function collectSummaryEntries(data: Record<string, unknown>) {
 export function DetailModal({ title, subtitle, data, onClose }: DetailModalProps) {
   const { notify } = useFeedback();
   const summaryEntries = collectSummaryEntries(data);
-  const jsonText = safeStringify(data);
+  const jsonText = stringifyAdminValue(data);
 
   const copyJson = async () => {
     try {
