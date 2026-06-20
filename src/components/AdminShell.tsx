@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { LogOut, Menu, Search, X } from "lucide-react";
 import logoUrl from "../assets/logo.png";
-import { navigation } from "../data/navigation";
+import { navigationGroups } from "../data/navigation";
 import { logoutRemote } from "../lib/api";
 import { useAuthStore } from "../lib/authStore";
 import { cn } from "../lib/utils";
@@ -118,22 +118,34 @@ function Sidebar({
         ) : null}
       </div>
 
-      <nav className="mt-4 min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
-        {navigation.map((item) => (
-          <NavLink
-            key={item.path}
-            to={item.path}
-            onClick={onNavigate}
-            className={({ isActive }) =>
-              cn(
-                "relative flex items-center gap-2 rounded-md px-3 py-2 text-sm text-admin-muted transition hover:bg-white/10 hover:text-admin-text",
-                isActive && "bg-admin-cyan/12 text-admin-cyan before:absolute before:left-0 before:top-2 before:h-5 before:w-0.5 before:rounded-full before:bg-admin-cyan"
-              )
-            }
-          >
-            <item.icon size={17} />
-            <span className="truncate">{item.label}</span>
-          </NavLink>
+      <nav className="mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1" aria-label="后台功能导航">
+        {navigationGroups.map((group) => (
+          <section key={group.label} className="rounded-md border border-admin-line/60 bg-white/[0.025] p-1.5">
+            <div className="mb-1 flex items-center justify-between px-2 py-1">
+              <span className="text-[11px] font-medium text-admin-muted">{group.label}</span>
+              <span className="rounded border border-admin-line bg-black/20 px-1.5 py-0.5 text-[10px] leading-none text-admin-muted">
+                {group.items.length}
+              </span>
+            </div>
+            <div className="space-y-1">
+              {group.items.map((item) => (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  onClick={onNavigate}
+                  className={({ isActive }) =>
+                    cn(
+                      "relative flex items-center gap-2 rounded-md px-3 py-2 text-sm text-admin-muted transition hover:bg-white/10 hover:text-admin-text",
+                      isActive && "bg-admin-cyan/12 text-admin-cyan before:absolute before:left-0 before:top-2 before:h-5 before:w-0.5 before:rounded-full before:bg-admin-cyan"
+                    )
+                  }
+                >
+                  <item.icon size={17} />
+                  <span className="truncate">{item.label}</span>
+                </NavLink>
+              ))}
+            </div>
+          </section>
         ))}
       </nav>
     </aside>

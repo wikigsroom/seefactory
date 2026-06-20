@@ -93,6 +93,11 @@ for (const path of [
   "/crypto-acquiring-settings",
   "/wallet-withdrawals",
   "/newapi-providers",
+  "/providers",
+  "/provider-models",
+  "/models",
+  "/components",
+  "/provider-jobs",
   "/agents",
   "/agent-relations",
   "/commission-records",
@@ -111,13 +116,25 @@ assertIncludesAll(shellSource, "AdminShell layout contract", [
   "drawerOpen",
   "role=\"dialog\"",
   "aria-modal=\"true\"",
-  "navigation.map",
+  "navigationGroups.map",
   "NavLink",
   "BrandLockup",
   "logoUrl",
   "sticky top-0 h-screen w-64",
   "max-w-80",
   "document.body.style.overflow = \"hidden\""
+]);
+
+assertIncludesAll(navigationSource, "Admin grouped navigation contract", [
+  "export const navigationGroups",
+  "label: \"工作台\"",
+  "label: \"用户与身份\"",
+  "label: \"创作运营\"",
+  "label: \"模型接入\"",
+  "label: \"交易与钱包\"",
+  "label: \"代理分销\"",
+  "label: \"配置与审计\"",
+  "navigationGroups.flatMap"
 ]);
 
 assertIncludesAll(authStoreSource, "admin auth storage contract", [
