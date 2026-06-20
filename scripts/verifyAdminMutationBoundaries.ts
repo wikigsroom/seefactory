@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const backendRoot = resolve(scriptDir, "..");
 const adminRoutesSource = readFileSync(resolve(backendRoot, "src/routes/admin.routes.ts"), "utf8");
+const modelSource = readFileSync(resolve(backendRoot, "src/models/index.ts"), "utf8");
+const providerServiceSource = readFileSync(resolve(backendRoot, "src/services/provider.service.ts"), "utf8");
+const publicRoutesSource = readFileSync(resolve(backendRoot, "src/routes/index.ts"), "utf8");
 
 function assertIncludes(source: string, pattern: string, message: string) {
   assert.ok(source.includes(pattern), message);
@@ -96,6 +99,51 @@ for (const pattern of [
 }
 
 for (const pattern of [
+  "const providerBodySchema = z.object",
+  "providerPatchBodySchema = providerBodySchema.omit({ providerKey: true })",
+  "endpointBaseUrl: z.string().trim().min(1).max(500)",
+  "apiKey: z.string().trim().max(500)",
+  "weight: z.coerce.number().int().min(1).max(1000).default(1)",
+  "priority: z.coerce.number().int().min(1).max(10000).default(100)",
+  "priceCents: z.coerce.number().int().min(0).optional()",
+  "adminRouter.get(\"/provider-models\"",
+  "adminRouter.get(\"/provider-models/:id\"",
+  "attachProviderModelMappings",
+  "mappedModelKey: model.modelKey",
+  "mappedPriceCents: model.priceCents ?? model.pricePoints ?? 0",
+  "normalizeAdminResourceWrite(resource, req.body || {})"
+]) {
+  assertIncludes(adminRoutesSource, pattern, `Provider/model admin contract must include ${pattern}.`);
+}
+
+for (const pattern of [
+  "provider: { type: String, index: true }",
+  "priceCents: { type: Number, default: 0 }"
+]) {
+  assertIncludes(modelSource, pattern, `Model capability schema must include ${pattern}.`);
+}
+
+for (const pattern of [
+  "protocol: \"QuantumNous/new-api-compatible\"",
+  "const priceCents = numericOption(options, \"priceCents\", \"pricePoints\", 0)",
+  "provider: providerModel.providerKey",
+  "priceCents,",
+  "pricePoints: priceCents",
+  "status: options.status || \"online\"",
+  "const providerKey = capability.providerKey || capability.provider"
+]) {
+  assertIncludes(providerServiceSource, pattern, `Provider service contract must include ${pattern}.`);
+}
+
+for (const pattern of [
+  "priceCents: item.priceCents ?? item.pricePoints ?? 0",
+  "provider: item.provider || item.providerKey",
+  "providerKey: item.providerKey || item.provider"
+]) {
+  assertIncludes(publicRoutesSource, pattern, `Public model capability response must include ${pattern}.`);
+}
+
+for (const pattern of [
   "adminRouter.post(\"/gallery-works/:id/feature\"",
   "adminRouter.post(\"/gallery-works/:id/unfeature\"",
   "adminRouter.post(\"/gallery-works/:id/hide\"",
@@ -117,6 +165,7 @@ console.log(JSON.stringify({
     "generic create blocks gallery works and system-owned asset, work and commission resources",
     "generic update blocks read-only resources while allowing gallery works display edits",
     "generic create/update/delete/restore routes enforce mutation boundaries",
+    "provider/model admin contract aligns provider fields, priceCents and mapped upstream model DTOs",
     "payment order status still requires dedicated action endpoint",
     "dedicated gallery, withdrawal, payment and sub-order action routes remain available"
   ]

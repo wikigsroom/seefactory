@@ -99,6 +99,12 @@ function nodeDefaults(nodeType: string) {
   return { capabilityKey: "image.generate", modality: "image", inputModalities: ["text"], outputModalities: ["image"] };
 }
 
+function numericOption(options: Record<string, unknown>, preferredKey: string, fallbackKey: string, fallback: number) {
+  const value = options[preferredKey] ?? options[fallbackKey] ?? fallback;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : fallback;
+}
+
 export function inferNodeTypeFromProviderModel(providerModel: any) {
   const raw = safeJson(providerModel.raw);
   const text = [
@@ -252,11 +258,16 @@ export async function mapProviderModelToCapability(providerModel: any, options: 
     .replace(/[^a-z0-9._-]/gi, "-")
     .slice(0, 120);
   const schema = {
+    protocol: "QuantumNous/new-api-compatible",
     nodeType,
     upstreamModelName: providerModel.upstreamModelName,
     capabilityKey: options.capabilityKey || defaults.capabilityKey,
+    inputModalities: defaults.inputModalities,
+    outputModalities: defaults.outputModalities,
     ...(safeJson(options.schema))
   };
+  const priceCents = numericOption(options, "priceCents", "pricePoints", 0);
+  const latencyMs = numericOption(options, "latencyMs", "latencyMs", 1000);
   const doc = await ModelCapabilityModel.findOneAndUpdate(
     { modelKey },
     {
@@ -264,14 +275,16 @@ export async function mapProviderModelToCapability(providerModel: any, options: 
         name: options.name || providerModel.upstreamModelName,
         modality: options.modality || defaults.modality,
         providerKey: providerModel.providerKey,
+        provider: providerModel.providerKey,
         upstreamModelName: providerModel.upstreamModelName,
         capabilityKey: options.capabilityKey || defaults.capabilityKey,
         nodeType,
-        inputModalities: options.inputModalities || defaults.inputModalities,
-        outputModalities: options.outputModalities || defaults.outputModalities,
-        pricePoints: options.pricePoints ?? 0,
-        latencyMs: options.latencyMs ?? 1000,
-        status: options.status || "testing",
+        inputModalities: defaults.inputModalities,
+        outputModalities: defaults.outputModalities,
+        priceCents,
+        pricePoints: priceCents,
+        latencyMs,
+        status: options.status || "online",
         schema
       }
     },
@@ -291,8 +304,9 @@ export async function runGenerationWithModel(input: NewApiGenerationInput & { mo
     await ModelCapabilityModel.findOne({ modelKey, status: "online", deletedAt: null }).lean(),
     "模型不存在或未上线"
   ) as any;
+  const providerKey = capability.providerKey || capability.provider;
   const provider = assertFound(
-    await ProviderModel.findOne({ providerKey: capability.providerKey, status: "enabled", deletedAt: null }).lean(),
+    await ProviderModel.findOne({ providerKey, status: "enabled", deletedAt: null }).lean(),
     "模型供应方不可用"
   ) as any;
   const settings = safeJson(provider.settings);

@@ -199,7 +199,6 @@ function buildQueryFromParams(params: Record<string, unknown>, resource: string)
         query.$or = [
           { providerKey: keyword },
           { name: keyword },
-          { type: keyword },
           { endpointBaseUrl: keyword },
           { failureReason: keyword }
         ];
@@ -213,6 +212,7 @@ function buildQueryFromParams(params: Record<string, unknown>, resource: string)
         query.$or = [
           { modelKey: keyword },
           { name: keyword },
+          { provider: keyword },
           { providerKey: keyword },
           { upstreamModelName: keyword },
           { capabilityKey: keyword },
@@ -298,10 +298,87 @@ function sanitizeAdminValue(value: unknown, options: { includeConfigEncrypted?: 
   );
 }
 
+function withModelContractAliases(item: Record<string, unknown>) {
+  const provider = item.provider ?? item.providerKey;
+  const priceCents = item.priceCents ?? item.pricePoints ?? 0;
+  return {
+    ...item,
+    provider,
+    providerKey: item.providerKey ?? provider,
+    priceCents,
+    pricePoints: item.pricePoints ?? priceCents
+  };
+}
+
+function withProviderModelContractAliases(item: Record<string, unknown>) {
+  return {
+    ...item,
+    provider_key: item.provider_key ?? item.providerKey,
+    upstream_model_name: item.upstream_model_name ?? item.upstreamModelName,
+    raw_json: item.raw_json ?? item.raw,
+    synced_at: item.synced_at ?? item.syncedAt,
+    mapped_model_key: item.mapped_model_key ?? item.mappedModelKey,
+    mapped_name: item.mapped_name ?? item.mappedName,
+    mapped_modality: item.mapped_modality ?? item.mappedModality,
+    mapped_price_cents: item.mapped_price_cents ?? item.mappedPriceCents,
+    mapped_latency_ms: item.mapped_latency_ms ?? item.mappedLatencyMs,
+    mapped_capability_status: item.mapped_capability_status ?? item.mappedCapabilityStatus,
+    mapped_schema_json: item.mapped_schema_json ?? item.mappedSchemaJson
+  };
+}
+
+function normalizeAdminResourceWrite(resource: string, body: Record<string, unknown>) {
+  if (resource !== "models") return body;
+  const provider = body.provider ?? body.providerKey;
+  const priceCents = body.priceCents ?? body.pricePoints;
+  const next = {
+    ...body,
+    ...(provider ? { provider, providerKey: provider } : {}),
+    ...(priceCents !== undefined ? { priceCents, pricePoints: priceCents } : {})
+  };
+  return next;
+}
+
+async function attachProviderModelMappings(rows: Record<string, unknown>[]) {
+  if (!rows.length) return rows;
+  const clauses = rows
+    .map((row) => ({
+      providerKey: row.providerKey,
+      upstreamModelName: row.upstreamModelName
+    }))
+    .filter((item) => item.providerKey && item.upstreamModelName);
+  if (!clauses.length) return rows;
+  const models = await ModelCapabilityModel.find({
+    deletedAt: null,
+    $or: clauses
+  }).lean();
+  const byProviderModel = new Map(
+    models.map((model: any) => [`${model.providerKey}\u0000${model.upstreamModelName}`, model])
+  );
+  return rows.map((row) => {
+    const model = byProviderModel.get(`${row.providerKey}\u0000${row.upstreamModelName}`) as any;
+    if (!model) return row;
+    return {
+      ...row,
+      mappedModelKey: model.modelKey,
+      mappedName: model.name,
+      mappedModality: model.modality,
+      mappedPriceCents: model.priceCents ?? model.pricePoints ?? 0,
+      mappedLatencyMs: model.latencyMs,
+      mappedCapabilityStatus: model.status,
+      mappedSchemaJson: model.schema
+    };
+  });
+}
+
 function sanitizeAdminResource(resource: string, value: unknown, options: { includeConfigEncrypted?: boolean } = {}) {
-  return sanitizeAdminValue(value, {
+  const sanitized = sanitizeAdminValue(value, {
     includeConfigEncrypted: options.includeConfigEncrypted && configEditableResources.has(resource)
   });
+  if (!sanitized || typeof sanitized !== "object" || Array.isArray(sanitized)) return sanitized;
+  if (resource === "models") return withModelContractAliases(sanitized as Record<string, unknown>);
+  if (resource === "provider-models") return withProviderModelContractAliases(sanitized as Record<string, unknown>);
+  return sanitized;
 }
 
 function csvCell(value: unknown) {
@@ -867,20 +944,19 @@ const paymentProviderTestBodySchema = z.object({
 const providerStatusSchema = z.enum(["testing", "enabled", "disabled", "failed"]);
 
 const providerBodySchema = z.object({
-  providerKey: z.string().trim().min(2).max(120).regex(/^[a-z0-9][a-z0-9._-]*$/i),
-  name: z.string().trim().min(1).max(160),
-  type: z.enum(["newapi", "local", "custom"]).default("newapi"),
-  endpointBaseUrl: z.string().trim().min(1).max(1024),
-  apiKey: z.string().trim().max(4096).optional(),
+  providerKey: z.string().trim().min(2).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/i),
+  name: z.string().trim().min(1).max(120),
+  endpointBaseUrl: z.string().trim().min(1).max(500),
+  apiKey: z.string().trim().max(500).optional(),
   status: providerStatusSchema.default("testing"),
-  weight: z.coerce.number().int().min(0).default(1),
-  priority: z.coerce.number().int().min(0).default(100),
+  weight: z.coerce.number().int().min(1).max(1000).default(1),
+  priority: z.coerce.number().int().min(1).max(10000).default(100),
   settings: z.record(z.unknown()).default({}),
   modelMapping: z.record(z.unknown()).default({})
 });
 
-const providerPatchBodySchema = providerBodySchema.partial().extend({
-  apiKey: z.string().trim().max(4096).optional()
+const providerPatchBodySchema = providerBodySchema.omit({ providerKey: true }).partial().extend({
+  apiKey: z.string().trim().max(500).optional()
 });
 
 const providerModelMapBodySchema = z.object({
@@ -889,9 +965,8 @@ const providerModelMapBodySchema = z.object({
   nodeType: z.string().trim().max(80).optional(),
   capabilityKey: z.string().trim().max(120).optional(),
   modality: z.enum(["image", "video", "audio", "text", "utility"]).optional(),
-  inputModalities: z.array(z.string().trim().min(1)).optional(),
-  outputModalities: z.array(z.string().trim().min(1)).optional(),
-  pricePoints: z.coerce.number().min(0).optional(),
+  priceCents: z.coerce.number().int().min(0).optional(),
+  pricePoints: z.coerce.number().int().min(0).optional(),
   latencyMs: z.coerce.number().int().min(0).optional(),
   status: z.enum(["online", "testing", "offline"]).optional(),
   schema: z.record(z.unknown()).optional()
@@ -2485,7 +2560,7 @@ adminRouter.patch("/provider-models/:id", requireAdmin, asyncHandler(async (req,
   const body = providerModelPatchBodySchema.parse(req.body || {});
   const providerModel = assertFound(await ProviderModelRawModel.findById(req.params.id), "上游模型不存在");
   const before = providerModel.toObject();
-  const shouldMap = Boolean(body.modelKey || body.name || body.nodeType || body.capabilityKey || body.modality || body.pricePoints !== undefined || body.schema);
+  const shouldMap = Boolean(body.modelKey || body.name || body.nodeType || body.capabilityKey || body.modality || body.priceCents !== undefined || body.pricePoints !== undefined || body.schema);
   let result: any;
   if (shouldMap) {
     result = await mapProviderModelToCapability(providerModel, body);
@@ -2605,6 +2680,28 @@ adminRouter.post("/commission-records/settle-due", requireAdmin, asyncHandler(as
   ok(res, result);
 }));
 
+adminRouter.get("/provider-models", requireAdmin, asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  const query = buildQuery(req, "provider-models");
+  const sort = buildSortFromParams(req.query);
+  const [rawList, total] = await Promise.all([
+    ProviderModelRawModel.find(query).select(listSensitiveProjection).sort(sort).skip(skip).limit(pageSize).lean(),
+    ProviderModelRawModel.countDocuments(query)
+  ]);
+  const list = await attachProviderModelMappings(rawList as Record<string, unknown>[]);
+  paged(res, list.map((item) => sanitizeAdminResource("provider-models", item)), page, pageSize, total);
+}));
+
+adminRouter.get("/provider-models/:id", requireAdmin, asyncHandler(async (req, res) => {
+  assertObjectId(req.params.id, "上游模型 ID 不合法");
+  const raw = assertFound(
+    await ProviderModelRawModel.findById(req.params.id).select(alwaysSensitiveProjection).lean(),
+    "上游模型不存在"
+  ) as Record<string, unknown>;
+  const [item] = await attachProviderModelMappings([raw]);
+  ok(res, sanitizeAdminResource("provider-models", item));
+}));
+
 adminRouter.get("/:resource", requireAdmin, asyncHandler(async (req, res) => {
   const resource = req.params.resource;
   const model = getModel(resource);
@@ -2643,7 +2740,7 @@ adminRouter.post("/:resource", requireAdmin, asyncHandler(async (req, res) => {
   const doc = await model.create(
     resource === "crypto-acquiring-settings"
       ? withCryptoBridgeAcquiringDefaults(req.body || {})
-      : req.body
+      : normalizeAdminResourceWrite(resource, req.body || {})
   );
   if (resource === "crypto-acquiring-settings") {
     await reconcileAfterCryptoAcquiringChange(doc);
@@ -2778,7 +2875,7 @@ adminRouter.patch("/:resource/:id", requireAdmin, asyncHandler(async (req, res) 
     req.params.id,
     resource === "crypto-acquiring-settings"
       ? withCryptoBridgeAcquiringDefaults(req.body || {}, before || {})
-      : req.body,
+      : normalizeAdminResourceWrite(resource, req.body || {}),
     { new: true }
   ), "数据不存在");
   if (resource === "crypto-acquiring-settings") {

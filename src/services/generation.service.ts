@@ -95,7 +95,7 @@ async function resolveTaskModel(tool: any, params: Record<string, unknown>) {
     capabilityKey: capability.capabilityKey,
     providerKey: capability.providerKey,
     upstreamModelName: capability.upstreamModelName,
-    costPoints: Number(capability.pricePoints || 0)
+    costPoints: Number(capability.pricePoints ?? capability.priceCents ?? 0)
   };
 }
 

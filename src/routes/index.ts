@@ -13,8 +13,8 @@ router.get("/health", (_req, res) => {
 
 router.get("/models/capabilities", asyncHandler(async (_req, res) => {
   const list = await ModelCapabilityModel.find({ status: "online", deletedAt: null })
-    .select("modelKey name modality capabilityKey nodeType inputModalities outputModalities pricePoints latencyMs providerKey")
-    .sort({ modality: 1, pricePoints: 1, updatedAt: -1 })
+    .select("modelKey name modality capabilityKey nodeType inputModalities outputModalities priceCents pricePoints latencyMs provider providerKey")
+    .sort({ modality: 1, priceCents: 1, pricePoints: 1, updatedAt: -1 })
     .lean();
   ok(res, list.map((item: any) => ({
     id: String(item._id || item.id),
@@ -25,7 +25,10 @@ router.get("/models/capabilities", asyncHandler(async (_req, res) => {
     nodeType: item.nodeType,
     inputModalities: item.inputModalities || [],
     outputModalities: item.outputModalities || [],
-    pricePoints: item.pricePoints ?? 0,
+    priceCents: item.priceCents ?? item.pricePoints ?? 0,
+    pricePoints: item.pricePoints ?? item.priceCents ?? 0,
+    provider: item.provider || item.providerKey,
+    providerKey: item.providerKey || item.provider,
     latencyMs: item.latencyMs ?? 0
   })));
 }));
