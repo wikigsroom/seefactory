@@ -7,13 +7,15 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 10088",
     "build": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.node.json --noEmit && vite build",
+    "build:prod": "node scripts/build-production.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 10089",
     "typecheck": "tsc -p tsconfig.app.json --noEmit --pretty false && tsc -p tsconfig.node.json --noEmit --pretty false",
     "verify:admin-contract": "node scripts/verify-admin-contract.mjs",
     "verify:env-example": "node scripts/verify-env-example.mjs",
     "verify:payment-admin-workflow": "node scripts/verify-payment-admin-workflow.mjs",
     "verify:feedback-system": "node scripts/verify-feedback-system.mjs",
-    "verify": "pnpm build && pnpm verify:admin-contract && pnpm verify:env-example && pnpm verify:payment-admin-workflow && pnpm verify:feedback-system"
+    "verify:production-api": "node scripts/verify-production-api-base.mjs",
+    "verify": "pnpm build:prod && pnpm verify:admin-contract && pnpm verify:env-example && pnpm verify:payment-admin-workflow && pnpm verify:feedback-system && pnpm verify:production-api"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.64.2",

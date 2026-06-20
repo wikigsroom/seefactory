@@ -50,9 +50,11 @@ assertIncludesAll(packageSource, "package.json stack contract", [
   "\"zustand\"",
   "\"class-variance-authority\"",
   "\"tailwind-merge\"",
+  "\"build:prod\"",
   "\"verify:admin-contract\"",
   "\"verify:env-example\"",
-  "pnpm build && pnpm verify:admin-contract && pnpm verify:env-example && pnpm verify:payment-admin-workflow && pnpm verify:feedback-system"
+  "\"verify:production-api\"",
+  "pnpm build:prod && pnpm verify:admin-contract && pnpm verify:env-example && pnpm verify:payment-admin-workflow && pnpm verify:feedback-system && pnpm verify:production-api"
 ]);
 
 assert.ok(existsSync(resolve(adminRoot, ".env.example")), "Admin must provide .env.example for independent deployment.");
