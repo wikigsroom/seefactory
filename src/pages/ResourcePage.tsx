@@ -36,14 +36,16 @@ const readonlyResources = new Set([
   "payment/crypto-orders",
   "payment/telegram-stars-orders",
   "wallet-withdrawals",
-  "commission-records"
+  "commission-records",
+  "provider-jobs"
 ]);
 
 const noCreateEditResources = new Set([
   ...readonlyResources,
   "assets",
   "works",
-  "generation-tasks"
+  "generation-tasks",
+  "provider-models"
 ]);
 
 const noDeleteRestoreResources = new Set([
@@ -154,6 +156,56 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "maxAttempts", label: "最大尝试", type: "number" },
     { key: "configEncrypted", label: "配置 JSON", type: "json" }
   ],
+  providers: [
+    { key: "providerKey", label: "供应方 Key" },
+    { key: "name", label: "名称" },
+    { key: "type", label: "类型" },
+    { key: "endpointBaseUrl", label: "Base URL" },
+    { key: "apiKey", label: "API Key", placeholder: "编辑时留空则不覆盖" },
+    { key: "status", label: "状态" },
+    { key: "weight", label: "权重", type: "number" },
+    { key: "priority", label: "优先级", type: "number" },
+    { key: "settings", label: "额外设置 JSON", type: "json", placeholder: "{\"modelsEndpoint\":\"/v1/models\"}" },
+    { key: "modelMapping", label: "模型映射 JSON", type: "json" }
+  ],
+  "provider-models": [
+    { key: "modelKey", label: "内部模型 Key" },
+    { key: "name", label: "展示名称" },
+    { key: "nodeType", label: "节点类型" },
+    { key: "capabilityKey", label: "能力 Key" },
+    { key: "modality", label: "模态" },
+    { key: "inputModalities", label: "输入模态", type: "array", placeholder: "text,image" },
+    { key: "outputModalities", label: "输出模态", type: "array", placeholder: "image" },
+    { key: "pricePoints", label: "消耗点数", type: "number" },
+    { key: "latencyMs", label: "预估延迟毫秒", type: "number" },
+    { key: "status", label: "映射后状态" },
+    { key: "schema", label: "模型参数 Schema", type: "json" }
+  ],
+  models: [
+    { key: "modelKey", label: "模型 Key" },
+    { key: "name", label: "展示名称" },
+    { key: "modality", label: "模态" },
+    { key: "providerKey", label: "供应方 Key" },
+    { key: "upstreamModelName", label: "上游模型名" },
+    { key: "capabilityKey", label: "能力 Key" },
+    { key: "nodeType", label: "节点类型" },
+    { key: "inputModalities", label: "输入模态", type: "array" },
+    { key: "outputModalities", label: "输出模态", type: "array" },
+    { key: "pricePoints", label: "消耗点数", type: "number" },
+    { key: "latencyMs", label: "预估延迟毫秒", type: "number" },
+    { key: "status", label: "状态" },
+    { key: "schema", label: "参数 Schema", type: "json" }
+  ],
+  components: [
+    { key: "componentKey", label: "组件 Key" },
+    { key: "label", label: "名称" },
+    { key: "category", label: "分类" },
+    { key: "description", label: "说明", type: "textarea" },
+    { key: "modelKey", label: "绑定模型 Key" },
+    { key: "inputSchema", label: "输入 Schema", type: "json" },
+    { key: "outputSchema", label: "输出 Schema", type: "json" },
+    { key: "uiSchema", label: "UI Schema", type: "json" }
+  ],
   "crypto-acquiring-settings": [
     { key: "key", label: "线路 Key" },
     { key: "chainName", label: "公链" },
@@ -254,6 +306,29 @@ const statusOptions: Record<string, Array<{ label: string; value: string }>> = {
     { label: "已驳回", value: "rejected" },
     { label: "已打款", value: "paid" },
     { label: "已取消", value: "cancelled" }
+  ],
+  providers: [
+    { label: "测试中", value: "testing" },
+    { label: "已启用", value: "enabled" },
+    { label: "已停用", value: "disabled" },
+    { label: "失败", value: "failed" }
+  ],
+  "provider-models": [
+    { label: "可映射", value: "available" },
+    { label: "已映射", value: "mapped" },
+    { label: "已禁用", value: "disabled" }
+  ],
+  models: [
+    { label: "已上线", value: "online" },
+    { label: "测试中", value: "testing" },
+    { label: "已下线", value: "offline" }
+  ],
+  "provider-jobs": [
+    { label: "排队中", value: "queued" },
+    { label: "处理中", value: "processing" },
+    { label: "已成功", value: "succeeded" },
+    { label: "失败", value: "failed" },
+    { label: "已取消", value: "cancelled" }
   ]
 };
 
@@ -288,6 +363,26 @@ function apiFieldErrors(error: unknown) {
 
 function taskCanCancel(status: unknown) {
   return ["queued", "processing"].includes(String(status || ""));
+}
+
+function hasMeaningfulValue(value: unknown) {
+  if (value === null || value === undefined) return false;
+  if (typeof value === "string") return Boolean(value.trim());
+  if (Array.isArray(value)) return value.length > 0;
+  return true;
+}
+
+function normalizeResourcePayload(resource: string, payload: Row) {
+  if (resource !== "provider-models") return payload;
+  const cleaned = Object.fromEntries(
+    Object.entries(payload).filter(([, value]) => hasMeaningfulValue(value))
+  ) as Row;
+  const mappingKeys = ["modelKey", "name", "nodeType", "capabilityKey", "modality", "pricePoints", "latencyMs", "schema", "inputModalities", "outputModalities"];
+  const shouldMap = mappingKeys.some((key) => hasMeaningfulValue(cleaned[key]));
+  if (shouldMap && !["online", "testing", "offline"].includes(String(cleaned.status || ""))) {
+    cleaned.status = "testing";
+  }
+  return cleaned;
 }
 
 export function ResourcePage({
@@ -454,9 +549,10 @@ export function ResourcePage({
     setFormFieldErrors({});
     try {
       const id = editingRow ? rowId(editingRow) : "";
+      const requestPayload = normalizeResourcePayload(resource, payload);
       await apiRequest(editingRow ? `/${resource}/${id}` : `/${resource}`, {
         method: editingRow ? "PATCH" : "POST",
-        body: JSON.stringify(payload)
+        body: JSON.stringify(requestPayload)
       });
       setFormOpen(false);
       setEditingRow(null);
@@ -729,9 +825,62 @@ export function ResourcePage({
       return [
         { key: "toolKey", label: "工具" },
         { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "modelKey", label: "模型" },
+        { key: "capabilityKey", label: "能力" },
         { key: "costPoints", label: "消耗" },
         { key: "providerAttempts", label: "尝试" },
         { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    if (resource === "providers") {
+      return [
+        { key: "providerKey", label: "供应方 Key" },
+        { key: "name", label: "名称" },
+        { key: "type", label: "类型" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "priority", label: "优先级" },
+        { key: "lastResponseMs", label: "响应/ms" },
+        { key: "lastTestAt", label: "最近测试", render: (row: Row) => formatDate(row.lastTestAt as string) }
+      ];
+    }
+    if (resource === "provider-models") {
+      return [
+        { key: "providerKey", label: "供应方" },
+        { key: "upstreamModelName", label: "上游模型" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "syncedAt", label: "同步时间", render: (row: Row) => formatDate(row.syncedAt as string) },
+        { key: "updatedAt", label: "更新时间", render: (row: Row) => formatDate(row.updatedAt as string) }
+      ];
+    }
+    if (resource === "models") {
+      return [
+        { key: "modelKey", label: "模型 Key" },
+        { key: "name", label: "名称" },
+        { key: "modality", label: "模态" },
+        { key: "nodeType", label: "节点" },
+        { key: "providerKey", label: "供应方" },
+        { key: "pricePoints", label: "点数" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> }
+      ];
+    }
+    if (resource === "components") {
+      return [
+        { key: "componentKey", label: "组件 Key" },
+        { key: "label", label: "名称" },
+        { key: "category", label: "分类" },
+        { key: "modelKey", label: "模型" },
+        { key: "updatedAt", label: "更新时间", render: (row: Row) => formatDate(row.updatedAt as string) }
+      ];
+    }
+    if (resource === "provider-jobs") {
+      return [
+        { key: "providerKey", label: "供应方" },
+        { key: "modelKey", label: "模型" },
+        { key: "upstreamJobId", label: "上游任务" },
+        { key: "mode", label: "模式" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "lastPolledAt", label: "最近轮询", render: (row: Row) => formatDate(row.lastPolledAt as string) },
+        { key: "updatedAt", label: "更新时间", render: (row: Row) => formatDate(row.updatedAt as string) }
       ];
     }
     if (resource === "payment-orders") {
@@ -884,6 +1033,17 @@ export function ResourcePage({
               >
                 <CheckCircle2 size={14} />
                 {actionLoadingKey === "/commission-records/settle-due" ? "结算中" : "结算到期"}
+              </Button>
+            ) : null}
+            {resource === "provider-jobs" ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={actionLoadingKey === "/provider-jobs/poll"}
+                onClick={() => runAction("/provider-jobs/poll", "Provider 任务轮询完成")}
+              >
+                <RefreshCw size={14} />
+                {actionLoadingKey === "/provider-jobs/poll" ? "轮询中" : "手动轮询"}
               </Button>
             ) : null}
             {canCreate ? (
@@ -1071,6 +1231,45 @@ export function ResourcePage({
                     {actionLoadingKey === `/newapi-providers/${id}/test-model` ? "测试中" : "测模型"}
                   </Button>
                 </>
+              ) : null}
+              {resource === "providers" ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={actionLoadingKey === `/providers/${id}/test`}
+                    onClick={() => runAction(`/providers/${id}/test`, "模型供应方测试完成")}
+                  >
+                    <Activity size={14} />
+                    {actionLoadingKey === `/providers/${id}/test` ? "测试中" : "测连接"}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={actionLoadingKey === `/providers/${id}/sync-models`}
+                    onClick={() => runAction(`/providers/${id}/sync-models`, "上游模型同步完成")}
+                  >
+                    <RefreshCw size={14} />
+                    {actionLoadingKey === `/providers/${id}/sync-models` ? "同步中" : "同步模型"}
+                  </Button>
+                </>
+              ) : null}
+              {resource === "provider-models" ? (
+                <Button variant="secondary" size="sm" disabled={loadingDetailId === id} onClick={() => openEdit(row)}>
+                  <Pencil size={14} />
+                  {loadingDetailId === id ? "加载" : "映射"}
+                </Button>
+              ) : null}
+              {resource === "provider-jobs" ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={actionLoadingKey === `/provider-jobs/${id}/refresh`}
+                  onClick={() => runAction(`/provider-jobs/${id}/refresh`, "Provider 任务已刷新")}
+                >
+                  <RefreshCw size={14} />
+                  {actionLoadingKey === `/provider-jobs/${id}/refresh` ? "刷新中" : "刷新"}
+                </Button>
               ) : null}
               {resource === "payment/crypto-orders" ? (
                 <Button
