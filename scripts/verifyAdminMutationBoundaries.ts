@@ -99,6 +99,11 @@ for (const pattern of [
 }
 
 for (const pattern of [
+  "function objectIdText(value: unknown)",
+  "candidate.toHexString",
+  "text !== \"[object Object]\"",
+  "mongoose.isValidObjectId(objectId)",
+  "sanitized.id = sanitized._id",
   "const providerBodySchema = z.object",
   "providerPatchBodySchema = providerBodySchema.omit({ providerKey: true })",
   "endpointBaseUrl: z.string().trim().min(1).max(500)",
@@ -165,6 +170,7 @@ console.log(JSON.stringify({
     "generic create blocks gallery works and system-owned asset, work and commission resources",
     "generic update blocks read-only resources while allowing gallery works display edits",
     "generic create/update/delete/restore routes enforce mutation boundaries",
+    "admin sanitizer converts Mongo ObjectId values to stable string ids",
     "provider/model admin contract aligns provider fields, priceCents and mapped upstream model DTOs",
     "payment order status still requires dedicated action endpoint",
     "dedicated gallery, withdrawal, payment and sub-order action routes remain available"

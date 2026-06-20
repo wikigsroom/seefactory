@@ -279,6 +279,22 @@ const configEditableResources = new Set([
   "crypto-acquiring-settings"
 ]);
 
+function objectIdText(value: unknown) {
+  if (!value || typeof value !== "object" || value instanceof Date) return "";
+  const candidate = value as {
+    $oid?: unknown;
+    toHexString?: () => string;
+    toString?: () => string;
+  };
+  if (typeof candidate.$oid === "string") return candidate.$oid;
+  if (typeof candidate.toHexString === "function") return candidate.toHexString();
+  if (typeof candidate.toString === "function" && candidate.toString !== Object.prototype.toString) {
+    const text = candidate.toString();
+    return text && text !== "[object Object]" ? text : "";
+  }
+  return "";
+}
+
 function sanitizeAdminValue(value: unknown, options: { includeConfigEncrypted?: boolean } = {}, depth = 0): unknown {
   if (Array.isArray(value)) {
     return value.map((item) => sanitizeAdminValue(item, options, depth));
@@ -286,8 +302,13 @@ function sanitizeAdminValue(value: unknown, options: { includeConfigEncrypted?: 
   if (value instanceof Date || !value || typeof value !== "object") {
     return value;
   }
+  const objectId = objectIdText(value);
+  if (objectId && mongoose.isValidObjectId(objectId)) return objectId;
   const source = typeof (value as any).toJSON === "function" ? (value as any).toJSON() : value;
-  return Object.fromEntries(
+  if (source instanceof Date || !source || typeof source !== "object") {
+    return source;
+  }
+  const sanitized = Object.fromEntries(
     Object.entries(source as Record<string, unknown>)
       .filter(([key]) => {
         if (adminResponseSensitiveKeys.has(key)) return false;
@@ -296,6 +317,10 @@ function sanitizeAdminValue(value: unknown, options: { includeConfigEncrypted?: 
       })
       .map(([key, item]) => [key, sanitizeAdminValue(item, options, depth + 1)])
   );
+  if (!sanitized.id && typeof sanitized._id === "string") {
+    sanitized.id = sanitized._id;
+  }
+  return sanitized;
 }
 
 function withModelContractAliases(item: Record<string, unknown>) {
