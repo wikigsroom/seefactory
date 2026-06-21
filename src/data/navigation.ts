@@ -12,8 +12,7 @@ import {
   Network,
   Settings,
   Sparkles,
-  Users,
-  Wallet
+  Users
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -76,8 +75,7 @@ export const navigationGroups: NavigationGroup[] = [
       { label: "Stars 订单", path: "/payment/telegram-stars-orders", icon: CircleDollarSign },
       { label: "支付渠道", path: "/payment-providers", icon: Coins },
       { label: "支付收单", path: "/payment/acquiring-setting", icon: Network },
-      { label: "收单记录", path: "/crypto-acquiring-settings", icon: Network },
-      { label: "提现审核", path: "/wallet-withdrawals", icon: Wallet }
+      { label: "收单记录", path: "/crypto-acquiring-settings", icon: Network }
     ]
   },
   {
@@ -121,7 +119,7 @@ export const resourceTitles: Record<string, string> = {
   "payment-providers": "支付渠道",
   "payment/acquiring-setting": "支付收单",
   "crypto-acquiring-settings": "Crypto 收单",
-  "wallet-withdrawals": "提现审核",
+  "wallet-withdrawals": "历史提现记录",
   "newapi-providers": "NewAPI 渠道",
   providers: "模型供应方",
   "provider-models": "上游模型",

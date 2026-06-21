@@ -255,6 +255,13 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "icon", label: "图标" },
     { key: "cost", label: "消耗点数", type: "number" },
     { key: "fields", label: "字段", type: "multi-select", options: toolFieldOptions, placeholder: "选择用户端表单字段" },
+    { key: "modes", label: "模式 JSON", type: "json", placeholder: "[{\"modeKey\":\"text_to_image\",\"outputType\":\"image\",\"fields\":[\"prompt\"],\"assetSlots\":[]}]" },
+    { key: "assetSlots", label: "素材槽位 JSON", type: "json", placeholder: "[{\"slotKey\":\"reference_image\",\"label\":\"参考图\",\"type\":\"image\",\"required\":true,\"maxCount\":1}]" },
+    { key: "outputTypes", label: "输出类型", type: "array", placeholder: "image, video" },
+    { key: "homeTabs", label: "首页 Tab", type: "array", placeholder: "recommended, ai_image, ai_video" },
+    { key: "homeRecommended", label: "首页推荐", type: "boolean" },
+    { key: "homeSort", label: "首页排序", type: "number" },
+    { key: "searchKeywords", label: "搜索关键词", type: "array", placeholder: "生图, 图生视频, 首尾帧" },
     { key: "options", label: "选项 JSON", type: "json", placeholder: "{\"ratios\":[\"1:1\",\"9:16\"],\"resolutions\":[\"1024x1024\",\"1024x1792\"],\"ratioResolutionMap\":{\"1:1\":[\"1024x1024\"],\"9:16\":[\"1024x1792\"]},\"models\":[\"平台模型modelKey\"]}" },
     { key: "featured", label: "推荐", type: "boolean" },
     { key: "enabled", label: "启用", type: "boolean" },
@@ -285,12 +292,12 @@ const resourceFields: Record<string, FieldConfig[]> = {
   ],
   "credit-rules": [
     { key: "key", label: "规则 Key" },
-    { key: "value", label: "规则值 JSON", type: "json", placeholder: '{"pointRate":7,"newUserGrantPoints":70}' },
+    { key: "value", label: "规则值 JSON", type: "json", placeholder: '{"newUserGrantPoints":70,"generationFailureRollback":true}' },
     { key: "enabled", label: "启用", type: "boolean" }
   ],
   "recharge-settings": [
     { key: "key", label: "配置 Key" },
-    { key: "value", label: "充值配置 JSON", type: "json", placeholder: '{"pointRate":7,"minAmountCents":100}' },
+    { key: "value", label: "充值配置 JSON", type: "json", placeholder: '{"minAmountCents":100,"allowCustomAmount":true}' },
     { key: "enabled", label: "启用", type: "boolean" }
   ],
   agreements: [
@@ -415,7 +422,7 @@ const resourceKeywordPlaceholders: Record<string, string> = {
   "payment/telegram-stars-orders": "搜索 Stars 订单号、用户 ID 或支付状态",
   "payment-providers": "搜索支付渠道 Key、名称或运行端",
   "crypto-acquiring-settings": "搜索公链、稳定币、线路 Key 或收款地址",
-  "wallet-withdrawals": "搜索提现用户、币种、地址或状态",
+  "wallet-withdrawals": "搜索历史提现用户、币种、地址或状态",
   "newapi-providers": "搜索 NewAPI 渠道 Key、名称或 Provider",
   providers: "搜索模型供应方 Key、名称、类型或 Base URL",
   "provider-models": "搜索上游模型、内部模型 Key 或供应方",
@@ -483,11 +490,11 @@ const resourceFieldPlaceholders: Record<string, Record<string, string>> = {
   },
   "credit-rules": {
     key: "填写规则 Key，例如 default",
-    value: "填写规则 JSON，例如 {\"pointRate\":7,\"newUserGrantPoints\":70}"
+    value: "填写规则 JSON，例如 {\"newUserGrantPoints\":70}；固定汇率由系统内置，不读取 pointRate"
   },
   "recharge-settings": {
     key: "填写配置 Key，例如 default",
-    value: "填写充值配置 JSON，例如 {\"pointRate\":7,\"minAmountCents\":100}"
+    value: "填写充值配置 JSON，例如 {\"minAmountCents\":100}；固定汇率由系统内置，不读取 pointRate"
   },
   agreements: {
     type: "选择协议类型",
@@ -1020,7 +1027,20 @@ function initialFormValue(resource: string, row: Row | null, field: FieldConfig)
   return row[field.key];
 }
 
+function stripFixedPointRateFromConfig(payload: Row) {
+  const value = parseObjectValue(payload.value);
+  if (!Object.prototype.hasOwnProperty.call(value, "pointRate")) return payload;
+  const { pointRate: _pointRate, ...fixedRateSafeValue } = value;
+  return {
+    ...payload,
+    value: fixedRateSafeValue
+  };
+}
+
 function normalizeResourcePayload(resource: string, payload: Row) {
+  if (resource === "credit-rules" || resource === "recharge-settings") {
+    return stripFixedPointRateFromConfig(payload);
+  }
   if (resource === "models") {
     const provider = payload.provider ?? payload.providerKey;
     const priceCents = payload.priceCents ?? payload.pricePoints;
@@ -1043,6 +1063,22 @@ function normalizeResourcePayload(resource: string, payload: Row) {
 }
 
 const modelAccessResources = new Set(["providers", "provider-models", "models", "components"]);
+
+const economyResources = new Set([
+  "credit-rules",
+  "recharge-settings",
+  "payment-orders",
+  "payment/crypto-orders",
+  "payment/telegram-stars-orders",
+  "wallet-withdrawals"
+]);
+
+const economyRateCards = [
+  { label: "人民币支付", value: "1 CNY = 1 点" },
+  { label: "USD 支付", value: "1 USD = 7 点" },
+  { label: "USDT/USDC 支付", value: "1 USDT/USDC = 7 点" },
+  { label: "Telegram Stars", value: "10 Stars = 1 点" }
+];
 
 const modelAccessSteps = [
   {
@@ -1111,6 +1147,35 @@ function ModelAccessPanel({ activeResource }: { activeResource: string }) {
   );
 }
 
+function EconomyRulesPanel({ activeResource }: { activeResource: string }) {
+  if (!economyResources.has(activeResource)) return null;
+  return (
+    <section className="rounded-lg border border-admin-line bg-admin-panel2/80 p-4 shadow-glow">
+      <div className="flex flex-col justify-between gap-3 xl:flex-row xl:items-start">
+        <div>
+          <p className="text-xs uppercase tracking-[0.18em] text-admin-cyan">Fixed economy rules</p>
+          <h2 className="mt-1 text-lg font-semibold text-admin-text">经济系统固定换算</h2>
+          <p className="mt-1 max-w-3xl text-sm text-admin-muted">
+            新充值统一购买点数，提现通道关闭。汇率由系统固定实现，Admin 仅展示订单快照与入账结果，不提供汇率修改入口。
+          </p>
+        </div>
+        <Badge>rateVersion: 20260622-fixed-v1</Badge>
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {economyRateCards.map((card) => (
+          <div key={card.label} className="rounded-md border border-admin-line bg-black/20 p-3">
+            <div className="text-xs text-admin-muted">{card.label}</div>
+            <div className="mt-2 text-sm font-semibold text-admin-text">{card.value}</div>
+          </div>
+        ))}
+      </div>
+      <p className="mt-3 text-xs leading-5 text-admin-muted">
+        非 Stars 支付按 floor(amount * rate) 入账，到账点数低于 1 的订单不得创建；Stars 必须按 10 的整数倍创建和入账。
+      </p>
+    </section>
+  );
+}
+
 export function ResourcePage({
   resourceOverride,
   extraHeaderActions
@@ -1139,12 +1204,10 @@ export function ResourcePage({
   const [viewingRow, setViewingRow] = useState<Row | null>(null);
   const [editingRow, setEditingRow] = useState<Row | null>(null);
   const [creditAdjustRow, setCreditAdjustRow] = useState<Row | null>(null);
-  const [withdrawalAction, setWithdrawalAction] = useState<{ row: Row; status: "paid" } | null>(null);
   const [agentRebindRow, setAgentRebindRow] = useState<Row | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [adjustingCredits, setAdjustingCredits] = useState(false);
-  const [updatingWithdrawal, setUpdatingWithdrawal] = useState(false);
   const [loadingDetailId, setLoadingDetailId] = useState("");
   const [viewingDetailId, setViewingDetailId] = useState("");
   const [actionLoadingKey, setActionLoadingKey] = useState("");
@@ -1330,26 +1393,6 @@ export function ResourcePage({
       notify({ title: "点数调整失败", description: errorMessage(error), variant: "danger" });
     } finally {
       setAdjustingCredits(false);
-    }
-  };
-
-  const updateWalletWithdrawal = async (row: Row, status: "approved" | "rejected" | "paid", payload: { payoutRef?: string; adminNote?: string } = {}) => {
-    setUpdatingWithdrawal(true);
-    try {
-      await apiRequest(`/wallet-withdrawals/${rowId(row)}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status, ...payload })
-      });
-      setWithdrawalAction(null);
-      await query.refetch();
-      notify({
-        title: status === "approved" ? "提现已批准" : status === "rejected" ? "提现已驳回" : "提现已标记打款",
-        variant: "success"
-      });
-    } catch (error) {
-      notify({ title: "提现处理失败", description: errorMessage(error), variant: "danger" });
-    } finally {
-      setUpdatingWithdrawal(false);
     }
   };
 
@@ -1648,6 +1691,8 @@ export function ResourcePage({
         { key: "provider", label: "渠道" },
         { key: "amount", label: "金额/分" },
         { key: "points", label: "点数" },
+        { key: "creditedPoints", label: "入账点数" },
+        { key: "rateVersion", label: "汇率版本" },
         { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
         { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
       ];
@@ -1659,6 +1704,8 @@ export function ResourcePage({
         { key: "token", label: "稳定币" },
         { key: "payAmount", label: "应付数量" },
         { key: "payCurrency", label: "支付币种" },
+        { key: "creditedPoints", label: "入账点数" },
+        { key: "rateVersion", label: "汇率版本" },
         { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
         { key: "bridgeStatus", label: "Provider 状态" },
         { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
@@ -1668,7 +1715,9 @@ export function ResourcePage({
       return [
         { key: "amountCents", label: "金额/分" },
         { key: "starsAmount", label: "Stars" },
-        { key: "starCnyRate", label: "Stars 汇率" },
+        { key: "points", label: "订单点数" },
+        { key: "creditedPoints", label: "入账点数" },
+        { key: "rateVersion", label: "汇率版本" },
         { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
         { key: "telegramPaymentChargeId", label: "Telegram Charge" },
         { key: "expiresAt", label: "过期时间", render: (row: Row) => formatDate(row.expiresAt as string) },
@@ -1735,6 +1784,7 @@ export function ResourcePage({
   return (
     <div className="space-y-4">
       <ModelAccessPanel activeResource={resource} />
+      <EconomyRulesPanel activeResource={resource} />
       <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
         <div>
           <h1 className="text-2xl font-semibold">{resourceTitles[resource] || "数据管理"}</h1>
@@ -2064,37 +2114,6 @@ export function ResourcePage({
                   {actionLoadingKey === `/payment/telegram-stars-orders/${id}/sync` ? "同步中" : "同步"}
                 </Button>
               ) : null}
-              {resource === "wallet-withdrawals" ? (
-                <>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={String(row.status) !== "pending" || updatingWithdrawal}
-                    onClick={() => updateWalletWithdrawal(row, "approved")}
-                  >
-                    <CheckCircle2 size={14} />
-                    批准
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={!["pending", "approved"].includes(String(row.status)) || updatingWithdrawal}
-                    onClick={() => updateWalletWithdrawal(row, "rejected")}
-                  >
-                    <XCircle size={14} />
-                    驳回
-                  </Button>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    disabled={!["pending", "approved"].includes(String(row.status)) || updatingWithdrawal}
-                    onClick={() => setWithdrawalAction({ row, status: "paid" })}
-                  >
-                    <Coins size={14} />
-                    打款
-                  </Button>
-                </>
-              ) : null}
               {resource === "agreements" ? (
                 <Button
                   variant="secondary"
@@ -2182,14 +2201,6 @@ export function ResourcePage({
           saving={adjustingCredits}
           onClose={() => setCreditAdjustRow(null)}
           onSave={(payload) => adjustUserCredits(creditAdjustRow, payload)}
-        />
-      ) : null}
-      {withdrawalAction ? (
-        <WalletWithdrawalActionModal
-          row={withdrawalAction.row}
-          saving={updatingWithdrawal}
-          onClose={() => setWithdrawalAction(null)}
-          onSave={(payload) => updateWalletWithdrawal(withdrawalAction.row, "paid", payload)}
         />
       ) : null}
       {agentRebindRow ? (
@@ -2318,76 +2329,6 @@ function CreditAdjustModal({
         <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button variant="secondary" onClick={onClose}>取消</Button>
           <Button disabled={saving} onClick={submit}>{saving ? "调整中" : "保存调整"}</Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function WalletWithdrawalActionModal({
-  row,
-  saving,
-  onClose,
-  onSave
-}: {
-  row: Row;
-  saving?: boolean;
-  onClose: () => void;
-  onSave: (payload: { payoutRef: string; adminNote?: string }) => Promise<void>;
-}) {
-  const [payoutRef, setPayoutRef] = useState("");
-  const [adminNote, setAdminNote] = useState("");
-  const [error, setError] = useState("");
-
-  const submit = async () => {
-    if (!payoutRef.trim()) {
-      setError("请填写链上 tx hash 或付款凭证");
-      return;
-    }
-    setError("");
-    await onSave({
-      payoutRef: payoutRef.trim(),
-      adminNote: adminNote.trim() || undefined
-    });
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-end bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:justify-center sm:p-6">
-      <div className="w-full rounded-t-lg border border-admin-line bg-admin-panel2 p-4 shadow-glow sm:max-w-lg sm:rounded-lg sm:p-5">
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold text-admin-text">标记提现已打款</h2>
-            <p className="mt-1 text-xs text-admin-muted">该操作会扣减冻结余额并写入钱包流水和审计日志。</p>
-          </div>
-          <Button variant="ghost" size="icon" onClick={onClose} aria-label="关闭提现打款">
-            <X size={18} />
-          </Button>
-        </div>
-
-        <div className="grid gap-3">
-          <div className="rounded-md border border-admin-line bg-black/20 p-3">
-            <div className="text-xs text-admin-muted">提现金额</div>
-            <div className="mt-2 text-lg font-semibold text-admin-cyan">{displayText(row.amount || 0)} {displayText(row.currency || "USD")}</div>
-          </div>
-          <label className="space-y-2">
-            <span className="text-sm text-admin-muted">付款凭证</span>
-            <Input value={payoutRef} placeholder="链上 tx hash 或外部付款编号" onChange={(event) => setPayoutRef(event.target.value)} />
-          </label>
-          <label className="space-y-2">
-            <span className="text-sm text-admin-muted">管理员备注</span>
-            <textarea
-              className="focus-ring min-h-24 w-full rounded-md border border-admin-line bg-black/20 px-3 py-2 text-sm text-admin-text placeholder:text-admin-muted"
-              value={adminNote}
-              placeholder="填写内部处理备注，例如 打款渠道、核对人或异常说明"
-              onChange={(event) => setAdminNote(event.target.value)}
-            />
-          </label>
-          {error ? <div className="rounded-md border border-admin-rose/30 bg-admin-rose/10 p-3 text-sm text-admin-rose">{error}</div> : null}
-        </div>
-
-        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button variant="secondary" onClick={onClose}>取消</Button>
-          <Button disabled={saving} onClick={submit}>{saving ? "处理中" : "标记已打款"}</Button>
         </div>
       </div>
     </div>

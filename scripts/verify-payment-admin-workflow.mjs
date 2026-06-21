@@ -14,20 +14,24 @@ function assertIncludes(source, pattern, message) {
   assert.ok(source.includes(pattern), message);
 }
 
+function assertExcludes(source, pattern, message) {
+  assert.ok(!source.includes(pattern), message);
+}
+
 const resourcePageSource = readSource("src/pages/ResourcePage.tsx");
 const paymentAcquiringPageSource = readSource("src/pages/PaymentAcquiringPage.tsx");
 const navigationSource = readSource("src/data/navigation.ts");
 const packageSource = readSource("package.json");
 
-assertIncludes(
+assertExcludes(
   navigationSource,
   'path: "/wallet-withdrawals"',
-  "Admin navigation must expose the wallet withdrawal review page."
+  "Admin navigation must not expose a withdrawal review entry because withdrawals are closed."
 );
 assertIncludes(
   navigationSource,
-  '"wallet-withdrawals"',
-  "Admin resource titles must include wallet withdrawals."
+  '"wallet-withdrawals": "历史提现记录"',
+  "Admin resource titles must retain wallet withdrawals as historical records."
 );
 
 assertIncludes(
@@ -51,48 +55,38 @@ assert.ok(
 
 assertIncludes(
   resourcePageSource,
-  'const updateWalletWithdrawal = async (row: Row, status: "approved" | "rejected" | "paid"',
-  "Wallet withdrawal action helper must support approved, rejected and paid transitions."
+  "function EconomyRulesPanel",
+  "Resource page must show the fixed economy rules panel."
 );
 assertIncludes(
   resourcePageSource,
-  "apiRequest(`/wallet-withdrawals/${rowId(row)}`",
-  "Wallet withdrawal actions must call the admin withdrawal endpoint."
+  "20260622-fixed-v1",
+  "Fixed economy rules panel must show the active rate version."
 );
 assertIncludes(
   resourcePageSource,
-  "body: JSON.stringify({ status, ...payload })",
-  "Wallet withdrawal actions must submit status and action payload."
+  "stripFixedPointRateFromConfig",
+  "Admin must strip pointRate from editable config payloads."
 );
 assertIncludes(
   resourcePageSource,
-  'onClick={() => updateWalletWithdrawal(row, "approved")}',
-  "Pending withdrawals must expose an approve action."
+  'if (resource === "wallet-withdrawals")',
+  "Wallet withdrawals must remain available as read-only historical records."
 );
-assertIncludes(
+assertExcludes(
   resourcePageSource,
-  'onClick={() => updateWalletWithdrawal(row, "rejected")}',
-  "Pending or approved withdrawals must expose a reject action."
+  "updateWalletWithdrawal",
+  "Admin must not expose withdrawal approve/reject/paid actions."
 );
-assertIncludes(
+assertExcludes(
   resourcePageSource,
-  'onClick={() => setWithdrawalAction({ row, status: "paid" })}',
-  "Pending or approved withdrawals must expose a paid action modal."
+  "WalletWithdrawalActionModal",
+  "Admin must not render a withdrawal payout modal."
 );
-assertIncludes(
+assertExcludes(
   resourcePageSource,
-  'onSave={(payload) => updateWalletWithdrawal(withdrawalAction.row, "paid", payload)}',
-  "Paid action modal must submit through the wallet withdrawal action helper."
-);
-assertIncludes(
-  resourcePageSource,
-  "if (!payoutRef.trim())",
-  "Paid withdrawal action must require a payout reference before submission."
-);
-assertIncludes(
-  resourcePageSource,
-  'disabled={!["pending", "approved"].includes(String(row.status)) || updatingWithdrawal}',
-  "Reject and paid actions must be disabled outside pending or approved states."
+  "setWithdrawalAction",
+  "Admin must not queue withdrawal payout actions."
 );
 
 assertIncludes(
@@ -103,15 +97,13 @@ assertIncludes(
 
 console.log(JSON.stringify({
   checked: [
-    "wallet withdrawal review navigation",
+    "withdrawal review navigation hidden",
+    "wallet withdrawals retained as historical read-only resource",
+    "fixed economy rules panel",
+    "fixed rate version display",
+    "pointRate stripping for editable config JSON",
     "derived-only payment acquiring bridge currency",
-    "approved/rejected/paid status action helper",
-    "admin wallet withdrawal endpoint usage",
-    "approve action button",
-    "reject action button",
-    "paid action modal",
-    "payout reference validation",
-    "state-based action disabling",
+    "withdrawal action workflow removed",
     "admin verify script registration"
   ]
 }, null, 2));

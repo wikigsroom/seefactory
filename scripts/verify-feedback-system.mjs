@@ -88,7 +88,7 @@ for (const pattern of [
   "ResourceFormModal",
   "DetailModal",
   "CreditAdjustModal",
-  "WalletWithdrawalActionModal",
+  "EconomyRulesPanel",
   "fieldErrors"
 ]) {
   assertIncludes(resourceSource, pattern, `Resource page feedback flow must include ${pattern}.`);

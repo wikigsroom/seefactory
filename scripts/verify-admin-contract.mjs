@@ -97,7 +97,6 @@ for (const path of [
   "/payment-providers",
   "/payment/acquiring-setting",
   "/crypto-acquiring-settings",
-  "/wallet-withdrawals",
   "/newapi-providers",
   "/providers",
   "/provider-models",
@@ -335,11 +334,9 @@ assertIncludesAll(resourcePageSource, "ResourcePage operational contract", [
   "{ key: \"settleAt\", label: \"应结算时间\"",
   "{ key: \"settledAt\", label: \"实际结算\"",
   "CreditAdjustModal",
-  "WalletWithdrawalActionModal",
-  "updateWalletWithdrawal(row, \"approved\")",
-  "updateWalletWithdrawal(row, \"rejected\")",
-  "setWithdrawalAction({ row, status: \"paid\" })",
-  "if (!payoutRef.trim())"
+  "EconomyRulesPanel",
+  "stripFixedPointRateFromConfig",
+  "\"wallet-withdrawals\""
 ]);
 
 assertIncludesAll(paymentAcquiringSource, "Payment acquiring contract", [
@@ -496,7 +493,7 @@ console.log(JSON.stringify({
     "payment provider and NewAPI test actions",
     "payment order manual status actions",
     "crypto/stars order sync actions",
-    "wallet withdrawal approval/reject/paid workflow",
+    "withdrawal history read-only workflow",
     "commission due settlement action",
     "payment acquiring chain/token configuration",
     "bootstrap config preview/import",
