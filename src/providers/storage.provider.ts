@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { nanoid } from "nanoid";
 import { env, isProduction } from "../config/env.js";
@@ -74,6 +75,52 @@ function uploadUrl() {
 
 function downloadBaseUrl() {
   return uploadUrl().replace(/\/$/, "");
+}
+
+const localStorageRoot = path.resolve(process.cwd(), "runtime", "storage");
+
+function localStoredObjectPath(ossKey: string) {
+  const normalized = normalizeOssKey(ossKey);
+  const filePath = path.resolve(localStorageRoot, ...normalized.split("/"));
+  if (!filePath.startsWith(`${localStorageRoot}${path.sep}`)) {
+    throw new ApiError(403, "LOCAL_STORAGE_KEY_FORBIDDEN", "文件路径不允许访问");
+  }
+  return filePath;
+}
+
+function contentTypeFromOssKey(ossKey: string) {
+  const ext = path.extname(ossKey).replace(".", "").toLowerCase();
+  if (ext === "png") return "image/png";
+  if (ext === "webp") return "image/webp";
+  if (ext === "gif") return "image/gif";
+  if (ext === "mp4") return "video/mp4";
+  if (ext === "webm") return "video/webm";
+  if (ext === "csv") return "text/csv; charset=utf-8";
+  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+  return "application/octet-stream";
+}
+
+async function writeLocalStoredObject(ossKey: string, body: string | Buffer | Uint8Array) {
+  const filePath = localStoredObjectPath(ossKey);
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, Buffer.isBuffer(body) ? body : Buffer.from(body));
+  return filePath;
+}
+
+export async function getLocalStoredObject(ossKey: string) {
+  if (isOssConfigured()) return null;
+  const filePath = localStoredObjectPath(ossKey);
+  try {
+    const info = await stat(filePath);
+    if (!info.isFile()) return null;
+    return {
+      filePath,
+      contentType: contentTypeFromOssKey(ossKey),
+      size: info.size
+    };
+  } catch {
+    return null;
+  }
 }
 
 function safeUrlOrigin(value: string) {
@@ -344,6 +391,7 @@ export async function putObjectToOss(ossKey: string, body: string | Buffer | Uin
     if (isProduction) {
       throw new ApiError(500, "OSS_NOT_CONFIGURED", "阿里云 OSS 尚未配置，无法写入导出文件");
     }
+    await writeLocalStoredObject(ossKey, body);
     return {
       provider: "aliyun-oss",
       configured,

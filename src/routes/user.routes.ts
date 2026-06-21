@@ -44,7 +44,7 @@ import {
   walletPaymentMessages
 } from "../services/wallet.service.js";
 import { getCreditPolicy, getRechargePolicy } from "../services/credit-config.service.js";
-import { createUploadPolicy, resolveDownloadUrl, validateUploadedAssetRecord } from "../providers/storage.provider.js";
+import { createUploadPolicy, getLocalStoredObject, resolveDownloadUrl, validateUploadedAssetRecord } from "../providers/storage.provider.js";
 import { ApiError, assertFound } from "../utils/apiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { getPagination, regexKeyword } from "../utils/pagination.js";
@@ -69,6 +69,16 @@ const generationRateLimit = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   max: env.RATE_LIMIT_GENERATION_MAX
 });
+
+userRouter.get("/files/*", asyncHandler(async (req, res) => {
+  const file = await getLocalStoredObject(String(req.params[0] || ""));
+  if (!file) {
+    throw new ApiError(404, "FILE_NOT_FOUND", "文件不存在");
+  }
+  res.setHeader("content-type", file.contentType);
+  res.setHeader("content-length", String(file.size));
+  res.sendFile(file.filePath);
+}));
 
 const publicWorkViewWindowMs = 10 * 60 * 1000;
 const publicWorkViewBuckets = new Map<string, number>();

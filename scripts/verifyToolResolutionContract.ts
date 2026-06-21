@@ -16,6 +16,8 @@ const generation = source("src/services/generation.service.ts");
 const newApi = source("src/providers/newapi.provider.ts");
 const seed = source("src/services/seed.service.ts");
 const providerService = source("src/services/provider.service.ts");
+const storageProvider = source("src/providers/storage.provider.ts");
+const userRoutes = source("src/routes/user.routes.ts");
 
 assertIncludesAll(generation, "generation tool option contract", [
   "resolutions:",
@@ -54,6 +56,18 @@ assertIncludesAll(providerService, "provider image model inference contract", [
   "if (/chat|text|gpt|llm|claude|gemini|qwen|deepseek/.test(text)) return \"text_to_text\""
 ]);
 
+assertIncludesAll(storageProvider, "local storage fallback contract", [
+  "async function writeLocalStoredObject",
+  "export async function getLocalStoredObject",
+  "await writeLocalStoredObject(ossKey, body)"
+]);
+
+assertIncludesAll(userRoutes, "local storage download route contract", [
+  "userRouter.get(\"/files/*\"",
+  "getLocalStoredObject",
+  "res.sendFile(file.filePath)"
+]);
+
 console.log(JSON.stringify({
   checked: [
     "tool-level resolution options",
@@ -62,6 +76,7 @@ console.log(JSON.stringify({
     "online platform model requirement",
     "NewAPI request size/width/height context",
     "factory-painter initial resolution config",
-    "gpt-image style upstream models infer as image before generic gpt text fallback"
+    "gpt-image style upstream models infer as image before generic gpt text fallback",
+    "development fallback object download route when OSS credentials are absent"
   ]
 }, null, 2));
