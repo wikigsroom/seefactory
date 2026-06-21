@@ -19,6 +19,8 @@ const providerService = source("src/services/provider.service.ts");
 
 assertIncludesAll(generation, "generation tool option contract", [
   "resolutions:",
+  "function isTransactionUnsupported",
+  "async function withOptionalTransaction",
   "function normalizeResolution",
   "function allowedResolutionsForRatio",
   "function validateResolutionMatchesRatio",
@@ -55,6 +57,7 @@ assertIncludesAll(providerService, "provider image model inference contract", [
 console.log(JSON.stringify({
   checked: [
     "tool-level resolution options",
+    "standalone MongoDB transaction fallback for generation writes",
     "ratio-to-resolution compatibility validation",
     "online platform model requirement",
     "NewAPI request size/width/height context",

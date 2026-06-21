@@ -1,4 +1,4 @@
-import mongoose, { Types } from "mongoose";
+import mongoose, { Types, type ClientSession } from "mongoose";
 import { nanoid } from "nanoid";
 import { BUSINESS_LIMITS, PUBLIC_DOWNLOAD_DEFAULT } from "../config/business.js";
 import {
@@ -31,6 +31,33 @@ const ASSET_LIMITS: Record<string, { label: string; maxSize: number }> = {
   audio: { label: "音频", maxSize: 100 * 1024 * 1024 },
   file: { label: "文件", maxSize: 100 * 1024 * 1024 }
 };
+
+function isTransactionUnsupported(error: unknown) {
+  const value = error as { code?: number; codeName?: string; message?: string };
+  return (
+    value?.code === 20 ||
+    value?.codeName === "IllegalOperation" ||
+    String(value?.message || "").includes("Transaction numbers are only allowed")
+  );
+}
+
+async function withOptionalTransaction<T>(callback: (session?: ClientSession) => Promise<T>) {
+  const session = await mongoose.startSession();
+  try {
+    try {
+      return await session.withTransaction(() => callback(session));
+    } catch (error) {
+      if (!isTransactionUnsupported(error)) throw error;
+      return callback(undefined);
+    }
+  } finally {
+    await session.endSession();
+  }
+}
+
+function writeOptions(session?: ClientSession) {
+  return session ? { session } : undefined;
+}
 
 function toolFields(tool: any) {
   return Array.isArray(tool.fields) ? tool.fields.map((field: unknown) => String(field)) : [];
@@ -373,16 +400,16 @@ export async function createGenerationTask(options: {
   const modelMeta: any = await resolveTaskModel(tool, validated.params);
   const costPoints = Number(modelMeta.costPoints || tool.cost || 0);
 
-  const session = await mongoose.startSession();
-  try {
-    let taskResult: any = null;
-    let workResult: any = null;
-    await session.withTransaction(async () => {
-      const activeCount = await GenerationTaskModel.countDocuments({
+  let taskResult: any = null;
+  let workResult: any = null;
+  await withOptionalTransaction(async (session) => {
+      const activeCountQuery = GenerationTaskModel.countDocuments({
         userId: options.user._id,
         status: { $in: ["queued", "processing"] },
         deletedAt: null
-      }).session(session);
+      });
+      if (session) activeCountQuery.session(session);
+      const activeCount = await activeCountQuery;
       if (activeCount >= BUSINESS_LIMITS.maxActiveTasksPerUser) {
         throw new ApiError(429, "ACTIVE_TASK_LIMIT", "当前生成任务较多，请稍后再试", {
           retryable: true,
@@ -421,7 +448,7 @@ export async function createGenerationTask(options: {
         upstreamModelName: modelMeta.upstreamModelName,
         maxAttempts: 5,
         providerAttempts: 0
-      }], { session });
+      }], writeOptions(session));
 
       const workRows = await WorkModel.create([{
         userId: options.user._id,
@@ -442,15 +469,12 @@ export async function createGenerationTask(options: {
         galleryVisible: false,
         galleryStatus: "private",
         shareTicket: nanoid(24)
-      }], { session });
+      }], writeOptions(session));
       taskResult = taskRows[0];
       workResult = workRows[0];
-    });
+  });
 
-    return { task: taskResult, work: workResult };
-  } finally {
-    await session.endSession();
-  }
+  return { task: taskResult, work: workResult };
 }
 
 export async function retryGenerationTask(taskId: Types.ObjectId, options: { userId?: Types.ObjectId } = {}) {
@@ -647,10 +671,9 @@ export async function processGenerationTask(taskId: Types.ObjectId, options: { a
   }
 
   if (result.ok) {
-    const session = await mongoose.startSession();
+    let finishedTask: any = null;
     try {
-      let finishedTask: any = null;
-      await session.withTransaction(async () => {
+      await withOptionalTransaction(async (session) => {
         let resultAssetIds: Types.ObjectId[] = [];
         if (result.resultFiles?.length) {
           const resultAssets = await AssetModel.create(result.resultFiles.map((file) => ({
@@ -660,7 +683,7 @@ export async function processGenerationTask(taskId: Types.ObjectId, options: { a
             ossKey: file.ossKey,
             mimeType: file.mimeType,
             size: file.size
-          })), { session });
+          })), writeOptions(session));
           resultAssetIds = resultAssets.map((asset) => asset._id);
         }
 
@@ -684,7 +707,7 @@ export async function processGenerationTask(taskId: Types.ObjectId, options: { a
             },
             $unset: { processingStartedAt: 1, failureReason: 1 }
           },
-          { new: true, session }
+          session ? { new: true, session } : { new: true }
         );
         if (!finishedTask) {
           throw new TaskNoLongerProcessingError();
@@ -704,7 +727,7 @@ export async function processGenerationTask(taskId: Types.ObjectId, options: { a
             },
             $unset: { failureReason: 1 }
           },
-          { session }
+          writeOptions(session)
         );
       });
       return finishedTask;
@@ -720,8 +743,6 @@ export async function processGenerationTask(taskId: Types.ObjectId, options: { a
         newApiModel: result.model,
         providerRequestId: result.requestId
       });
-    } finally {
-      await session.endSession();
     }
   }
 
