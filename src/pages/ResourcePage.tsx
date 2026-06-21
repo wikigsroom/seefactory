@@ -110,6 +110,17 @@ const clientRuntimeOptions: FieldOption[] = [
   { label: "H5 邮箱", value: "h5-email" }
 ];
 
+const toolFieldOptions: FieldOption[] = [
+  { label: "提示词", value: "prompt" },
+  { label: "风格", value: "style" },
+  { label: "画面比例", value: "ratio" },
+  { label: "分辨率", value: "resolution" },
+  { label: "模型", value: "model" },
+  { label: "视频时长", value: "duration" },
+  { label: "单素材上传", value: "upload" },
+  { label: "多素材上传", value: "multiUpload" }
+];
+
 const newapiProviderOptions: FieldOption[] = [
   { label: "NewAPI / QuantumNous 兼容", value: "newapi" },
   { label: "OpenAI Compatible", value: "openai-compatible" }
@@ -243,8 +254,8 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "description", label: "描述", type: "textarea" },
     { key: "icon", label: "图标" },
     { key: "cost", label: "消耗点数", type: "number" },
-    { key: "fields", label: "字段", type: "array", placeholder: "prompt,style,ratio" },
-    { key: "options", label: "选项 JSON", type: "json" },
+    { key: "fields", label: "字段", type: "multi-select", options: toolFieldOptions, placeholder: "选择用户端表单字段" },
+    { key: "options", label: "选项 JSON", type: "json", placeholder: "{\"ratios\":[\"1:1\",\"9:16\"],\"resolutions\":[\"1024x1024\",\"1024x1792\"],\"ratioResolutionMap\":{\"1:1\":[\"1024x1024\"],\"9:16\":[\"1024x1792\"]},\"models\":[\"平台模型modelKey\"]}" },
     { key: "featured", label: "推荐", type: "boolean" },
     { key: "enabled", label: "启用", type: "boolean" },
     { key: "sort", label: "排序", type: "number" }
@@ -446,8 +457,8 @@ const resourceFieldPlaceholders: Record<string, Record<string, string>> = {
     description: "填写工具用途、适合场景和输入要求",
     icon: "填写图标 Key，例如 camera、wand、video",
     cost: "填写默认消耗点数，例如 7",
-    fields: "用英文逗号分隔表单字段，例如 prompt, style, ratio",
-    options: "填写工具选项 JSON，例如 {\"models\":[\"sf-image-fast\"]}",
+    fields: "选择用户端表单字段；需要分辨率时勾选 resolution，需要模型选择时勾选 model",
+    options: "填写工具选项 JSON，例如 {\"ratios\":[\"1:1\",\"9:16\"],\"resolutions\":[\"1024x1024\",\"1024x1792\"],\"ratioResolutionMap\":{\"1:1\":[\"1024x1024\"],\"9:16\":[\"1024x1792\"]},\"models\":[\"已上线平台模型modelKey\"]}",
     sort: "数字越小越靠前，例如 10"
   },
   "tool-categories": {

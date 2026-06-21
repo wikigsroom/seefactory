@@ -243,6 +243,11 @@ assertIncludesAll(resourcePageSource, "Model provider workflow contract", [
 assertIncludesAll(resourcePageSource, "Resource form select controls contract", [
   "type FieldSourceKey = \"users\" | \"tools\" | \"tool-categories\" | \"providers\" | \"provider-models\" | \"models\" | \"components\" | \"agents\"",
   "type?: \"text\" | \"number\" | \"boolean\" | \"textarea\" | \"json\" | \"array\" | \"select\" | \"multi-select\"",
+  "const toolFieldOptions",
+  "{ label: \"分辨率\", value: \"resolution\" }",
+  "{ key: \"fields\", label: \"字段\", type: \"multi-select\", options: toolFieldOptions",
+  "ratioResolutionMap",
+  "已上线平台模型modelKey",
   "async function fetchResourceSelectOptions()",
   "apiRequest<Paged<Row>>(\"/providers?page=1&pageSize=200&includeDeleted=false&sortBy=priority&sortOrder=asc\")",
   "apiRequest<Paged<Row>>(\"/provider-models?page=1&pageSize=500&includeDeleted=false&sortBy=upstreamModelName&sortOrder=asc\")",
