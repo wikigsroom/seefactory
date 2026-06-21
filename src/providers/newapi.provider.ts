@@ -131,6 +131,25 @@ function ratioToImageSize(ratio?: unknown) {
   return "1024x1024";
 }
 
+function normalizeResolution(value: unknown) {
+  const text = String(value || "").trim().toLowerCase().replace(/[×*]/g, "x");
+  const match = text.match(/^(\d{2,5})x(\d{2,5})$/);
+  if (!match) return undefined;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return undefined;
+  if (width < 64 || height < 64 || width > 8192 || height > 8192) return undefined;
+  return {
+    size: `${Math.floor(width)}x${Math.floor(height)}`,
+    width: Math.floor(width),
+    height: Math.floor(height)
+  };
+}
+
+function resolveImageSize(params: Record<string, unknown>) {
+  return normalizeResolution(params.resolution || params.size) || normalizeResolution(ratioToImageSize(params.ratio))!;
+}
+
 function resolveModel(config: ProviderConfig, params: Record<string, unknown>) {
   const requested = String(params.model || "");
   return (requested && config.modelMap?.[requested]) || config.model || requested || "gpt-image-1";
@@ -156,6 +175,7 @@ function replaceTemplate(value: unknown, context: Record<string, unknown>): unkn
 
 function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, model: string) {
   const inputAssetUrls = (input.inputAssets || []).map((asset) => asset.url).filter(Boolean);
+  const imageSize = resolveImageSize(input.params);
   const context = {
     ...input.params,
     taskId: input.taskId,
@@ -163,7 +183,10 @@ function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, 
     prompt: input.prompt,
     model,
     count: input.resultCount,
-    size: ratioToImageSize(input.params.ratio),
+    resolution: imageSize.size,
+    size: imageSize.size,
+    width: imageSize.width,
+    height: imageSize.height,
     inputAssetUrls
   };
   if (config.requestTemplate) {
@@ -173,7 +196,7 @@ function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, 
     model,
     prompt: input.prompt,
     n: input.resultCount,
-    size: ratioToImageSize(input.params.ratio),
+    size: imageSize.size,
     response_format: "url",
     ...(inputAssetUrls.length ? { input_images: inputAssetUrls, image_urls: inputAssetUrls } : {})
   };

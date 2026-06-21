@@ -20,8 +20,9 @@ import { getCreditPolicy } from "./credit-config.service.js";
 const DEFAULT_PARAM_OPTIONS: Record<string, string[]> = {
   styles: ["深空电影感", "冷调商业摄影", "品牌漫画", "赛博霓虹"],
   ratios: ["1:1", "3:4", "9:16", "16:9"],
+  resolutions: ["1024x1024", "1024x1365", "1024x1792", "1792x1024"],
   durations: ["5 秒", "8 秒", "12 秒"],
-  models: ["seeFactory Core", "Sora 风格", "Veo 风格"]
+  models: []
 };
 
 const ASSET_LIMITS: Record<string, { label: string; maxSize: number }> = {
@@ -39,10 +40,43 @@ function toolOptions(tool: any) {
   return tool.options && typeof tool.options === "object" ? tool.options as Record<string, unknown> : {};
 }
 
-function optionList(tool: any, key: "styles" | "ratios" | "durations" | "models") {
+function normalizeResolution(value: unknown) {
+  const text = String(value || "").trim().toLowerCase().replace(/[×*]/g, "x");
+  const match = text.match(/^(\d{2,5})x(\d{2,5})$/);
+  if (!match) return "";
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return "";
+  if (width < 64 || height < 64 || width > 8192 || height > 8192) return "";
+  return `${Math.floor(width)}x${Math.floor(height)}`;
+}
+
+function parseRatio(value: unknown) {
+  const match = String(value || "").trim().match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/);
+  if (!match) return undefined;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return undefined;
+  return width / height;
+}
+
+function parseResolutionRatio(value: unknown) {
+  const normalized = normalizeResolution(value);
+  if (!normalized) return undefined;
+  const [width, height] = normalized.split("x").map(Number);
+  return width / height;
+}
+
+function optionList(tool: any, key: "styles" | "ratios" | "resolutions" | "durations" | "models") {
   const options = toolOptions(tool);
   const configured = Array.isArray(options[key]) ? options[key].map((item) => String(item)).filter(Boolean) : [];
   return configured.length ? configured : DEFAULT_PARAM_OPTIONS[key];
+}
+
+function normalizedOptionList(tool: any, key: "styles" | "ratios" | "resolutions" | "durations" | "models") {
+  const list = optionList(tool, key);
+  if (key !== "resolutions") return list;
+  return list.map((item) => normalizeResolution(item)).filter(Boolean);
 }
 
 function numberOption(tool: any, keys: string[], fallback: number) {
@@ -80,9 +114,10 @@ async function resolveTaskModel(tool: any, params: Record<string, unknown>) {
   }
   const capability: any = await ModelCapabilityModel.findOne({ modelKey: requested, deletedAt: null }).lean();
   if (!capability) {
-    return {
-      modelKey: requested
-    };
+    throw new ApiError(400, "MODEL_NOT_CONFIGURED", "当前模型尚未完成平台映射，暂不能用于生成", {
+      fieldErrors: { model: "请选择已上线的平台模型" },
+      action: "fix_form"
+    });
   }
   if (capability.status !== "online") {
     throw new ApiError(400, "MODEL_OFFLINE", "模型未上线，暂不能用于生成", {
@@ -109,16 +144,76 @@ function inferAcceptedAssetTypes(tool: any, fields: string[]) {
   return ["image"];
 }
 
+function labelForField(field: "style" | "ratio" | "resolution" | "duration" | "model") {
+  if (field === "ratio") return "画面比例";
+  if (field === "resolution") return "分辨率";
+  if (field === "duration") return "视频时长";
+  if (field === "model") return "模型";
+  return "风格";
+}
+
+function allowedResolutionsForRatio(tool: any, ratio: string) {
+  const options = toolOptions(tool);
+  const maps = [options.ratioResolutionMap, options.ratioResolutions];
+  for (const candidate of maps) {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
+    const list = (candidate as Record<string, unknown>)[ratio];
+    if (Array.isArray(list)) {
+      return list.map((item) => normalizeResolution(item)).filter(Boolean);
+    }
+  }
+  return undefined;
+}
+
+function validateResolutionMatchesRatio(input: {
+  fieldErrors: Record<string, string>;
+  tool: any;
+  ratio?: unknown;
+  resolution?: unknown;
+}) {
+  const ratio = String(input.ratio || "").trim();
+  const resolution = normalizeResolution(input.resolution);
+  if (!ratio || !resolution) return;
+
+  const mapped = allowedResolutionsForRatio(input.tool, ratio);
+  if (mapped && mapped.length) {
+    if (!mapped.includes(resolution)) {
+      input.fieldErrors.resolution = `${resolution} 不适用于 ${ratio}，请选择该比例允许的分辨率`;
+    }
+    return;
+  }
+
+  const expected = parseRatio(ratio);
+  const actual = parseResolutionRatio(resolution);
+  if (!expected || !actual) return;
+  if (Math.abs(expected - actual) / expected > 0.04) {
+    input.fieldErrors.resolution = `${resolution} 与 ${ratio} 不匹配，请选择同一画面比例下的分辨率`;
+  }
+}
+
 function validateOptionParam(input: {
   fieldErrors: Record<string, string>;
   validatedParams: Record<string, unknown>;
   rawParams: Record<string, unknown>;
   tool: any;
-  field: "style" | "ratio" | "duration" | "model";
-  optionKey: "styles" | "ratios" | "durations" | "models";
+  field: "style" | "ratio" | "resolution" | "duration" | "model";
+  optionKey: "styles" | "ratios" | "resolutions" | "durations" | "models";
 }) {
-  const value = String(input.rawParams[input.field] || "").trim();
-  const allowed = optionList(input.tool, input.optionKey);
+  const rawValue = input.field === "resolution"
+    ? input.rawParams.resolution || input.rawParams.size
+    : input.rawParams[input.field];
+  const value = input.field === "resolution"
+    ? normalizeResolution(rawValue)
+    : String(rawValue || "").trim();
+  const allowed = normalizedOptionList(input.tool, input.optionKey);
+  if (!value) {
+    input.fieldErrors[input.field] = `请选择${labelForField(input.field)}`;
+    return;
+  }
+  if (!allowed.includes(value)) {
+    input.fieldErrors[input.field] = `${value} 不在当前工具允许选项内`;
+    return;
+  }
   if (!value) {
     input.fieldErrors[input.field] = `请选择${input.field === "ratio" ? "画面比例" : input.field === "duration" ? "视频时长" : input.field === "model" ? "模型" : "风格"}`;
     return;
@@ -128,6 +223,9 @@ function validateOptionParam(input: {
     return;
   }
   input.validatedParams[input.field] = value;
+  if (input.field === "resolution") {
+    input.validatedParams.size = value;
+  }
 }
 
 async function validateGenerationInput(options: {
@@ -145,12 +243,21 @@ async function validateGenerationInput(options: {
   for (const [field, optionKey] of [
     ["style", "styles"],
     ["ratio", "ratios"],
+    ["resolution", "resolutions"],
     ["duration", "durations"],
     ["model", "models"]
   ] as const) {
     if (fields.includes(field)) {
       validateOptionParam({ fieldErrors, validatedParams, rawParams, tool: options.tool, field, optionKey });
     }
+  }
+  if (fields.includes("ratio") && fields.includes("resolution")) {
+    validateResolutionMatchesRatio({
+      fieldErrors,
+      tool: options.tool,
+      ratio: validatedParams.ratio,
+      resolution: validatedParams.resolution
+    });
   }
 
   const requiresUpload = fields.includes("upload") || fields.includes("multiUpload");

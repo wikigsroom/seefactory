@@ -63,8 +63,17 @@ export const initialTools = [
     description: "通用文生图，适合灵感草图、视觉概念和社媒配图。",
     icon: "image",
     cost: 14,
-    fields: ["prompt", "style", "ratio"],
-    options: { ratios: ["1:1", "3:4", "9:16", "16:9"] },
+    fields: ["prompt", "style", "ratio", "resolution"],
+    options: {
+      ratios: ["1:1", "3:4", "9:16", "16:9"],
+      resolutions: ["1024x1024", "1024x1365", "1024x1792", "1792x1024"],
+      ratioResolutionMap: {
+        "1:1": ["1024x1024"],
+        "3:4": ["1024x1365"],
+        "9:16": ["1024x1792"],
+        "16:9": ["1792x1024"]
+      }
+    },
     featured: true,
     sort: 100
   },
