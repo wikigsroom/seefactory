@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const root = resolve(import.meta.dirname, "..");
+
+function source(path: string) {
+  return readFileSync(resolve(root, path), "utf8");
+}
+
+function assertIncludes(haystack: string, needle: string, label: string) {
+  assert.ok(haystack.includes(needle), `${label} must include ${needle}`);
+}
+
+const newApiProvider = source("src/providers/newapi.provider.ts");
+const generationService = source("src/services/generation.service.ts");
+const providerService = source("src/services/provider.service.ts");
+const generationWorker = source("src/workers/generation.worker.ts");
+const catalog = source("src/config/generationToolCatalog.ts");
+
+assertIncludes(newApiProvider, 'generationMode?: "sync_result" | "async_polling"', "NewAPI provider mode contract");
+assertIncludes(newApiProvider, '"/v1/video/generations"', "NewAPI video create/poll endpoints");
+assertIncludes(newApiProvider, "pending: true", "NewAPI async pending result");
+assertIncludes(newApiProvider, "pollNewApiGenerationJob", "NewAPI async polling function");
+assertIncludes(newApiProvider, "video_url", "video result url extraction");
+
+assertIncludes(providerService, "generationRuntimeDefaults", "platform model runtime defaults");
+assertIncludes(providerService, 'generationMode: "async_polling"', "video model async runtime default");
+assertIncludes(providerService, "pollGenerationProviderJob", "provider job polling bridge");
+
+assertIncludes(generationService, "ProviderJobModel", "generation service provider job persistence");
+assertIncludes(generationService, "attachPendingProviderJob", "pending provider job attachment");
+assertIncludes(generationService, "completeProcessingTask", "shared completion lifecycle");
+assertIncludes(generationService, "pollPendingGenerationProviderJobs", "provider job poller");
+assertIncludes(generationService, "{ providerJobId: { $exists: false } }", "async tasks excluded from stale requeue");
+
+assertIncludes(generationWorker, "pollPendingGenerationProviderJobs", "generation worker provider job polling");
+assertIncludes(catalog, 'generationMode: "async_polling"', "catalog video model runtime schema");
+assertIncludes(catalog, 'generationMode: "sync_result"', "catalog image model runtime schema");
+
+console.log(JSON.stringify({
+  checked: [
+    "NewAPI sync/async mode contract",
+    "video async create and poll endpoints",
+    "ProviderJob persistence and polling",
+    "worker polling loop",
+    "model catalog runtime schema"
+  ]
+}, null, 2));

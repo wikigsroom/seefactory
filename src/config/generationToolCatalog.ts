@@ -114,11 +114,33 @@ export function resolutionSpecForTool(item: Pick<GenerationToolCatalogItem, "mod
 export function buildModelCapabilitySchema(item: GenerationToolCatalogItem, existingSchema: Record<string, unknown> = {}) {
   const resolutionSpec = resolutionSpecForTool(item);
   const nodeType = item.mode === "image" ? "text_to_image" : item.mode;
+  const isVideo = item.mode !== "image";
+  const runtime = isVideo
+    ? {
+      generationMode: "async_polling",
+      createEndpoint: "/v1/video/generations",
+      pollEndpoint: "/v1/video/generations/{{task_id}}",
+      taskIdPath: "task_id",
+      statusPath: "status",
+      resultUrlPath: "url",
+      pendingStatuses: ["queued", "pending", "processing", "running", "in_progress", "created"],
+      successStatuses: ["success", "succeeded", "completed", "complete", "done"],
+      failedStatuses: ["failed", "failure", "error", "cancelled", "canceled", "expired"]
+    }
+    : {
+      generationMode: "sync_result",
+      endpoint: "/v1/images/generations",
+      responseUrlPath: "data.0.url"
+    };
   return {
     ...existingSchema,
     protocol: existingSchema.protocol || "QuantumNous/new-api-compatible",
     nodeType,
     upstreamModelName: item.modelKey.replace(/^newapi\./, ""),
+    newApi: {
+      ...runtime,
+      ...(existingSchema.newApi && typeof existingSchema.newApi === "object" ? existingSchema.newApi : {})
+    },
     supportedRatios: resolutionSpec.supportedRatios,
     supportedResolutions: resolutionSpec.supportedResolutions,
     ratioResolutionMap: resolutionSpec.ratioResolutionMap,

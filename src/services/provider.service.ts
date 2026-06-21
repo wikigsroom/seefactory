@@ -6,7 +6,12 @@ import {
   ProviderModelRawModel
 } from "../models/index.js";
 import { env } from "../config/env.js";
-import { runNewApiGenerationWithProvider, type NewApiAttemptResult, type NewApiGenerationInput } from "../providers/newapi.provider.js";
+import {
+  pollNewApiGenerationJob,
+  runNewApiGenerationWithProvider,
+  type NewApiAttemptResult,
+  type NewApiGenerationInput
+} from "../providers/newapi.provider.js";
 import { ApiError, assertFound } from "../utils/apiError.js";
 
 const ENCRYPTION_PREFIX = "enc:v1:";
@@ -97,6 +102,49 @@ function nodeDefaults(nodeType: string) {
     return { capabilityKey: "video.image.animate", modality: "video", inputModalities: ["image", "text"], outputModalities: ["video"] };
   }
   return { capabilityKey: "image.generate", modality: "image", inputModalities: ["text"], outputModalities: ["image"] };
+}
+
+function generationRuntimeDefaults(capability: any) {
+  const schema = safeJson(capability.schema);
+  const nodeType = String(capability.nodeType || schema.nodeType || "");
+  const modality = String(capability.modality || "");
+  const capabilityKey = String(capability.capabilityKey || schema.capabilityKey || "");
+  const isVideo = modality === "video" || nodeType.includes("video") || capabilityKey.includes("video");
+  if (!isVideo) {
+    return {
+      generationMode: "sync_result",
+      endpoint: "/v1/images/generations",
+      responseUrlPath: "data.0.url"
+    };
+  }
+  return {
+    generationMode: "async_polling",
+    createEndpoint: "/v1/video/generations",
+    pollEndpoint: "/v1/video/generations/{{task_id}}",
+    taskIdPath: "task_id",
+    statusPath: "status",
+    resultUrlPath: "url",
+    pendingStatuses: ["queued", "pending", "processing", "running", "in_progress", "created"],
+    successStatuses: ["success", "succeeded", "completed", "complete", "done"],
+    failedStatuses: ["failed", "failure", "error", "cancelled", "canceled", "expired"]
+  };
+}
+
+function newApiRuntimeConfig(provider: any, capability: any) {
+  const settings = safeJson(provider.settings);
+  const schema = safeJson(capability.schema);
+  const schemaRuntime = safeJson(schema.newApi || schema.runtime || schema.providerRuntime);
+  return {
+    ...generationRuntimeDefaults(capability),
+    ...settings,
+    ...schemaRuntime,
+    apiKey: decryptProviderApiKey(provider.apiKeyEncrypted) || settings.apiKey,
+    baseUrl: provider.endpointBaseUrl,
+    model: capability.upstreamModelName || capability.modelKey,
+    nodeType: capability.nodeType || schema.nodeType,
+    modality: capability.modality,
+    capabilityKey: capability.capabilityKey
+  };
 }
 
 function numericOption(options: Record<string, unknown>, preferredKey: string, fallbackKey: string, fallback: number) {
@@ -310,18 +358,12 @@ export async function runGenerationWithModel(input: NewApiGenerationInput & { mo
     await ProviderModel.findOne({ providerKey, status: "enabled", deletedAt: null }).lean(),
     "模型供应方不可用"
   ) as any;
-  const settings = safeJson(provider.settings);
   const legacyProvider = {
     _id: provider._id,
     key: provider.providerKey,
     name: provider.name,
     maxAttempts: 1,
-    configEncrypted: {
-      ...settings,
-      apiKey: decryptProviderApiKey(provider.apiKeyEncrypted) || settings.apiKey,
-      baseUrl: provider.endpointBaseUrl,
-      model: capability.upstreamModelName || capability.modelKey
-    }
+    configEncrypted: newApiRuntimeConfig(provider, capability)
   };
   return runNewApiGenerationWithProvider({
     ...input,
@@ -342,4 +384,30 @@ export async function refreshProviderJob(providerJobId: string) {
   job.lastPolledAt = new Date();
   await job.save();
   return job;
+}
+
+export async function pollGenerationProviderJob(job: any): Promise<NewApiAttemptResult> {
+  const providerKey = String(job.providerKey || "").trim();
+  const provider = assertFound(
+    await ProviderModel.findOne({ providerKey, status: "enabled", deletedAt: null }).lean(),
+    "Provider is not available"
+  ) as any;
+  const capability = await ModelCapabilityModel.findOne({
+    modelKey: job.modelKey,
+    deletedAt: null
+  }).lean() as any;
+  const legacyProvider = {
+    _id: provider._id,
+    key: provider.providerKey,
+    name: provider.name,
+    maxAttempts: 1,
+    configEncrypted: newApiRuntimeConfig(provider, capability || {
+      modelKey: job.modelKey,
+      upstreamModelName: job.upstreamModelName,
+      modality: "video",
+      nodeType: "text_to_video",
+      capabilityKey: "video.generate"
+    })
+  };
+  return pollNewApiGenerationJob(legacyProvider, job);
 }

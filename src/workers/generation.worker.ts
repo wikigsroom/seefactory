@@ -1,6 +1,7 @@
 import { env } from "../config/env.js";
 import {
   claimNextGenerationTask,
+  pollPendingGenerationProviderJobs,
   processGenerationTask,
   requeueStaleGenerationTasks
 } from "../services/generation.service.js";
@@ -19,6 +20,7 @@ export function startGenerationWorker(): StopWorker {
     running = true;
     try {
       await requeueStaleGenerationTasks(timeoutMs);
+      await pollPendingGenerationProviderJobs(batchSize * 2, intervalMs);
       const tasks = [];
       for (let index = 0; index < batchSize; index += 1) {
         const task = await claimNextGenerationTask();

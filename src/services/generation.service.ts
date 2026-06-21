@@ -5,13 +5,14 @@ import {
   AssetModel,
   GenerationTaskModel,
   ModelCapabilityModel,
+  ProviderJobModel,
   ToolModel,
   UserModel,
   WorkModel,
   type User
 } from "../models/index.js";
 import { runNewApiGeneration } from "../providers/newapi.provider.js";
-import { runGenerationWithModel } from "./provider.service.js";
+import { pollGenerationProviderJob, runGenerationWithModel } from "./provider.service.js";
 import { ApiError, assertFound } from "../utils/apiError.js";
 import { assertAppFeatureEnabled } from "./app-config.service.js";
 import { adjustCredits } from "./credit.service.js";
@@ -583,7 +584,11 @@ export async function requeueStaleGenerationTasks(timeoutMs: number) {
     {
       status: "processing",
       processingStartedAt: { $lt: before },
-      deletedAt: null
+      deletedAt: null,
+      $or: [
+        { providerJobId: { $exists: false } },
+        { providerJobId: null }
+      ]
     },
     {
       $set: { status: "queued" },
@@ -662,6 +667,18 @@ async function failProcessingTask(task: any, input: {
   if (!failedTask) {
     return assertFound(await GenerationTaskModel.findById(task._id), "生成任务不存在");
   }
+  if (failedTask.providerJobId) {
+    await ProviderJobModel.updateOne(
+      { _id: failedTask.providerJobId },
+      {
+        $set: {
+          status: "failed",
+          errorMessage: failedTask.failureReason,
+          finishedAt: new Date()
+        }
+      }
+    );
+  }
   await WorkModel.updateOne(
     { generationTaskId: task._id },
     {
@@ -674,6 +691,230 @@ async function failProcessingTask(task: any, input: {
 }
 
 class TaskNoLongerProcessingError extends Error {}
+
+async function createProviderJobRecord(task: any, result: any, status: "processing" | "succeeded" | "failed", session?: ClientSession) {
+  const rows = await ProviderJobModel.create([{
+    userId: task.userId,
+    providerKey: result.providerKey || task.providerKey || "newapi",
+    modelKey: task.modelKey || result.model || task.upstreamModelName || "newapi",
+    upstreamModelName: result.model || task.upstreamModelName,
+    upstreamJobId: result.upstreamJobId || result.requestId,
+    localRefType: "generation_task",
+    localRefId: task._id,
+    mode: result.providerMode === "async" ? "polling" : "sync",
+    status,
+    pollingUrl: result.pollingUrl,
+    requestPayload: result.requestPayload || {},
+    responsePayload: result.responsePayload || {},
+    errorMessage: result.error,
+    lastPolledAt: result.providerMode === "async" ? new Date() : undefined,
+    finishedAt: status === "processing" ? undefined : new Date()
+  }], writeOptions(session));
+  return rows[0];
+}
+
+async function attachPendingProviderJob(task: any, result: any) {
+  let updatedTask: any = null;
+  await withOptionalTransaction(async (session) => {
+    const job = await createProviderJobRecord(task, result, "processing", session);
+    updatedTask = await GenerationTaskModel.findOneAndUpdate(
+      { _id: task._id, status: "processing" },
+      {
+        $set: {
+          providerJobId: job._id,
+          providerMode: "async",
+          providerAttempts: result.attempt,
+          providerKey: result.providerKey || task.providerKey,
+          newApiModel: result.model,
+          providerRequestId: result.requestId || result.upstreamJobId,
+          lastAttemptAt: new Date()
+        },
+        $unset: { processingStartedAt: 1, failureReason: 1 }
+      },
+      session ? { new: true, session } : { new: true }
+    );
+    if (!updatedTask) {
+      throw new TaskNoLongerProcessingError();
+    }
+    await WorkModel.updateOne(
+      { generationTaskId: task._id },
+      {
+        $set: {
+          status: "processing",
+          modelKey: task.modelKey,
+          capabilityKey: task.capabilityKey,
+          providerKey: result.providerKey || task.providerKey
+        },
+        $unset: { failureReason: 1 }
+      },
+      writeOptions(session)
+    );
+  });
+  return updatedTask || assertFound(await GenerationTaskModel.findById(task._id), "Generation task not found");
+}
+
+async function completeProcessingTask(task: any, result: any) {
+  let finishedTask: any = null;
+  await withOptionalTransaction(async (session) => {
+    let resultAssetIds: Types.ObjectId[] = [];
+    if (result.resultFiles?.length) {
+      const resultAssets = await AssetModel.create(result.resultFiles.map((file: any) => ({
+        userId: task.userId,
+        type: file.type,
+        url: file.url,
+        ossKey: file.ossKey,
+        mimeType: file.mimeType,
+        size: file.size
+      })), writeOptions(session));
+      resultAssetIds = resultAssets.map((asset) => asset._id);
+    }
+
+    let providerJobId = task.providerJobId;
+    if (providerJobId) {
+      await ProviderJobModel.updateOne(
+        { _id: providerJobId },
+        {
+          $set: {
+            status: "succeeded",
+            responsePayload: result.responsePayload || {},
+            finishedAt: new Date()
+          },
+          $unset: { errorMessage: 1 }
+        },
+        writeOptions(session)
+      );
+    } else {
+      const job = await createProviderJobRecord(task, result, "succeeded", session);
+      providerJobId = job._id;
+    }
+
+    finishedTask = await GenerationTaskModel.findOneAndUpdate(
+      { _id: task._id, status: "processing" },
+      {
+        $set: {
+          status: "success",
+          providerJobId,
+          providerAttempts: result.attempt,
+          modelKey: task.modelKey,
+          capabilityKey: task.capabilityKey,
+          providerKey: result.providerKey || task.providerKey,
+          upstreamModelName: task.upstreamModelName,
+          providerMode: result.providerMode === "async" ? "async" : "sync",
+          newApiModel: result.model,
+          providerRequestId: result.requestId || result.upstreamJobId,
+          resultAssetIds,
+          resultUrls: result.resultUrls || [],
+          coverUrl: result.coverUrl,
+          finishedAt: new Date()
+        },
+        $unset: { processingStartedAt: 1, failureReason: 1 }
+      },
+      session ? { new: true, session } : { new: true }
+    );
+    if (!finishedTask) {
+      throw new TaskNoLongerProcessingError();
+    }
+
+    await WorkModel.updateOne(
+      { generationTaskId: task._id },
+      {
+        $set: {
+          status: "success",
+          modelKey: task.modelKey,
+          capabilityKey: task.capabilityKey,
+          providerKey: result.providerKey || task.providerKey,
+          resultAssetIds,
+          resultUrls: finishedTask.resultUrls,
+          coverUrl: finishedTask.coverUrl
+        },
+        $unset: { failureReason: 1 }
+      },
+      writeOptions(session)
+    );
+  });
+  return finishedTask || assertFound(await GenerationTaskModel.findById(task._id), "Generation task not found");
+}
+
+export async function pollPendingGenerationProviderJobs(limit = 10, minAgeMs = 5000) {
+  const before = new Date(Date.now() - minAgeMs);
+  const jobs = await ProviderJobModel.find({
+    localRefType: "generation_task",
+    status: { $in: ["queued", "processing"] },
+    deletedAt: null,
+    $or: [
+      { lastPolledAt: { $exists: false } },
+      { lastPolledAt: null },
+      { lastPolledAt: { $lt: before } }
+    ]
+  })
+    .sort({ updatedAt: 1 })
+    .limit(limit);
+
+  const results = [];
+  for (const job of jobs) {
+    const task: any = await GenerationTaskModel.findOne({
+      _id: job.localRefId,
+      status: "processing",
+      deletedAt: null
+    });
+    if (!task) {
+      job.status = "cancelled";
+      job.errorMessage = "Local generation task is no longer processing";
+      job.finishedAt = new Date();
+      await job.save();
+      results.push(job);
+      continue;
+    }
+
+    job.status = "processing";
+    job.lastPolledAt = new Date();
+    await job.save();
+
+    let result;
+    try {
+      result = await pollGenerationProviderJob(job);
+    } catch (error) {
+      result = {
+        ok: false,
+        pending: true,
+        providerMode: "async",
+        providerKey: job.providerKey,
+        model: job.upstreamModelName || job.modelKey,
+        attempt: 1,
+        upstreamJobId: job.upstreamJobId,
+        error: error instanceof Error ? error.message : "ProviderJob poll failed"
+      };
+    }
+
+    if (result.pending) {
+      job.responsePayload = result.responsePayload || job.responsePayload || {};
+      job.errorMessage = result.error;
+      await job.save();
+      results.push(job);
+      continue;
+    }
+
+    if (result.ok) {
+      results.push(await completeProcessingTask(task, result));
+      continue;
+    }
+
+    job.status = "failed";
+    job.responsePayload = result.responsePayload || job.responsePayload || {};
+    job.errorMessage = result.error || "ProviderJob failed";
+    job.finishedAt = new Date();
+    await job.save();
+    results.push(await failProcessingTask(task, {
+      failureReason: result.error || "ProviderJob failed",
+      rollbackReason: "generation_provider_job_failed",
+      providerAttempts: task.providerAttempts || result.attempt,
+      providerKey: result.providerKey || job.providerKey,
+      newApiModel: result.model || job.upstreamModelName,
+      providerRequestId: result.requestId || result.upstreamJobId || job.upstreamJobId
+    }));
+  }
+  return results;
+}
 
 export async function processGenerationTask(taskId: Types.ObjectId, options: { alreadyClaimed?: boolean } = {}) {
   const task = options.alreadyClaimed
@@ -738,6 +979,42 @@ export async function processGenerationTask(taskId: Types.ObjectId, options: { a
       failureReason: error instanceof Error ? error.message : "生成服务异常",
       rollbackReason: "generation_exception"
     });
+  }
+
+  if (result.pending) {
+    try {
+      return await attachPendingProviderJob(task, result);
+    } catch (error) {
+      if (error instanceof TaskNoLongerProcessingError) {
+        return assertFound(await GenerationTaskModel.findById(task._id), "Generation task not found");
+      }
+      return failProcessingTask(task, {
+        failureReason: error instanceof Error ? error.message : "ProviderJob create failed",
+        rollbackReason: "generation_provider_job_create_failed",
+        providerAttempts: result.attempt,
+        providerKey: result.providerKey,
+        newApiModel: result.model,
+        providerRequestId: result.requestId || result.upstreamJobId
+      });
+    }
+  }
+
+  if (result.ok) {
+    try {
+      return await completeProcessingTask(task, result);
+    } catch (error) {
+      if (error instanceof TaskNoLongerProcessingError) {
+        return assertFound(await GenerationTaskModel.findById(task._id), "Generation task not found");
+      }
+      return failProcessingTask(task, {
+        failureReason: error instanceof Error ? `generation result persist failed: ${error.message}` : "generation result persist failed",
+        rollbackReason: "generation_result_asset_create_failed",
+        providerAttempts: result.attempt,
+        providerKey: result.providerKey,
+        newApiModel: result.model,
+        providerRequestId: result.requestId || result.upstreamJobId
+      });
+    }
   }
 
   if (result.ok) {

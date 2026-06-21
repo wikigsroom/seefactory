@@ -18,10 +18,17 @@ export type NewApiGenerationInput = {
 
 export type NewApiAttemptResult = {
   ok: boolean;
+  pending?: boolean;
+  providerMode?: "sync" | "async";
   providerKey?: string;
   requestId?: string;
   model?: string;
   attempt: number;
+  upstreamJobId?: string;
+  pollingUrl?: string;
+  requestPayload?: unknown;
+  responsePayload?: unknown;
+  upstreamStatus?: string;
   resultUrls?: string[];
   resultFiles?: Array<{
     url: string;
@@ -46,6 +53,18 @@ type ProviderConfig = {
   timeoutMs?: number;
   requestTemplate?: Record<string, unknown>;
   responseUrlPath?: string;
+  resultUrlPath?: string;
+  createEndpoint?: string;
+  pollEndpoint?: string;
+  generationMode?: "sync_result" | "async_polling";
+  taskIdPath?: string;
+  statusPath?: string;
+  pendingStatuses?: string[];
+  successStatuses?: string[];
+  failedStatuses?: string[];
+  nodeType?: string;
+  modality?: string;
+  capabilityKey?: string;
   headers?: Record<string, string>;
 };
 
@@ -123,6 +142,60 @@ function safeOrigin(url: string) {
   }
 }
 
+function stringList(value: unknown, fallback: string[]) {
+  if (!Array.isArray(value)) return fallback;
+  const list = value.map((item) => String(item).trim()).filter(Boolean);
+  return list.length ? list : fallback;
+}
+
+function isVideoConfig(config: ProviderConfig) {
+  return (
+    config.modality === "video" ||
+    String(config.nodeType || "").includes("video") ||
+    String(config.capabilityKey || "").includes("video")
+  );
+}
+
+function resolveGenerationMode(config: ProviderConfig) {
+  if (config.generationMode === "async_polling" || config.generationMode === "sync_result") {
+    return config.generationMode;
+  }
+  return isVideoConfig(config) ? "async_polling" : "sync_result";
+}
+
+function resolveCreateEndpoint(config: ProviderConfig) {
+  return config.createEndpoint || config.endpoint || (
+    resolveGenerationMode(config) === "async_polling" ? "/v1/video/generations" : "/v1/images/generations"
+  );
+}
+
+function resolvePollEndpoint(config: ProviderConfig) {
+  return config.pollEndpoint || "/v1/video/generations/{{task_id}}";
+}
+
+function normalizeStatus(value: unknown) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function pendingStatuses(config: ProviderConfig) {
+  return stringList(config.pendingStatuses, ["queued", "pending", "processing", "running", "in_progress", "created"]);
+}
+
+function successStatuses(config: ProviderConfig) {
+  return stringList(config.successStatuses, ["success", "succeeded", "completed", "complete", "done"]);
+}
+
+function failedStatuses(config: ProviderConfig) {
+  return stringList(config.failedStatuses, ["failed", "failure", "error", "cancelled", "canceled", "expired"]);
+}
+
+function secondsFromDuration(value: unknown) {
+  const match = String(value || "").match(/\d+(?:\.\d+)?/);
+  if (!match) return undefined;
+  const seconds = Number(match[0]);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
+}
+
 function ratioToImageSize(ratio?: unknown) {
   const text = String(ratio || "");
   if (text === "9:16") return "1024x1792";
@@ -176,6 +249,7 @@ function replaceTemplate(value: unknown, context: Record<string, unknown>): unkn
 function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, model: string) {
   const inputAssetUrls = (input.inputAssets || []).map((asset) => asset.url).filter(Boolean);
   const imageSize = resolveImageSize(input.params);
+  const duration = secondsFromDuration(input.params.duration);
   const context = {
     ...input.params,
     taskId: input.taskId,
@@ -187,10 +261,30 @@ function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, 
     size: imageSize.size,
     width: imageSize.width,
     height: imageSize.height,
+    duration,
+    inputImageUrl: inputAssetUrls[0],
     inputAssetUrls
   };
   if (config.requestTemplate) {
     return replaceTemplate(config.requestTemplate, context);
+  }
+  if (resolveGenerationMode(config) === "async_polling") {
+    return {
+      model,
+      prompt: input.prompt,
+      n: input.resultCount,
+      response_format: "url",
+      width: imageSize.width,
+      height: imageSize.height,
+      ...(duration ? { duration } : {}),
+      ...(inputAssetUrls[0] ? { image: inputAssetUrls[0], image_url: inputAssetUrls[0] } : {}),
+      metadata: {
+        toolKey: input.toolKey,
+        style: input.params.style,
+        ratio: input.params.ratio,
+        resolution: imageSize.size
+      }
+    };
   }
   return {
     model,
@@ -223,7 +317,17 @@ function findFirstUrl(value: unknown): string | undefined {
   }
   if (typeof value === "object") {
     const object = value as Record<string, unknown>;
-    for (const key of ["url", "image_url", "output_url", "coverUrl", "cover_url"]) {
+    for (const key of [
+      "url",
+      "image_url",
+      "video_url",
+      "output_url",
+      "result_url",
+      "download_url",
+      "file_url",
+      "coverUrl",
+      "cover_url"
+    ]) {
       const found = findFirstUrl(object[key]);
       if (found) return found;
     }
@@ -253,6 +357,44 @@ function findFirstBase64(value: unknown): string | undefined {
     }
   }
   return undefined;
+}
+
+function firstString(...values: unknown[]) {
+  for (const value of values) {
+    const text = String(value || "").trim();
+    if (text) return text;
+  }
+  return "";
+}
+
+function extractTaskId(json: any, config: ProviderConfig) {
+  return firstString(
+    valueAtPath(json, config.taskIdPath),
+    json?.task_id,
+    json?.taskId,
+    json?.id,
+    json?.data?.task_id,
+    json?.data?.taskId,
+    json?.data?.id,
+    json?.result?.task_id,
+    json?.result?.id
+  );
+}
+
+function extractStatus(json: any, config: ProviderConfig) {
+  return normalizeStatus(firstString(
+    valueAtPath(json, config.statusPath),
+    json?.status,
+    json?.state,
+    json?.data?.status,
+    json?.data?.state,
+    json?.result?.status,
+    json?.result?.state
+  ));
+}
+
+function renderEndpointTemplate(template: string, values: Record<string, unknown>) {
+  return String(replaceTemplate(template, values));
 }
 
 function extFromContentType(contentType: string) {
@@ -290,6 +432,28 @@ function decodeGeneratedBase64(base64: string): GeneratedPayload {
   };
 }
 
+async function buildUploadedResult(input: {
+  taskId: string;
+  resultUrl?: string;
+  base64?: string;
+}) {
+  if (!input.resultUrl && !input.base64) return undefined;
+  const generated = input.resultUrl ? await fetchGeneratedUrl(input.resultUrl) : decodeGeneratedBase64(input.base64!);
+  const ossKey = createGenerationObjectKey(input.taskId, 0, extFromContentType(generated.contentType));
+  const uploaded = await putObjectToOss(ossKey, generated.bytes, generated.contentType);
+  return {
+    resultUrls: [uploaded.publicUrl],
+    resultFiles: [{
+      url: uploaded.publicUrl,
+      ossKey: uploaded.ossKey,
+      mimeType: generated.contentType,
+      size: generated.bytes.byteLength,
+      type: assetTypeFromContentType(generated.contentType)
+    }],
+    coverUrl: uploaded.publicUrl
+  };
+}
+
 async function callProvider(input: NewApiGenerationInput, provider: any, attempt: number): Promise<NewApiAttemptResult> {
   const config = asConfig(provider);
   const apiKey = config.apiKey || env.NEWAPI_API_KEY || env.NEWAPI_KEYS?.split(",").find(Boolean);
@@ -305,10 +469,12 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
 
   const model = resolveModel(config, input.params);
   const body = buildRequestBody(input, config, model);
+  const generationMode = resolveGenerationMode(config);
+  const endpoint = resolveCreateEndpoint(config);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), config.timeoutMs || 120000);
   try {
-    const response = await fetch(joinUrl(baseUrl, config.endpoint), {
+    const response = await fetch(joinUrl(baseUrl, endpoint), {
       method: config.method || "POST",
       headers: {
         "content-type": "application/json",
@@ -344,9 +510,77 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
       };
     }
 
-    const configuredUrl = valueAtPath(json, config.responseUrlPath);
+    const configuredUrl = valueAtPath(json, config.responseUrlPath || config.resultUrlPath);
     const resultUrl = findFirstUrl(configuredUrl) || findFirstUrl(json);
     const base64 = findFirstBase64(configuredUrl) || findFirstBase64(json);
+    if (generationMode === "async_polling") {
+      const upstreamJobId = extractTaskId(json, config);
+      const upstreamStatus = extractStatus(json, config);
+      const uploaded = await buildUploadedResult({ taskId: input.taskId, resultUrl, base64 });
+      if (uploaded) {
+        return {
+          ok: true,
+          providerMode: "async",
+          providerKey: provider.key,
+          requestId: requestId || upstreamJobId,
+          model,
+          attempt,
+          upstreamJobId,
+          upstreamStatus,
+          requestPayload: body,
+          responsePayload: json,
+          ...uploaded
+        };
+      }
+      if (!upstreamJobId) {
+        return {
+          ok: false,
+          providerMode: "async",
+          providerKey: provider.key,
+          requestId,
+          model,
+          attempt,
+          requestPayload: body,
+          responsePayload: json,
+          upstreamStatus,
+          error: "NewAPI async response missing task_id"
+        };
+      }
+      if (failedStatuses(config).includes(upstreamStatus)) {
+        return {
+          ok: false,
+          providerMode: "async",
+          providerKey: provider.key,
+          requestId: requestId || upstreamJobId,
+          model,
+          attempt,
+          upstreamJobId,
+          upstreamStatus,
+          requestPayload: body,
+          responsePayload: json,
+          error: json?.error?.message || json?.message || `NewAPI async task failed: ${upstreamStatus}`
+        };
+      }
+      const pollingEndpoint = renderEndpointTemplate(resolvePollEndpoint(config), {
+        task_id: upstreamJobId,
+        taskId: upstreamJobId,
+        id: upstreamJobId
+      });
+      return {
+        ok: false,
+        pending: true,
+        providerMode: "async",
+        providerKey: provider.key,
+        requestId: requestId || upstreamJobId,
+        model,
+        attempt,
+        upstreamJobId,
+        upstreamStatus,
+        pollingUrl: joinUrl(baseUrl, pollingEndpoint),
+        requestPayload: body,
+        responsePayload: json
+      };
+    }
     if (!resultUrl && !base64) {
       return {
         ok: false,
@@ -357,24 +591,17 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
         error: "NewAPI 响应中未找到生成结果"
       };
     }
-    const generated = resultUrl ? await fetchGeneratedUrl(resultUrl) : decodeGeneratedBase64(base64!);
-    const ossKey = createGenerationObjectKey(input.taskId, 0, extFromContentType(generated.contentType));
-    const uploaded = await putObjectToOss(ossKey, generated.bytes, generated.contentType);
+    const uploaded = await buildUploadedResult({ taskId: input.taskId, resultUrl, base64 });
     return {
       ok: true,
+      providerMode: "sync",
       providerKey: provider.key,
       requestId,
       model,
       attempt,
-      resultUrls: [uploaded.publicUrl],
-      resultFiles: [{
-        url: uploaded.publicUrl,
-        ossKey: uploaded.ossKey,
-        mimeType: generated.contentType,
-        size: generated.bytes.byteLength,
-        type: assetTypeFromContentType(generated.contentType)
-      }],
-      coverUrl: uploaded.publicUrl
+      requestPayload: body,
+      responsePayload: json,
+      ...(uploaded!)
     };
   } catch (error) {
     return {
@@ -419,7 +646,7 @@ export async function testNewApiProviderConfig(
     providerName: provider.name,
     model,
     method,
-    endpoint: config.endpoint || "/v1/images/generations",
+    endpoint: resolveCreateEndpoint(config),
     baseUrlOrigin: baseUrl ? safeOrigin(baseUrl) : undefined,
     timeoutMs,
     hasApiKey: Boolean(apiKey),
@@ -476,6 +703,158 @@ export async function runNewApiGenerationWithProvider(
   provider: any
 ): Promise<NewApiAttemptResult> {
   return callProvider(input, provider, 1);
+}
+
+export async function pollNewApiGenerationJob(provider: any, job: any): Promise<NewApiAttemptResult> {
+  const config = asConfig(provider);
+  const apiKey = config.apiKey || env.NEWAPI_API_KEY || env.NEWAPI_KEYS?.split(",").find(Boolean);
+  const baseUrl = config.baseUrl || env.NEWAPI_BASE_URL;
+  const upstreamJobId = String(job.upstreamJobId || "").trim();
+  const taskId = String(job.localRefId || "");
+  const model = String(job.upstreamModelName || job.modelKey || config.model || "");
+  if (!apiKey || !baseUrl) {
+    return {
+      ok: false,
+      providerKey: provider.key,
+      model,
+      attempt: 1,
+      upstreamJobId,
+      error: "NewAPI provider missing apiKey or baseUrl"
+    };
+  }
+  if (!upstreamJobId) {
+    return {
+      ok: false,
+      providerKey: provider.key,
+      model,
+      attempt: 1,
+      error: "ProviderJob missing upstreamJobId"
+    };
+  }
+
+  const pollEndpoint = renderEndpointTemplate(resolvePollEndpoint(config), {
+    task_id: upstreamJobId,
+    taskId: upstreamJobId,
+    id: upstreamJobId
+  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), Math.min(config.timeoutMs || 120000, 30000));
+  try {
+    const response = await fetch(joinUrl(baseUrl, pollEndpoint), {
+      method: "GET",
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        ...(config.headers || {})
+      },
+      signal: controller.signal
+    });
+    const requestId = response.headers.get("x-request-id") || response.headers.get("request-id") || upstreamJobId;
+    const text = await response.text();
+    let json: any = {};
+    try {
+      json = text ? JSON.parse(text) : {};
+    } catch {
+      return {
+        ok: false,
+        providerMode: "async",
+        providerKey: provider.key,
+        requestId,
+        model,
+        attempt: 1,
+        upstreamJobId,
+        error: "NewAPI poll response is not valid JSON"
+      };
+    }
+    if (!response.ok) {
+      return {
+        ok: false,
+        providerMode: "async",
+        providerKey: provider.key,
+        requestId,
+        model,
+        attempt: 1,
+        upstreamJobId,
+        responsePayload: json,
+        error: json?.error?.message || json?.message || `NewAPI poll failed: ${response.status}`
+      };
+    }
+
+    const upstreamStatus = extractStatus(json, config);
+    const configuredUrl = valueAtPath(json, config.responseUrlPath || config.resultUrlPath);
+    const resultUrl = findFirstUrl(configuredUrl) || findFirstUrl(json);
+    const base64 = findFirstBase64(configuredUrl) || findFirstBase64(json);
+    if (failedStatuses(config).includes(upstreamStatus)) {
+      return {
+        ok: false,
+        providerMode: "async",
+        providerKey: provider.key,
+        requestId,
+        model,
+        attempt: 1,
+        upstreamJobId,
+        upstreamStatus,
+        responsePayload: json,
+        error: json?.error?.message || json?.message || `NewAPI async task failed: ${upstreamStatus}`
+      };
+    }
+
+    if (resultUrl || base64 || successStatuses(config).includes(upstreamStatus)) {
+      const uploaded = await buildUploadedResult({ taskId, resultUrl, base64 });
+      if (uploaded) {
+        return {
+          ok: true,
+          providerMode: "async",
+          providerKey: provider.key,
+          requestId,
+          model,
+          attempt: 1,
+          upstreamJobId,
+          upstreamStatus,
+          responsePayload: json,
+          ...uploaded
+        };
+      }
+      return {
+        ok: false,
+        pending: true,
+        providerMode: "async",
+        providerKey: provider.key,
+        requestId,
+        model,
+        attempt: 1,
+        upstreamJobId,
+        upstreamStatus,
+        responsePayload: json,
+        error: "NewAPI async task completed without result url"
+      };
+    }
+
+    return {
+      ok: false,
+      pending: true,
+      providerMode: "async",
+      providerKey: provider.key,
+      requestId,
+      model,
+      attempt: 1,
+      upstreamJobId,
+      upstreamStatus,
+      responsePayload: json
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      pending: true,
+      providerMode: "async",
+      providerKey: provider.key,
+      model,
+      attempt: 1,
+      upstreamJobId,
+      error: error instanceof Error ? error.message : "NewAPI poll failed"
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 export async function runNewApiGeneration(input: NewApiGenerationInput): Promise<NewApiAttemptResult> {
