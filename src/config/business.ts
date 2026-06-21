@@ -1,7 +1,7 @@
 export const BUSINESS_LIMITS = {
   maxActiveTasksPerUser: 5,
   generationResultCount: 1,
-  pointRate: 7,
+  pointRate: 1,
   defaultCnyUsdRate: 7,
   promptMaxLength: 500
 } as const;

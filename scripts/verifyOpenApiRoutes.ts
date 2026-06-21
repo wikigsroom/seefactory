@@ -25,7 +25,7 @@ const routeSources = [
 ] as const;
 
 function toOpenApiPath(path: string) {
-  return path.replace(/:([A-Za-z0-9_]+)/g, "{$1}");
+  return path.replace(/\/\*/g, "/{path}").replace(/:([A-Za-z0-9_]+)/g, "{$1}");
 }
 
 function extractExpressRoutes() {
@@ -261,9 +261,21 @@ function assertToolsOpenApiContract() {
     "ToolCategory:",
     "required: [id, key, name, sort, enabled]",
     "Tool:",
-    "required: [id, toolKey, name, category, description, icon, cost, fields, options, featured, enabled, sort]",
+    "required: [id, toolKey, name, category, description, icon, cost, fields, modes, assetSlots, outputTypes, homeTabs, homeRecommended, homeSort, searchKeywords, options, featured, enabled, sort]",
     "toolKey:",
     "fields:",
+    "ToolMode:",
+    "AssetSlot:",
+    "modes:",
+    "assetSlots:",
+    "allowedModels:",
+    "defaultModelKey:",
+    "costPoints:",
+    "outputTypes:",
+    "homeTabs:",
+    "homeRecommended:",
+    "homeSort:",
+    "searchKeywords:",
     "options:",
     "featured:",
     "sort:"
@@ -366,7 +378,15 @@ function assertAssetsAndGenerationTasksOpenApiContract() {
     "GenerationTask:",
     "不暴露 providerKey、newApiModel、providerRequestId、交易流水或内部用户对象。",
     "required: [id, toolKey, prompt, params, inputAssetIds, status, resultAssetIds, resultUrls, coverUrl, costPoints, failureReason]",
+    "modeKey:",
+    "inputAssets:",
+    "GenerationInputAssetsMap:",
+    "GenerationInputAssetEntry:",
+    "slotKey:",
+    "assetId:",
     "retryFromTaskId:",
+    "CreateGenerationTaskRequest:",
+    "oneOf:",
     "GenerationTaskSubmitPayload:",
     "required: [task, work]",
     "$ref: \"#/components/schemas/Work\""
@@ -433,6 +453,16 @@ function assertPaymentOrdersOpenApiContract() {
   for (const forbidden of ["userId:", "providerPayload:", "providerTradeNo:", "cryptoPaymentId:", "telegramStarsPaymentId:", "deletedAt:", "deletedBy:"]) {
     assert.ok(!paymentOrderSchemaBlock.includes(forbidden), `PaymentOrder schema must not expose ${forbidden}`);
   }
+
+  const generationPaymentRouteBlock = normalizedOpenApiSource.match(/  \/credits\/generation-payment-orders:\n[\s\S]*?\n  \/payments\/providers:/)?.[0] || "";
+  assertIncludes(generationPaymentRouteBlock, "modeKey:", "Generation direct payment request must accept modeKey.");
+  for (const pattern of ["modelKey:", "prompt:", "params:", "inputAssetIds:", "inputAssets:", "GenerationInputAssetsMap", "GenerationInputAssetEntry", "oneOf:"]) {
+    assertIncludes(generationPaymentRouteBlock, pattern, `Generation direct payment request must accept full generation quote field ${pattern}.`);
+  }
+
+  const generationPaymentPayloadBlock = normalizedOpenApiSource.match(/    GenerationPaymentOrderPayload:\n[\s\S]*?\n\n    CryptoPayment:/)?.[0] || "";
+  assertIncludes(generationPaymentPayloadBlock, "modeKey:", "Generation direct payment payload must include selected tool modeKey.");
+  assertIncludes(generationPaymentPayloadBlock, "modelKey:", "Generation direct payment payload must include selected modelKey.");
 
   const cryptoPaymentSchemaBlock = normalizedOpenApiSource.match(/    CryptoPayment:\n[\s\S]*?\n\n    PlatformPayment:/)?.[0] || "";
   for (const forbidden of ["bridgeOrderId:", "bridgeToken:", "receiveAddress:", "bridgeReceiveAddress:", "rawCreateResponse:", "rawStatusResponse:", "creditedTransactionId:", "walletTransactionId:", "userId:", "deletedAt:", "deletedBy:"]) {
@@ -508,6 +538,8 @@ function assertWorksOpenApiContract() {
   assert.ok(!workSchemaBlock.includes("userId:"), "Work schema must not expose userId.");
   assert.ok(!workSchemaBlock.includes("deletedAt:"), "Work schema must not expose deletedAt.");
   assert.ok(!workSchemaBlock.includes("deletedBy:"), "Work schema must not expose deletedBy.");
+  assertIncludes(workSchemaBlock, "modeKey:", "Work schema must expose modeKey.");
+  assertIncludes(workSchemaBlock, "inputAssets:", "Work schema must expose inputAssets.");
 
   for (const pattern of [
     "WorkListResponse:",

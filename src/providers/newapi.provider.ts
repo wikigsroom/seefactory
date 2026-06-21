@@ -9,10 +9,17 @@ export type NewApiGenerationInput = {
   prompt: string;
   params: Record<string, unknown>;
   inputAssets?: Array<{
+    id?: string;
     url: string;
     type?: string;
     mimeType?: string;
   }>;
+  inputAssetSlots?: Record<string, Array<{
+    id?: string;
+    url: string;
+    type?: string;
+    mimeType?: string;
+  }>>;
   resultCount: 1;
 };
 
@@ -280,15 +287,26 @@ function replaceTemplate(value: unknown, context: Record<string, unknown>): unkn
   }
   if (typeof value !== "string") return value;
   const whole = value.match(/^\{\{([^}]+)\}\}$/);
-  if (whole) return context[whole[1].trim()];
+  if (whole) return valueAtPath(context, whole[1].trim()) ?? context[whole[1].trim()];
   return value.replace(/\{\{([^}]+)\}\}/g, (_match, key) => {
-    const resolved = context[String(key).trim()];
+    const path = String(key).trim();
+    const resolved = valueAtPath(context, path) ?? context[path];
     return resolved === undefined || resolved === null ? "" : String(resolved);
   });
 }
 
 function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, model: string) {
   const inputAssetUrls = (input.inputAssets || []).map((asset) => asset.url).filter(Boolean);
+  const assetSlots = Object.fromEntries(
+    Object.entries(input.inputAssetSlots || {}).map(([slotKey, assets]) => [
+      slotKey,
+      {
+        ...(assets[0] || {}),
+        items: assets,
+        urls: assets.map((asset) => asset.url).filter(Boolean)
+      }
+    ])
+  );
   const imageSize = resolveImageSize(input.params);
   const duration = secondsFromDuration(input.params.duration);
   const quality = (imageSize as { quality?: string }).quality || normalizeVideoQuality(input.params.resolution || input.params.size);
@@ -307,6 +325,8 @@ function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, 
     height: imageSize.height,
     quality,
     duration,
+    assetSlots,
+    inputAssetSlots: assetSlots,
     inputImageUrl: inputAssetUrls[0],
     inputAssetUrls
   };

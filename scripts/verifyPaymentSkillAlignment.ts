@@ -186,10 +186,14 @@ assertIncludes(userRoutesSource, 'userRouter.get("/wallet/recharge-options"', "U
 assertIncludes(userRoutesSource, 'userRouter.post("/wallet/recharge/crypto/order"', "User APIs must create crypto wallet recharge orders.");
 assertIncludes(userRoutesSource, 'userRouter.get("/wallet/recharge/crypto/orders/:id"', "User APIs must fetch crypto wallet order status.");
 assertIncludes(userRoutesSource, 'userRouter.get("/wallet/withdrawal-address"', "User APIs must fetch withdrawal address.");
-assertIncludes(userRoutesSource, 'userRouter.put("/wallet/withdrawal-address"', "User APIs must save withdrawal address.");
+assertIncludes(userRoutesSource, 'userRouter.put("/wallet/withdrawal-address"', "User APIs must keep a closed withdrawal-address write route for legacy clients.");
 assertIncludes(userRoutesSource, 'userRouter.get("/wallet/withdrawals"', "User APIs must list withdrawals.");
-assertIncludes(userRoutesSource, 'userRouter.post("/wallet/withdrawals"', "User APIs must create withdrawals.");
-assertIncludes(userRoutesSource, 'userRouter.post("/wallet/withdrawals/:id/cancel"', "User APIs must cancel pending withdrawals.");
+assertIncludes(userRoutesSource, 'userRouter.post("/wallet/withdrawals"', "User APIs must keep a closed withdrawal creation route for legacy clients.");
+assertIncludes(userRoutesSource, 'userRouter.post("/wallet/withdrawals/:id/cancel"', "User APIs must keep a closed withdrawal cancellation route for legacy clients.");
+assertIncludes(userRoutesSource, "throwWalletWithdrawalClosed()", "User withdrawal write routes must return the closed-withdrawal guard.");
+assertNotIncludes(userRoutesSource, "await saveWithdrawalAddress({", "User routes must not save withdrawal addresses after withdrawals are closed.");
+assertNotIncludes(userRoutesSource, "await createWalletWithdrawal({", "User routes must not create withdrawals after withdrawals are closed.");
+assertNotIncludes(userRoutesSource, "await cancelWalletWithdrawal({", "User routes must not cancel withdrawals after withdrawals are closed.");
 
 for (const pattern of [
   "/wallet/recharge-options:",
@@ -225,22 +229,25 @@ assertIncludes(adminRoutesSource, 'adminRouter.patch("/payment/acquiring-setting
 assertIncludes(adminRoutesSource, 'adminRouter.get("/crypto-payments"', "Admin APIs must list crypto payments.");
 assertIncludes(adminRoutesSource, 'adminRouter.post("/crypto-payments/:id/sync"', "Admin APIs must manually sync crypto payments.");
 assertIncludes(adminRoutesSource, 'adminRouter.get("/wallet-withdrawals"', "Admin APIs must list wallet withdrawals.");
-assertIncludes(adminRoutesSource, 'adminRouter.patch("/wallet-withdrawals/:id"', "Admin APIs must review wallet withdrawals.");
+assertIncludes(adminRoutesSource, 'adminRouter.patch("/wallet-withdrawals/:id"', "Admin APIs must keep a closed withdrawal review route for legacy clients.");
+assertIncludes(adminRoutesSource, "throwWalletWithdrawalClosed()", "Admin withdrawal review route must return the closed-withdrawal guard.");
+assertNotIncludes(adminRoutesSource, "adminUpdateWalletWithdrawal", "Admin routes must not invoke withdrawal approval, rejection or payout logic.");
 
-assertIncludes(walletServiceSource, "session.withTransaction", "Wallet crediting and withdrawals must use Mongo transactions.");
-assertIncludes(walletServiceSource, "refType: \"crypto_payment\"", "Crypto wallet crediting must use a wallet transaction idempotency reference.");
-assertIncludes(walletServiceSource, "existingTx", "Crypto wallet crediting must handle already credited transactions idempotently.");
-assertIncludes(walletServiceSource, "payment.status === \"paid\" && payment.walletTransactionId", "Crypto wallet crediting must return early after prior payment credit.");
-assertIncludes(walletServiceSource, "type: \"recharge\"", "Crypto DONE status must credit with a recharge transaction.");
-assertIncludes(walletServiceSource, "withdrawal_freeze", "Withdrawal creation must freeze available balance.");
-assertIncludes(walletServiceSource, "withdrawal_paid", "Paid withdrawals must deduct frozen balance.");
-assertIncludes(walletServiceSource, "withdrawal_unfreeze", "Rejected or cancelled withdrawals must unfreeze balance.");
-assertIncludes(walletServiceSource, "withdrawal_payout_ref_required", "Marking withdrawals paid must require a payout reference.");
-assertIncludes(walletServiceSource, "withdrawal_address_required", "Withdrawal creation must require a saved or submitted withdrawal address.");
-assertIncludes(walletServiceSource, "withdrawal_below_minimum", "Withdrawal creation must enforce the minimum withdrawal amount.");
-assertIncludes(walletServiceSource, "wallet_frozen_balance_inconsistent", "Withdrawal paid/unfreeze paths must detect frozen balance inconsistency.");
-assertIncludes(walletServiceSource, "settings.length > 1", "Wallet recharge must reject multiple active acquiring settings.");
-assertIncludes(walletServiceSource, "bridge_receive_address_missing", "Wallet recharge must require a platform receiving address.");
+assertIncludes(walletServiceSource, "session.withTransaction", "Legacy crypto wallet settlement must use Mongo transactions.");
+assertIncludes(walletServiceSource, "refType: \"crypto_payment\"", "Legacy crypto wallet records must remain linkable by historical transaction reference.");
+assertIncludes(walletServiceSource, "existingTx", "Legacy crypto wallet settlement must preserve existing historical wallet transaction links.");
+assertIncludes(walletServiceSource, "payment.status === \"paid\"", "Legacy crypto wallet settlement must be idempotent after prior payment sync.");
+assertIncludes(walletServiceSource, "walletCreditDisabled: true", "Crypto DONE status for legacy wallet orders must not create new wallet credits.");
+assertNotIncludes(walletServiceSource, "balanceAfter: moneyNumber(afterAvailable)", "Closed wallet crypto settlement must not create new recharge wallet transactions.");
+assertIncludes(walletServiceSource, "export function throwWalletRechargeClosed(): never", "Wallet recharge service must expose an explicit closed-wallet recharge guard.");
+assertIncludes(walletServiceSource, "export function throwWalletWithdrawalClosed(): never", "Wallet withdrawal service must expose an explicit closed-withdrawal guard.");
+assertIncludes(walletServiceSource, "WALLET_WITHDRAWAL_CLOSED", "Closed withdrawal guard must use a stable error code.");
+assertIncludes(walletServiceSource, "WALLET_RECHARGE_DISABLED", "Closed wallet recharge guard must use a stable error code.");
+assertNotIncludes(walletServiceSource, "WalletWithdrawalModel.create", "Closed withdrawal service must not create new withdrawal rows.");
+assertNotIncludes(walletServiceSource, "createWalletTransaction", "Closed withdrawal service must not retain active freeze/paid/unfreeze transaction writers.");
+assertNotIncludes(walletServiceSource, "unfreezeWithdrawal", "Closed withdrawal service must not retain active unfreeze transitions.");
+assertNotIncludes(walletServiceSource, "withdrawal_payout_ref_required", "Closed withdrawal service must not retain payout operation validation.");
+assertNotIncludes(walletServiceSource, "createBridgeOrder", "Closed wallet recharge service must not create bridge payment orders.");
 for (const pattern of [
   "const zh = {",
   "const en = {",
@@ -281,8 +288,10 @@ assertIncludes(paymentServiceSource, "syncPendingCryptoPaymentOrders(limit = 50)
 assertIncludes(workerSource, "syncPendingCryptoPaymentOrders()", "Crypto poller must process point/generation payment orders.");
 assertIncludes(paymentServiceSource, "markPaymentOrderPaid", "Payment orders must use a single paid settlement path.");
 assertIncludes(paymentServiceSource, "idempotencyKey: `${creditType}:${order._id.toString()}`", "Point settlement must be idempotent.");
-assertIncludes(paymentServiceSource, "applyCryptoPaymentCredit", "Manual crypto sync must reuse wallet crediting for wallet recharge orders.");
-assertIncludes(paymentServiceSource, "await applyCryptoPaymentCredit(crypto._id.toString(), bridgeStatus || \"DONE\", rawStatus)", "Manual crypto sync must credit wallet recharge orders idempotently when Bridge reports DONE.");
+assertIncludes(paymentServiceSource, "applyCryptoPaymentCredit", "Manual crypto sync must route legacy wallet crypto orders through the closed-wallet handler.");
+assertIncludes(walletServiceSource, "walletCreditDisabled: true", "Legacy wallet crypto orders must not create new wallet balance after withdrawals are closed.");
+assertIncludes(walletServiceSource, "fixed_point_economy_20260622", "Legacy wallet crypto orders must keep an explicit closed-wallet audit marker.");
+assertNotIncludes(walletServiceSource, "totalRecharged: moneyNumber(payment.amount)", "Closed wallet crypto settlement must not increase withdrawable wallet totals.");
 assertIncludes(paymentProviderTestSource, 'readString({}, [], env.BRIDGE_API_KEYS)', "Crypto bridge payment provider testing must read Bridge keys from environment only.");
 assertIncludes(paymentProviderTestSource, 'readString({}, [], env.BRIDGE_API_BASE_URL, "default")', "Crypto bridge payment provider testing must read Bridge base URL from environment only.");
 assertNotIncludes(paymentProviderTestSource, 'readString(config, ["bridgeApiKeys"]', "Crypto bridge payment provider testing must not accept Admin-stored bridge keys.");
@@ -291,27 +300,31 @@ assertIncludes(appApiSource, "fetchWalletRechargeOptions", "User app API layer m
 assertIncludes(appApiSource, "createWalletCryptoOrder", "User app API layer must create crypto wallet orders.");
 assertIncludes(appApiSource, "fetchWalletCryptoOrder", "User app API layer must refresh crypto wallet orders.");
 assertIncludes(appApiSource, "fetchWithdrawalAddress", "User app API layer must fetch withdrawal address.");
-assertIncludes(appApiSource, "saveWithdrawalAddress", "User app API layer must save withdrawal address.");
-assertIncludes(appApiSource, "createWalletWithdrawal", "User app API layer must submit withdrawals.");
-assertIncludes(appApiSource, "cancelWalletWithdrawal", "User app API layer must cancel withdrawals.");
-assertIncludes(appWalletSource, "<CryptoRoutePicker", "Wallet page must expose chain/token pickers.");
-assertIncludes(appWalletSource, "options.acquiringConfigured", "Wallet page must disable order creation when acquiring is not configured.");
-assertIncludes(appWalletSource, "setInterval", "Wallet page must poll pending crypto order status.");
-assertIncludes(appWalletSource, "copyAddress", "Wallet page must support copying deposit address.");
+assertNotIncludes(appApiSource, "saveWithdrawalAddress", "User app API layer must not expose withdrawal address writes after withdrawals are closed.");
+assertNotIncludes(appApiSource, "createWalletWithdrawal", "User app API layer must not expose withdrawal creation after withdrawals are closed.");
+assertNotIncludes(appApiSource, "cancelWalletWithdrawal", "User app API layer must not expose withdrawal cancellation after withdrawals are closed.");
+assertIncludes(appWalletSource, "fetchWalletAccount", "Wallet page must keep historical wallet overview readable.");
+assertIncludes(appWalletSource, "fetchWalletWithdrawals", "Wallet page must keep historical withdrawal records readable.");
+assertIncludes(appWalletSource, "wallet-balance-grid", "Wallet page must display historical wallet balances.");
+assertIncludes(appWalletSource, "disabled", "Wallet page must show recharge and withdrawal as disabled.");
+assertNotIncludes(appWalletSource, "<CryptoRoutePicker", "Wallet page must not expose wallet recharge chain/token pickers after withdrawals are closed.");
+assertNotIncludes(appWalletSource, "createWalletWithdrawal(", "Wallet page must not submit new withdrawals after withdrawals are closed.");
 assertIncludes(appRoutePickerSource, "Picker", "Crypto route picker must use native miniapp-friendly selector controls.");
 
 assertIncludes(adminNavigationSource, 'path: "/payment/acquiring-setting"', "Admin navigation must expose payment acquiring settings.");
-assertIncludes(adminNavigationSource, 'path: "/wallet-withdrawals"', "Admin navigation must expose wallet withdrawal review.");
+assertNotIncludes(adminNavigationSource, 'path: "/wallet-withdrawals"', "Admin navigation must hide wallet withdrawal review because withdrawals are closed.");
+assertIncludes(adminNavigationSource, '"wallet-withdrawals": "历史提现记录"', "Admin resource titles must keep historical wallet withdrawal records.");
 assertIncludes(adminPaymentPageSource, "/payment/acquiring-setting", "Admin payment page must call the acquiring setting endpoint.");
 assertIncludes(adminPaymentPageSource, "bridgeCurrency", "Admin payment page must display derived bridge currency.");
 assertIncludes(adminPaymentPageSource, 'readOnly aria-readonly="true"', "Admin payment page must keep bridge currency read-only.");
 assertNotIncludes(adminPaymentPageSource, "bridgeCurrency: form.bridgeCurrency", "Admin payment page must not submit manually supplied bridge currency.");
 assertNotIncludes(adminPaymentPageSource, "bridgeCurrency: event.target.value", "Admin payment page must not allow manually editing bridge currency.");
 assertIncludes(adminPaymentPageSource, "receiveAddress", "Admin payment page must edit receiving address.");
-assertIncludes(adminResourcePageSource, 'updateWalletWithdrawal(row, "approved")', "Admin resource page must support withdrawal approval.");
-assertIncludes(adminResourcePageSource, 'updateWalletWithdrawal(row, "rejected")', "Admin resource page must support withdrawal rejection.");
-assertIncludes(adminResourcePageSource, 'setWithdrawalAction({ row, status: "paid" })', "Admin resource page must support marking withdrawals paid.");
-assertIncludes(adminResourcePageSource, "payoutRef.trim()", "Admin resource page must require payout reference before paid action.");
+assertIncludes(adminResourcePageSource, "EconomyRulesPanel", "Admin resource page must show fixed economy rules.");
+assertIncludes(adminResourcePageSource, "stripFixedPointRateFromConfig", "Admin resource page must strip fixed pointRate from editable configs.");
+assertNotIncludes(adminResourcePageSource, 'updateWalletWithdrawal(row, "approved")', "Admin resource page must not support withdrawal approval.");
+assertNotIncludes(adminResourcePageSource, 'updateWalletWithdrawal(row, "rejected")', "Admin resource page must not support withdrawal rejection.");
+assertNotIncludes(adminResourcePageSource, 'setWithdrawalAction({ row, status: "paid" })', "Admin resource page must not support marking withdrawals paid.");
 
 console.log(JSON.stringify({
   checked: [
@@ -324,25 +337,25 @@ console.log(JSON.stringify({
     "supported chain/token bridge currency mapping",
     "production crypto bridge environment constraints",
     "MongoDB wallet/payment model contract",
-    "complete user payment and withdrawal API routes",
+    "complete user payment routes and closed withdrawal route guards",
     "OpenAPI payment and withdrawal route documentation",
-    "complete admin acquiring/payment/withdrawal API routes",
+    "complete admin acquiring/payment routes and read-only withdrawal history",
     "explicit crypto order chain/token inputs",
     "admin acquiring canonicalization",
     "derived-only admin bridge currency",
     "single active acquiring reconciliation",
     "admin payment provider bridge secret rejection",
-    "transactional wallet crediting",
-    "withdrawal freeze/paid/unfreeze state machine",
+    "legacy wallet crypto payments do not create new wallet credits",
+    "closed withdrawal write flows and historical withdrawal model retention",
     "crypto bridge provider-gated poller",
     "payment message i18n key completeness",
     "crypto poller wallet and point payment coverage",
-    "manual crypto sync wallet crediting",
+    "manual crypto sync respects historical wallet read-only mode",
     "env-only crypto bridge provider testing",
     "production dev runtime rejection",
     "production mock provider rejection",
     "unknown runtime rejection",
-    "user miniapp wallet recharge and withdrawal UI hooks",
-    "admin payment acquiring and withdrawal review UI hooks"
+    "user miniapp historical wallet read-only UI",
+    "admin payment acquiring and withdrawal history read-only UI"
   ]
 }, null, 2));

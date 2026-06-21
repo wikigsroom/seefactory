@@ -1,18 +1,18 @@
 import { nanoid } from "nanoid";
 import { env, isProduction } from "../config/env.js";
+import { telegramStarsForPoints } from "../services/economy.service.js";
 import { ApiError } from "../utils/apiError.js";
 
 export type TelegramStarsInvoiceInput = {
   orderNo: string;
   amountCents: number;
-  starCnyRate?: number;
+  points?: number;
 };
 
 export type TelegramStarsInvoice = {
   configured: boolean;
   currency: "XTR";
   starsAmount: number;
-  starCnyRate: number;
   payload: string;
   invoiceLink: string;
   expiresAt: Date;
@@ -29,8 +29,7 @@ function requireTelegramBotToken() {
 }
 
 export async function createTelegramStarsInvoice(input: TelegramStarsInvoiceInput): Promise<TelegramStarsInvoice> {
-  const starCnyRate = input.starCnyRate || env.TELEGRAM_STARS_CNY_RATE;
-  const starsAmount = Math.max(1, Math.ceil(input.amountCents / 100 / starCnyRate));
+  const starsAmount = telegramStarsForPoints(input.points ?? Math.ceil(input.amountCents / 100));
   const token = requireTelegramBotToken();
   const configured = Boolean(token);
   const payload = `sf_stars_${input.orderNo}_${nanoid(8)}`;
@@ -41,7 +40,6 @@ export async function createTelegramStarsInvoice(input: TelegramStarsInvoiceInpu
       configured,
       currency: "XTR",
       starsAmount,
-      starCnyRate,
       payload,
       invoiceLink: "Telegram Bot Token 未配置，开发环境仅返回预览 invoice",
       expiresAt
@@ -76,7 +74,6 @@ export async function createTelegramStarsInvoice(input: TelegramStarsInvoiceInpu
     configured,
     currency: "XTR",
     starsAmount,
-    starCnyRate,
     payload,
     invoiceLink: json.result,
     expiresAt

@@ -68,6 +68,92 @@ function toolOptions(tool: any) {
   return tool.options && typeof tool.options === "object" ? tool.options as Record<string, unknown> : {};
 }
 
+function asStringList(value: unknown) {
+  return ([] as unknown[]).concat(value as any || []).map((item) => String(item || "").trim()).filter(Boolean);
+}
+
+function asModeList(tool: any) {
+  return Array.isArray(tool.modes) ? tool.modes.filter((mode: any) => mode && typeof mode === "object") : [];
+}
+
+function modeKeyOf(mode: any) {
+  return String(mode.modeKey || mode.key || mode.id || "").trim();
+}
+
+function selectToolMode(tool: any, modeKey?: string) {
+  const modes = asModeList(tool).filter((mode: any) => mode.enabled !== false);
+  if (!modes.length) return undefined;
+  const requested = String(modeKey || "").trim();
+  if (requested) {
+    return modes.find((mode: any) => modeKeyOf(mode) === requested);
+  }
+  return modes.find((mode: any) => mode.default === true) || modes[0];
+}
+
+function modeFields(tool: any, mode: any) {
+  const fields = Array.isArray(mode?.fields) ? mode.fields : tool.fields;
+  return Array.isArray(fields) ? fields.map((field: unknown) => String(field)) : [];
+}
+
+function modeOptions(tool: any, mode: any) {
+  const modeOptionValue = mode?.options && typeof mode.options === "object" ? mode.options : {};
+  const modeModelOptions: Record<string, unknown> = {};
+  const allowedModels = asStringList(mode?.allowedModels);
+  if (allowedModels.length) modeModelOptions.models = allowedModels;
+  if (mode?.defaultModelKey) modeModelOptions.defaultModelKey = mode.defaultModelKey;
+  return {
+    ...toolOptions(tool),
+    ...modeModelOptions,
+    ...(modeOptionValue as Record<string, unknown>)
+  };
+}
+
+function toolForMode(tool: any, mode: any) {
+  if (!mode) return tool;
+  const base = typeof tool.toObject === "function" ? tool.toObject() : tool;
+  return {
+    ...base,
+    fields: modeFields(tool, mode),
+    options: modeOptions(tool, mode),
+    cost: mode.costPoints ?? mode.cost ?? tool.cost,
+    category: mode.outputType || tool.category
+  };
+}
+
+function modeAssetSlots(tool: any, mode: any) {
+  const slots = Array.isArray(mode?.assetSlots) ? mode.assetSlots : Array.isArray(tool.assetSlots) ? tool.assetSlots : [];
+  return slots
+    .filter((slot: any) => slot && typeof slot === "object")
+    .map((slot: any) => ({
+      ...slot,
+      slotKey: String(slot.slotKey || slot.key || slot.name || "").trim()
+    }))
+    .filter((slot: any) => slot.slotKey);
+}
+
+function slotLabel(slot: any) {
+  return String(slot.label || slot.name || slot.slotKey || "素材");
+}
+
+function normalizedCostPoints(value: unknown) {
+  return Math.max(0, Math.ceil(Number(value || 0)));
+}
+
+function slotMinCount(slot: any) {
+  if (slot.required === false) return Number(slot.minCount ?? slot.min ?? 0) || 0;
+  return Math.max(1, Number(slot.minCount ?? slot.min ?? 1) || 1);
+}
+
+function slotMaxCount(slot: any) {
+  const fallback = slot.multiple ? 6 : 1;
+  return Math.max(slotMinCount(slot), Number(slot.maxCount ?? slot.max ?? fallback) || fallback);
+}
+
+function slotAcceptTypes(slot: any) {
+  const explicit = asStringList(slot.acceptTypes || slot.types || slot.type).map((item) => item.toLowerCase());
+  return explicit.length ? explicit : ["image"];
+}
+
 function normalizeResolution(value: unknown) {
   const text = String(value || "").trim().toLowerCase().replace(/[×*]/g, "x");
   const quality = text.match(/^(480|720|1080)p$/);
@@ -314,16 +400,122 @@ function validateOptionParam(input: {
   }
 }
 
+async function validateModeAssets(input: {
+  userId: Types.ObjectId;
+  tool: any;
+  mode: any;
+  inputAssetIds?: Types.ObjectId[];
+  inputAssets?: Record<string, Types.ObjectId[]>;
+  fieldErrors: Record<string, string>;
+}) {
+  const slots = modeAssetSlots(input.tool, input.mode);
+  if (!slots.length) {
+    if (Object.keys(input.inputAssets || {}).length) {
+      input.fieldErrors.inputAssets = "当前模式不支持按槽位提交素材";
+      return {
+        inputAssets: {},
+        inputAssetIds: []
+      };
+    }
+    return undefined;
+  }
+
+  const normalizedInputAssets: Record<string, Types.ObjectId[]> = {};
+  const allowedSlotKeys = new Set(slots.map((slot: any) => slot.slotKey));
+  for (const [slotKey, ids] of Object.entries(input.inputAssets || {})) {
+    if (!allowedSlotKeys.has(slotKey)) {
+      input.fieldErrors[`inputAssets.${slotKey}`] = "当前模式不支持该素材槽位";
+      continue;
+    }
+    normalizedInputAssets[slotKey] = ([] as Types.ObjectId[]).concat(ids || []);
+  }
+
+  const legacyIds = input.inputAssetIds || [];
+  if (!Object.keys(normalizedInputAssets).length && legacyIds.length) {
+    if (slots.length === 1) {
+      normalizedInputAssets[slots[0].slotKey] = legacyIds;
+    } else {
+      input.fieldErrors.inputAssets = "当前模式需要按素材槽位上传，不能只提交通用素材列表";
+    }
+  }
+
+  const seen = new Set<string>();
+  const flatIds: Types.ObjectId[] = [];
+  for (const slot of slots) {
+    const ids = normalizedInputAssets[slot.slotKey] || [];
+    const min = slotMinCount(slot);
+    const max = slotMaxCount(slot);
+    if (ids.length < min) {
+      input.fieldErrors[`inputAssets.${slot.slotKey}`] = `请上传${slotLabel(slot)}`;
+    }
+    if (ids.length > max) {
+      input.fieldErrors[`inputAssets.${slot.slotKey}`] = `${slotLabel(slot)}最多上传 ${max} 个素材`;
+    }
+    for (const id of ids) {
+      const text = id.toString();
+      if (seen.has(text)) {
+        input.fieldErrors[`inputAssets.${slot.slotKey}`] = "同一素材不能重复绑定到多个槽位";
+        continue;
+      }
+      seen.add(text);
+      flatIds.push(id);
+    }
+  }
+
+  let assets: any[] = [];
+  if (flatIds.length) {
+    assets = await AssetModel.find({
+      _id: { $in: flatIds },
+      userId: input.userId,
+      deletedAt: null
+    }).lean();
+    if (assets.length !== flatIds.length) {
+      input.fieldErrors.inputAssets = "素材不存在、已删除或不属于当前用户";
+    }
+  }
+
+  const assetById = new Map(assets.map((asset) => [String(asset._id), asset]));
+  for (const slot of slots) {
+    const ids = normalizedInputAssets[slot.slotKey] || [];
+    const acceptedTypes = slotAcceptTypes(slot);
+    for (const id of ids) {
+      const asset = assetById.get(id.toString());
+      if (!asset) continue;
+      if (!acceptedTypes.includes(String(asset.type || "").toLowerCase())) {
+        input.fieldErrors[`inputAssets.${slot.slotKey}`] = `${slotLabel(slot)}不支持${ASSET_LIMITS[asset.type]?.label || "该类型"}素材`;
+        continue;
+      }
+      const limit = ASSET_LIMITS[asset.type];
+      if (limit && Number(asset.size || 0) > limit.maxSize) {
+        input.fieldErrors[`inputAssets.${slot.slotKey}`] = `${slotLabel(slot)}超过大小限制`;
+      }
+    }
+  }
+
+  return {
+    inputAssets: normalizedInputAssets,
+    inputAssetIds: flatIds
+  };
+}
+
 async function validateGenerationInput(options: {
   userId: Types.ObjectId;
   tool: any;
   prompt: string;
+  modeKey?: string;
   params?: Record<string, unknown>;
   inputAssetIds?: Types.ObjectId[];
+  inputAssets?: Record<string, Types.ObjectId[]>;
 }) {
-  const fields = toolFields(options.tool);
-  const rawParams = options.params || {};
+  const selectedMode = selectToolMode(options.tool, options.modeKey);
+  const requestedModeKey = String(options.modeKey || "").trim();
   const fieldErrors: Record<string, string> = {};
+  if (requestedModeKey && !selectedMode && asModeList(options.tool).length) {
+    fieldErrors.modeKey = "请选择当前工具支持的生成模式";
+  }
+  const activeTool = toolForMode(options.tool, selectedMode);
+  const fields = selectedMode ? modeFields(options.tool, selectedMode) : toolFields(options.tool);
+  const rawParams = options.params || {};
   const validatedParams: Record<string, unknown> = {};
 
   for (const [field, optionKey] of [
@@ -334,16 +526,48 @@ async function validateGenerationInput(options: {
     ["model", "models"]
   ] as const) {
     if (fields.includes(field)) {
-      validateOptionParam({ fieldErrors, validatedParams, rawParams, tool: options.tool, field, optionKey });
+      validateOptionParam({ fieldErrors, validatedParams, rawParams, tool: activeTool, field, optionKey });
     }
   }
   if (fields.includes("ratio") && fields.includes("resolution")) {
     validateResolutionMatchesRatio({
       fieldErrors,
-      tool: options.tool,
+      tool: activeTool,
       ratio: validatedParams.ratio,
       resolution: validatedParams.resolution
     });
+  }
+
+  const modeAssets = await validateModeAssets({
+    userId: options.userId,
+    tool: options.tool,
+    mode: selectedMode,
+    inputAssetIds: options.inputAssetIds,
+    inputAssets: options.inputAssets,
+    fieldErrors
+  });
+
+  if (modeAssets) {
+    if (Object.keys(fieldErrors).length) {
+      throw new ApiError(400, "GENERATION_INPUT_INVALID", "生成参数校验不通过", {
+        fieldErrors,
+        action: "fix_form"
+      });
+    }
+    const modeKey = selectedMode ? modeKeyOf(selectedMode) : undefined;
+    return {
+      mode: selectedMode,
+      modeKey,
+      tool: activeTool,
+      outputType: selectedMode?.outputType,
+      params: {
+        ...validatedParams,
+        ...(modeKey ? { modeKey } : {}),
+        count: BUSINESS_LIMITS.generationResultCount
+      },
+      inputAssetIds: modeAssets.inputAssetIds,
+      inputAssets: modeAssets.inputAssets
+    };
   }
 
   const requiresUpload = fields.includes("upload") || fields.includes("multiUpload");
@@ -354,14 +578,14 @@ async function validateGenerationInput(options: {
   }
 
   const minAssets = fields.includes("multiUpload")
-    ? numberOption(options.tool, ["uploadMin", "minUploadCount", "minAssetCount"], 2)
+    ? numberOption(activeTool, ["uploadMin", "minUploadCount", "minAssetCount"], 2)
     : fields.includes("upload")
-      ? numberOption(options.tool, ["uploadMin", "minUploadCount", "minAssetCount"], 1)
+      ? numberOption(activeTool, ["uploadMin", "minUploadCount", "minAssetCount"], 1)
       : 0;
   const maxAssets = fields.includes("multiUpload")
-    ? numberOption(options.tool, ["uploadMax", "maxUploadCount", "maxAssetCount"], 6)
+    ? numberOption(activeTool, ["uploadMax", "maxUploadCount", "maxAssetCount"], 6)
     : fields.includes("upload")
-      ? numberOption(options.tool, ["uploadMax", "maxUploadCount", "maxAssetCount"], 1)
+      ? numberOption(activeTool, ["uploadMax", "maxUploadCount", "maxAssetCount"], 1)
       : 0;
 
   if (!requiresUpload && uniqueAssetIds.length) {
@@ -388,9 +612,9 @@ async function validateGenerationInput(options: {
 
   if (requiresUpload && assets.length) {
     const acceptedTypes = stringListOption(
-      options.tool,
+      activeTool,
       ["acceptAssetTypes", "assetTypes", "uploadTypes"],
-      inferAcceptedAssetTypes(options.tool, fields)
+      inferAcceptedAssetTypes(activeTool, fields)
     );
     const invalidAsset = assets.find((asset) => !acceptedTypes.includes(asset.type));
     if (invalidAsset) {
@@ -414,22 +638,29 @@ async function validateGenerationInput(options: {
   }
 
   return {
+    mode: selectedMode,
+    modeKey: selectedMode ? modeKeyOf(selectedMode) : undefined,
+    tool: activeTool,
+    outputType: selectedMode?.outputType,
     params: {
       ...validatedParams,
+      ...(selectedMode ? { modeKey: modeKeyOf(selectedMode) } : {}),
       count: BUSINESS_LIMITS.generationResultCount
     },
-    inputAssetIds: uniqueAssetIds
+    inputAssetIds: uniqueAssetIds,
+    inputAssets: {}
   };
 }
 
-export async function createGenerationTask(options: {
-  user: User & { _id: Types.ObjectId };
+async function resolveGenerationQuote(options: {
+  userId: Types.ObjectId;
   toolKey: string;
   prompt: string;
+  modeKey?: string;
   params?: Record<string, unknown>;
   modelKey?: string;
   inputAssetIds?: Types.ObjectId[];
-  retryFromTaskId?: Types.ObjectId;
+  inputAssets?: Record<string, Types.ObjectId[]>;
 }) {
   await assertAppFeatureEnabled("generation");
 
@@ -447,17 +678,79 @@ export async function createGenerationTask(options: {
   }
 
   const validated = await validateGenerationInput({
-    userId: options.user._id,
+    userId: options.userId,
     tool,
     prompt,
+    modeKey: options.modeKey,
     params: {
       ...(options.params || {}),
       ...(options.modelKey ? { modelKey: options.modelKey } : {})
     },
-    inputAssetIds: options.inputAssetIds
+    inputAssetIds: options.inputAssetIds,
+    inputAssets: options.inputAssets
   });
-  const modelMeta: any = await resolveTaskModel(tool, validated.params);
-  const costPoints = Number(modelMeta.costPoints || tool.cost || 0);
+  const modelMeta: any = await resolveTaskModel(validated.tool, validated.params);
+  const costPoints = normalizedCostPoints(modelMeta.costPoints || validated.tool.cost || tool.cost || 0);
+  const outputType = String(validated.outputType || validated.tool.category || tool.category || "image");
+
+  return {
+    tool,
+    prompt,
+    validated,
+    modelMeta,
+    costPoints,
+    outputType
+  };
+}
+
+export async function quoteGenerationCost(options: {
+  userId: Types.ObjectId;
+  toolKey: string;
+  prompt: string;
+  modeKey?: string;
+  params?: Record<string, unknown>;
+  modelKey?: string;
+  inputAssetIds?: Types.ObjectId[];
+  inputAssets?: Record<string, Types.ObjectId[]>;
+}) {
+  const quote = await resolveGenerationQuote(options);
+  return {
+    tool: quote.tool,
+    modeKey: quote.validated.modeKey,
+    modelKey: quote.modelMeta.modelKey,
+    outputType: quote.outputType,
+    costPoints: quote.costPoints
+  };
+}
+
+export async function createGenerationTask(options: {
+  user: User & { _id: Types.ObjectId };
+  toolKey: string;
+  prompt: string;
+  modeKey?: string;
+  params?: Record<string, unknown>;
+  modelKey?: string;
+  inputAssetIds?: Types.ObjectId[];
+  inputAssets?: Record<string, Types.ObjectId[]>;
+  retryFromTaskId?: Types.ObjectId;
+}) {
+  const {
+    tool,
+    prompt,
+    validated,
+    modelMeta,
+    costPoints,
+    outputType
+  } = await resolveGenerationQuote({
+    userId: options.user._id,
+    toolKey: options.toolKey,
+    prompt: options.prompt,
+    modeKey: options.modeKey,
+    params: options.params,
+    modelKey: options.modelKey,
+    inputAssetIds: options.inputAssetIds,
+    inputAssets: options.inputAssets
+  });
 
   let taskResult: any = null;
   let workResult: any = null;
@@ -496,7 +789,9 @@ export async function createGenerationTask(options: {
           ...validated.params,
           ...(modelMeta.modelKey ? { modelKey: modelMeta.modelKey } : {})
         },
+        modeKey: validated.modeKey,
         inputAssetIds: validated.inputAssetIds,
+        inputAssets: validated.inputAssets,
         status: "queued",
         costPoints,
         consumedTransactionId: consume._id,
@@ -519,10 +814,12 @@ export async function createGenerationTask(options: {
           ...validated.params,
           ...(modelMeta.modelKey ? { modelKey: modelMeta.modelKey } : {})
         },
+        modeKey: validated.modeKey,
+        inputAssets: validated.inputAssets,
         modelKey: modelMeta.modelKey,
         capabilityKey: modelMeta.capabilityKey,
         providerKey: modelMeta.providerKey,
-        type: tool.category === "video" ? "video" : "image",
+        type: outputType === "video" ? "video" : outputType === "audio" ? "audio" : "image",
         status: "queued",
         downloadEnabled: PUBLIC_DOWNLOAD_DEFAULT,
         galleryVisible: false,
@@ -559,9 +856,11 @@ export async function retryGenerationTask(taskId: Types.ObjectId, options: { use
     user: user as any,
     toolKey: task.toolKey,
     prompt: task.prompt,
+    modeKey: task.modeKey,
     params: task.params as Record<string, unknown>,
     modelKey: task.modelKey,
     inputAssetIds: task.inputAssetIds as Types.ObjectId[],
+    inputAssets: task.inputAssets as Record<string, Types.ObjectId[]>,
     retryFromTaskId: task._id
   });
 }
@@ -933,7 +1232,7 @@ export async function processGenerationTask(taskId: Types.ObjectId, options: { a
 
   const expectedAssetCount = task.inputAssetIds?.length || 0;
   const inputAssets = task.inputAssetIds?.length
-    ? await AssetModel.find({ _id: { $in: task.inputAssetIds }, userId: task.userId, deletedAt: null }).select("url type mimeType").lean()
+    ? await AssetModel.find({ _id: { $in: task.inputAssetIds }, userId: task.userId, deletedAt: null }).select("url type mimeType size").lean()
     : [];
   if (expectedAssetCount && inputAssets.length !== expectedAssetCount) {
     return failProcessingTask(task, {
@@ -944,16 +1243,28 @@ export async function processGenerationTask(taskId: Types.ObjectId, options: { a
 
   let result;
   try {
+    const assetPayloads = inputAssets.map((asset: any) => ({
+      id: String(asset._id),
+      url: asset.url,
+      type: asset.type,
+      mimeType: asset.mimeType
+    }));
+    const assetById = new Map(assetPayloads.map((asset: any) => [asset.id, asset]));
+    const inputAssetSlots = Object.fromEntries(
+      Object.entries(task.inputAssets || {}).map(([slotKey, ids]) => [
+        slotKey,
+        ([] as unknown[]).concat(ids as any || [])
+          .map((id) => assetById.get(String(id)))
+          .filter(Boolean)
+      ])
+    );
     const generationInput = {
       taskId: task._id.toString(),
       toolKey: task.toolKey,
       prompt: task.prompt,
       params: task.params as Record<string, unknown>,
-      inputAssets: inputAssets.map((asset: any) => ({
-        url: asset.url,
-        type: asset.type,
-        mimeType: asset.mimeType
-      })),
+      inputAssets: assetPayloads,
+      inputAssetSlots,
       resultCount: 1
     } as const;
     result = task.modelKey

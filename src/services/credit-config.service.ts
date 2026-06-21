@@ -1,5 +1,5 @@
-import { BUSINESS_LIMITS } from "../config/business.js";
 import { CreditRuleModel, RechargeSettingModel } from "../models/index.js";
+import { ECONOMY_POINT_RATES } from "./economy.service.js";
 
 export type CreditPolicy = {
   currency: "CNY";
@@ -20,7 +20,7 @@ export type RechargePolicy = {
 
 export const defaultCreditPolicy: CreditPolicy = {
   currency: "CNY",
-  pointRate: BUSINESS_LIMITS.pointRate,
+  pointRate: ECONOMY_POINT_RATES.CNY,
   newUserGrantPoints: 70,
   generationFailureRollback: true,
   allowPayPerGeneration: true
@@ -28,7 +28,7 @@ export const defaultCreditPolicy: CreditPolicy = {
 
 export const defaultRechargePolicy: RechargePolicy = {
   currency: "CNY",
-  pointRate: BUSINESS_LIMITS.pointRate,
+  pointRate: ECONOMY_POINT_RATES.CNY,
   minAmountCents: 100,
   maxAmountCents: 999900,
   allowCustomAmount: true,
@@ -49,7 +49,7 @@ export async function getCreditPolicy(): Promise<CreditPolicy> {
   const value = (config?.value || {}) as Record<string, unknown>;
   return {
     currency: "CNY",
-    pointRate: numberValue(value.pointRate, defaultCreditPolicy.pointRate),
+    pointRate: ECONOMY_POINT_RATES.CNY,
     newUserGrantPoints: numberValue(value.newUserGrantPoints, defaultCreditPolicy.newUserGrantPoints),
     generationFailureRollback: boolValue(value.generationFailureRollback, defaultCreditPolicy.generationFailureRollback),
     allowPayPerGeneration: boolValue(value.allowPayPerGeneration, defaultCreditPolicy.allowPayPerGeneration)
@@ -64,7 +64,7 @@ export async function getRechargePolicy(): Promise<RechargePolicy> {
   const value = (config?.value || {}) as Record<string, unknown>;
   return {
     currency: "CNY",
-    pointRate: numberValue(value.pointRate, creditPolicy.pointRate),
+    pointRate: ECONOMY_POINT_RATES.CNY,
     minAmountCents: numberValue(value.minAmountCents, defaultRechargePolicy.minAmountCents),
     maxAmountCents: numberValue(value.maxAmountCents, defaultRechargePolicy.maxAmountCents),
     allowCustomAmount: boolValue(value.allowCustomAmount, defaultRechargePolicy.allowCustomAmount),

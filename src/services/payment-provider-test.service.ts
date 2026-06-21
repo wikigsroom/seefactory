@@ -17,7 +17,6 @@ type PaymentProviderConfig = {
   responseTokenPath?: string;
   headers?: Record<string, string>;
   botToken?: string;
-  starCnyRate?: number;
   apiKey?: string;
   apiBaseUrl?: string;
   bridgeApiBaseUrl?: string;
@@ -177,7 +176,7 @@ function buildPreview(provider: string, config: PaymentProviderConfig) {
       ...base,
       invokeType: "telegram-stars-invoice",
       currency: "XTR",
-      starCnyRate: config.starCnyRate || env.TELEGRAM_STARS_CNY_RATE
+      starsPointRate: "10 Stars = 1 point"
     };
   }
   if (provider === "crypto_bridge") {
@@ -217,11 +216,12 @@ function checksForProvider(provider: string, config: PaymentProviderConfig) {
   } else if (provider === "telegram-stars") {
     makeCheck(checks, "botToken", "Telegram Bot Token", readString(config, ["botToken"], env.TELEGRAM_BOT_TOKEN));
     checks.push({
-      key: "starCnyRate",
-      label: "Stars/CNY 折算",
-      ok: Number(config.starCnyRate || env.TELEGRAM_STARS_CNY_RATE) > 0,
+      key: "starsPointRate",
+      label: "Stars 固定换点",
+      ok: true,
       required: true,
-      source: config.starCnyRate ? "admin_config" : "env"
+      source: "derived",
+      message: "10 Telegram Stars = 1 点"
     });
   } else if (provider === "crypto_bridge") {
     makeCheck(checks, "bridgeApiKeys", "Bridge API Keys", readString({}, [], env.BRIDGE_API_KEYS));

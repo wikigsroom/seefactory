@@ -116,9 +116,33 @@ for (const pattern of [
   "attachProviderModelMappings",
   "mappedModelKey: model.modelKey",
   "mappedPriceCents: model.priceCents ?? model.pricePoints ?? 0",
-  "normalizeAdminResourceWrite(resource, req.body || {})"
+  "normalizeAdminResourceWriteForMutation(resource, req.body || {})",
+  "normalizeAdminResourceWriteForMutation(resource, req.body || {}, before)"
 ]) {
   assertIncludes(adminRoutesSource, pattern, `Provider/model admin contract must include ${pattern}.`);
+}
+
+for (const pattern of [
+  "function adminToolModeOptions",
+  "async function assertAdminToolConfig",
+  "ADMIN_TOOL_CONFIG_INVALID",
+  "Home tabs only support recommended, ai_image and ai_video.",
+  "Mode outputType must be included in tool outputTypes.",
+  "adminRequiredSlots",
+  "adminHasRequiredAssetType",
+  "adminFindRequiredSlot",
+  "Image-driven mode must define at least one required image asset slot.",
+  "text_to_image mode must not require input asset slots.",
+  "multi_image_fusion requires one image asset slot with minCount at least 2.",
+  "video_extend requires a required source_video asset slot accepting video.",
+  "first_last_frame_video requires first_frame and last_frame image slots.",
+  "action_clone_video requires a motion_reference asset slot.",
+  "defaultModelKey must be included in allowedModels/options.models.",
+  "ModelCapabilityModel.find({ modelKey: { $in: modelKeys }, deletedAt: null })",
+  "adminCapabilityInputModalities",
+  "adminCapabilityOutputModalities"
+]) {
+  assertIncludes(adminRoutesSource, pattern, `Admin tool config validation must include ${pattern}.`);
 }
 
 for (const pattern of [
@@ -154,7 +178,6 @@ for (const pattern of [
   "adminRouter.post(\"/gallery-works/:id/hide\"",
   "adminRouter.post(\"/gallery-works/:id/restore\"",
   "adminRouter.patch(\"/:resource/:id\"",
-  "adminRouter.patch(\"/wallet-withdrawals/:id\"",
   "adminRouter.post(\"/payment-orders/:id/mark-paid\"",
   "adminRouter.post(\"/payment-orders/:id/close\"",
   "adminRouter.post(\"/payment-orders/:id/mark-failed\"",
@@ -163,6 +186,9 @@ for (const pattern of [
 ]) {
   assertIncludes(adminRoutesSource, pattern, `Dedicated admin action route must remain available: ${pattern}.`);
 }
+assertIncludes(adminRoutesSource, "adminRouter.patch(\"/wallet-withdrawals/:id\"", "Closed wallet withdrawal patch route must remain available for legacy clients.");
+assertIncludes(adminRoutesSource, "throwWalletWithdrawalClosed()", "Wallet withdrawal patch route must be closed to approval, rejection and payout actions.");
+assert.ok(!adminRoutesSource.includes("adminUpdateWalletWithdrawal"), "Admin routes must not invoke wallet withdrawal mutation service.");
 
 console.log(JSON.stringify({
   checked: [
@@ -172,7 +198,9 @@ console.log(JSON.stringify({
     "generic create/update/delete/restore routes enforce mutation boundaries",
     "admin sanitizer converts Mongo ObjectId values to stable string ids",
     "provider/model admin contract aligns provider fields, priceCents and mapped upstream model DTOs",
+    "tool admin writes validate modes, asset slots, multimodal mode boundaries, homepage tabs and model capabilities",
     "payment order status still requires dedicated action endpoint",
-    "dedicated gallery, withdrawal, payment and sub-order action routes remain available"
+    "dedicated gallery, payment and sub-order action routes remain available",
+    "wallet withdrawal patch route is preserved only as a closed legacy guard"
   ]
 }, null, 2));

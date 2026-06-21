@@ -9,6 +9,7 @@ export type GenerationToolCatalogItem = {
   modelKey: string;
   description: string;
   featured?: boolean;
+  homeRecommended?: boolean;
 };
 
 export type CustomResolutionSpec = {
@@ -183,7 +184,7 @@ export const generationToolCatalog: GenerationToolCatalogItem[] = [
     cost: 5,
     modelKey: "newapi.gpt-image-2",
     description: "使用 GPT Image 2 生成通用高质量图像。",
-    featured: true
+    homeRecommended: true
   },
   {
     toolKey: "image-gpt-image-2-4k",
@@ -193,7 +194,7 @@ export const generationToolCatalog: GenerationToolCatalogItem[] = [
     cost: 10,
     modelKey: "newapi.gpt-image-2-4k",
     description: "使用 GPT Image 2 4K 生成更高规格图像。",
-    featured: true
+    homeRecommended: true
   },
   {
     toolKey: "image-oai-4k-gpt-image-2",
@@ -212,7 +213,7 @@ export const generationToolCatalog: GenerationToolCatalogItem[] = [
     cost: 5,
     modelKey: "newapi.Qwen-Image-2.0",
     description: "使用 Qwen Image 2.0 生成中文语义友好的图像。",
-    featured: true
+    homeRecommended: true
   },
   {
     toolKey: "image-happyhorse-1",
@@ -339,7 +340,7 @@ export const generationToolCatalog: GenerationToolCatalogItem[] = [
     cost: 5,
     modelKey: "newapi.jimeng-5.0",
     description: "使用即梦 5.0 生成图像。",
-    featured: true
+    homeRecommended: true
   },
   {
     toolKey: "image-jimeng-image-3-0",
@@ -403,7 +404,7 @@ export const generationToolCatalog: GenerationToolCatalogItem[] = [
     cost: 5,
     modelKey: "newapi.jimeng-image-5.0",
     description: "使用即梦图像 5.0 生成图像。",
-    featured: true
+    homeRecommended: true
   },
   {
     toolKey: "video-doubao-video",
@@ -449,7 +450,7 @@ export const generationToolCatalog: GenerationToolCatalogItem[] = [
     cost: 30,
     modelKey: "newapi.jimeng-video-3.0-fast",
     description: "使用即梦视频 3.0 Fast 快速生成短视频。",
-    featured: true
+    homeRecommended: true
   },
   {
     toolKey: "video-jimeng-video-3-0-pro",
@@ -468,7 +469,7 @@ export const generationToolCatalog: GenerationToolCatalogItem[] = [
     cost: 45,
     modelKey: "newapi.jimeng-video-3.5-pro",
     description: "使用即梦视频 3.5 Pro 生成高质量短视频。",
-    featured: true
+    homeRecommended: true
   },
   {
     toolKey: "video-jimeng-seedance-2-0",
@@ -604,7 +605,7 @@ export const generationToolCatalog: GenerationToolCatalogItem[] = [
     cost: 45,
     modelKey: "newapi.kling-v3",
     description: "使用可灵 V3 生成高质量短视频。",
-    featured: true
+    homeRecommended: true
   },
   {
     toolKey: "video-kling-video-2-0",
@@ -731,6 +732,27 @@ function toolFields(mode: GenerationToolMode) {
   return ["prompt", "style", "ratio", "resolution", "duration", "model"];
 }
 
+function outputTypeForMode(mode: GenerationToolMode) {
+  return mode === "image" ? "image" : "video";
+}
+
+function modeKeyForTool(item: GenerationToolCatalogItem) {
+  if (item.mode === "image") return "text_to_image";
+  return item.mode;
+}
+
+function assetSlotsForTool(item: GenerationToolCatalogItem) {
+  if (item.mode !== "image_to_video") return [];
+  return [{
+    slotKey: "reference_image",
+    label: "参考图",
+    acceptTypes: ["image"],
+    minCount: 1,
+    maxCount: 1,
+    required: true
+  }];
+}
+
 function toolOptions(item: GenerationToolCatalogItem) {
   const resolutionSpec = resolutionSpecForTool(item);
   const base = item.mode === "image"
@@ -766,8 +788,39 @@ function toolOptions(item: GenerationToolCatalogItem) {
   };
 }
 
+function toolModes(item: GenerationToolCatalogItem) {
+  return [{
+    modeKey: modeKeyForTool(item),
+    name: item.mode === "image_to_video" ? "图生视频" : item.mode === "text_to_video" ? "文生视频" : "文生图",
+    outputType: outputTypeForMode(item.mode),
+    fields: toolFields(item.mode),
+    assetSlots: assetSlotsForTool(item),
+    costPoints: item.cost,
+    allowedModels: [item.modelKey],
+    defaultModelKey: item.modelKey,
+    options: toolOptions(item),
+    default: true,
+    enabled: true
+  }];
+}
+
 export function buildGenerationTools() {
   return generationToolCatalog.map((item, index) => ({
+    modes: toolModes(item),
+    assetSlots: assetSlotsForTool(item),
+    outputTypes: [outputTypeForMode(item.mode)],
+    homeTabs: [
+      ...(item.homeRecommended ? ["recommended"] : []),
+      outputTypeForMode(item.mode) === "image" ? "ai_image" : "ai_video"
+    ],
+    homeRecommended: Boolean(item.homeRecommended),
+    homeSort: 1000 - index * 10,
+    searchKeywords: [
+      item.category === "image" ? "生图" : "生视频",
+      item.mode === "image_to_video" ? "图生视频" : item.mode === "text_to_video" ? "文生视频" : "文生图",
+      item.name,
+      item.modelKey
+    ],
     toolKey: item.toolKey,
     name: item.name,
     category: item.category,
@@ -776,7 +829,7 @@ export function buildGenerationTools() {
     cost: item.cost,
     fields: toolFields(item.mode),
     options: toolOptions(item),
-    featured: Boolean(item.featured),
+    featured: Boolean(item.homeRecommended),
     enabled: true,
     sort: 1000 - index * 10
   }));

@@ -49,7 +49,7 @@ import { retryGenerationTask, rollbackTask } from "../services/generation.servic
 import { adminMarkPaymentOrderPaid, adminUpdatePaymentOrderStatus, syncCryptoPaymentStatus } from "../services/payment.service.js";
 import { testPaymentProviderConfig } from "../services/payment-provider-test.service.js";
 import { getDeploymentReadiness } from "../services/readiness.service.js";
-import { adminUpdateWalletWithdrawal } from "../services/wallet.service.js";
+import { throwWalletWithdrawalClosed } from "../services/wallet.service.js";
 import {
   createProvider,
   mapProviderModelToCapability,
@@ -362,6 +362,307 @@ function normalizeAdminResourceWrite(resource: string, body: Record<string, unkn
     ...(priceCents !== undefined ? { priceCents, pricePoints: priceCents } : {})
   };
   return next;
+}
+
+function adminStringList(value: unknown) {
+  if (Array.isArray(value)) return value.map((item) => String(item || "").trim()).filter(Boolean);
+  if (typeof value === "string") {
+    return value.split(",").map((item) => item.trim()).filter(Boolean);
+  }
+  return [];
+}
+
+function adminObjectList(value: unknown) {
+  return Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
+    : [];
+}
+
+function adminPlainObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function adminModeKey(mode: Record<string, unknown>, index: number) {
+  return String(mode.modeKey || mode.key || mode.id || `mode_${index + 1}`).trim();
+}
+
+function adminToolModeOptions(tool: Record<string, unknown>, mode?: Record<string, unknown>) {
+  const modeLevel: Record<string, unknown> = {};
+  if (mode) {
+    const allowedModels = adminStringList(mode.allowedModels);
+    if (allowedModels.length) modeLevel.models = allowedModels;
+    if (mode.defaultModelKey) modeLevel.defaultModelKey = mode.defaultModelKey;
+  }
+  return {
+    ...adminPlainObject(tool.options),
+    ...modeLevel,
+    ...adminPlainObject(mode?.options)
+  };
+}
+
+function adminToolOutputType(tool: Record<string, unknown>, mode?: Record<string, unknown>) {
+  const explicit = String(mode?.outputType || "").trim().toLowerCase();
+  if (explicit) return explicit;
+  const outputTypes = adminStringList(tool.outputTypes).map((item) => item.toLowerCase());
+  if (outputTypes.length === 1) return outputTypes[0];
+  const category = String(tool.category || "").toLowerCase();
+  if (category.includes("video")) return "video";
+  if (category.includes("audio")) return "audio";
+  if (category.includes("text")) return "text";
+  return "image";
+}
+
+function adminToolOutputTypes(tool: Record<string, unknown>) {
+  const outputTypes = new Set(adminStringList(tool.outputTypes).map((item) => item.toLowerCase()));
+  adminObjectList(tool.modes).forEach((mode) => {
+    const outputType = adminToolOutputType(tool, mode);
+    if (outputType) outputTypes.add(outputType);
+  });
+  if (!outputTypes.size) outputTypes.add(adminToolOutputType(tool));
+  return outputTypes;
+}
+
+function adminSlotKey(slot: Record<string, unknown>) {
+  return String(slot.slotKey || slot.key || slot.name || "").trim();
+}
+
+function adminSlotMinCount(slot: Record<string, unknown>) {
+  if (slot.required === false) return Math.max(0, Number(slot.minCount ?? slot.min ?? 0) || 0);
+  return Math.max(1, Number(slot.minCount ?? slot.min ?? 1) || 1);
+}
+
+function adminSlotMaxCount(slot: Record<string, unknown>) {
+  const fallback = slot.multiple ? 6 : 1;
+  return Math.max(adminSlotMinCount(slot), Number(slot.maxCount ?? slot.max ?? fallback) || fallback);
+}
+
+function adminSlotAcceptTypes(slot: Record<string, unknown>) {
+  const types = adminStringList(slot.acceptTypes || slot.types || slot.type).map((item) => item.toLowerCase());
+  return types.length ? types : ["image"];
+}
+
+function adminSlotsForMode(tool: Record<string, unknown>, mode?: Record<string, unknown>): Array<Record<string, unknown> & { slotKey: string }> {
+  const rawSlots = Array.isArray(mode?.assetSlots) ? mode?.assetSlots : tool.assetSlots;
+  return adminObjectList(rawSlots).map((slot): Record<string, unknown> & { slotKey: string } => ({
+    ...slot,
+    slotKey: adminSlotKey(slot)
+  })).filter((slot) => slot.slotKey);
+}
+
+function adminModeNeedsInputAsset(modeKey: string) {
+  return (
+    modeKey.includes("text_image_to_image") ||
+    modeKey.includes("image_to_image") ||
+    modeKey.includes("image_to_video") ||
+    modeKey.includes("first_last_frame_video") ||
+    modeKey.includes("action_clone_video")
+  );
+}
+
+function adminRequiredSlots(slots: Array<Record<string, unknown> & { slotKey: string }>) {
+  return slots.filter((slot) => adminSlotMinCount(slot) > 0 && slot.required !== false);
+}
+
+function adminHasRequiredAssetType(slots: Array<Record<string, unknown> & { slotKey: string }>, type: string) {
+  return adminRequiredSlots(slots).some((slot) => adminSlotAcceptTypes(slot).includes(type));
+}
+
+function adminFindRequiredSlot(
+  slots: Array<Record<string, unknown> & { slotKey: string }>,
+  slotKey: string,
+  types: string[]
+) {
+  return adminRequiredSlots(slots).find((slot) => (
+    slot.slotKey === slotKey &&
+    adminSlotAcceptTypes(slot).some((type) => types.includes(type))
+  ));
+}
+
+function adminCapabilityInputModalities(capability: Record<string, unknown>) {
+  const inputs = new Set(adminStringList(capability.inputModalities).map((item) => item.toLowerCase()));
+  const nodeType = String(capability.nodeType || "").toLowerCase();
+  const capabilityKey = String(capability.capabilityKey || "").toLowerCase();
+  if (!inputs.size) inputs.add("text");
+  if (nodeType.includes("image_to") || nodeType.includes("first_last") || capabilityKey.includes("image")) inputs.add("image");
+  if (nodeType.includes("video_to") || nodeType.includes("action_clone") || capabilityKey.includes("video.input")) inputs.add("video");
+  return inputs;
+}
+
+function adminCapabilityOutputModalities(capability: Record<string, unknown>) {
+  const outputs = new Set(adminStringList(capability.outputModalities).map((item) => item.toLowerCase()));
+  const modality = String(capability.modality || "").toLowerCase();
+  if (modality) outputs.add(modality);
+  return outputs;
+}
+
+async function assertAdminToolConfig(tool: Record<string, unknown>) {
+  const fieldErrors: Record<string, string> = {};
+  const outputTypes = adminToolOutputTypes(tool);
+  const allowedOutputTypes = new Set(["image", "video", "audio", "text"]);
+  const allowedHomeTabs = new Set(["recommended", "ai_image", "ai_video"]);
+  const allowedAssetTypes = new Set(["image", "video", "audio", "file"]);
+
+  for (const outputType of outputTypes) {
+    if (!allowedOutputTypes.has(outputType)) {
+      fieldErrors.outputTypes = "Tool outputTypes only support image, video, audio or text.";
+    }
+  }
+
+  for (const homeTab of adminStringList(tool.homeTabs)) {
+    if (!allowedHomeTabs.has(homeTab)) {
+      fieldErrors.homeTabs = "Home tabs only support recommended, ai_image and ai_video.";
+    }
+    if (homeTab === "ai_image" && !outputTypes.has("image")) {
+      fieldErrors.homeTabs = "ai_image tab requires at least one image output mode.";
+    }
+    if (homeTab === "ai_video" && !outputTypes.has("video")) {
+      fieldErrors.homeTabs = "ai_video tab requires at least one video output mode.";
+    }
+  }
+
+  const modelRequirements = new Map<string, Array<{
+    expectedOutputType: string;
+    inputTypes: string[];
+    field: string;
+  }>>();
+  const modes = adminObjectList(tool.modes).filter((mode) => mode.enabled !== false);
+  const modeEntries = modes.length ? modes.map((mode, index) => ({ mode, index })) : [{ mode: undefined, index: -1 }];
+  const seenModeKeys = new Set<string>();
+
+  for (const { mode, index } of modeEntries) {
+    const path = mode ? `modes.${index}` : "options";
+    const modeKey = mode ? adminModeKey(mode, index) : "";
+    if (mode) {
+      if (!modeKey) fieldErrors[`${path}.modeKey`] = "Mode key is required.";
+      if (seenModeKeys.has(modeKey)) fieldErrors[`${path}.modeKey`] = "Mode key must be unique.";
+      seenModeKeys.add(modeKey);
+    }
+
+    const outputType = adminToolOutputType(tool, mode);
+    if (mode && !adminStringList(tool.outputTypes).map((item) => item.toLowerCase()).includes(outputType)) {
+      fieldErrors[`${path}.outputType`] = "Mode outputType must be included in tool outputTypes.";
+    }
+
+    const slots = adminSlotsForMode(tool, mode);
+    const seenSlotKeys = new Set<string>();
+    const requiredInputTypes = new Set<string>();
+    for (const slot of slots) {
+      const slotKey = String(slot.slotKey);
+      const slotPath = `${path}.assetSlots.${slotKey}`;
+      const minCount = adminSlotMinCount(slot);
+      const maxCount = adminSlotMaxCount(slot);
+      const acceptTypes = adminSlotAcceptTypes(slot);
+      if (seenSlotKeys.has(slotKey)) fieldErrors[slotPath] = "Asset slot key must be unique in the mode.";
+      seenSlotKeys.add(slotKey);
+      if (minCount > maxCount) fieldErrors[`${slotPath}.maxCount`] = "Asset slot maxCount cannot be lower than minCount.";
+      if (slot.required !== false && minCount < 1) fieldErrors[`${slotPath}.minCount`] = "Required asset slot minCount must be at least 1.";
+      for (const type of acceptTypes) {
+        if (!allowedAssetTypes.has(type)) fieldErrors[`${slotPath}.acceptTypes`] = "Asset slot acceptTypes only support image, video, audio or file.";
+      }
+      if (minCount > 0) {
+        if (acceptTypes.includes("image")) requiredInputTypes.add("image");
+        if (acceptTypes.includes("video")) requiredInputTypes.add("video");
+        if (acceptTypes.includes("audio")) requiredInputTypes.add("audio");
+      }
+    }
+
+    if (mode && adminModeNeedsInputAsset(modeKey) && !adminHasRequiredAssetType(slots, "image")) {
+      fieldErrors[`${path}.assetSlots`] = "Image-driven mode must define at least one required image asset slot.";
+    }
+    if (modeKey.includes("text_to_image") && adminRequiredSlots(slots).length) {
+      fieldErrors[`${path}.assetSlots`] = "text_to_image mode must not require input asset slots.";
+    }
+    if (modeKey.includes("multi_image_fusion")) {
+      const slot = slots.find((item) => adminSlotMinCount(item) >= 2 && adminSlotAcceptTypes(item).includes("image"));
+      if (!slot) {
+        fieldErrors[`${path}.assetSlots`] = "multi_image_fusion requires one image asset slot with minCount at least 2.";
+      }
+    }
+    if (modeKey.includes("video_extend")) {
+      const slot = adminFindRequiredSlot(slots, "source_video", ["video"]);
+      if (!slot) {
+        fieldErrors[`${path}.assetSlots.source_video`] = "video_extend requires a required source_video asset slot accepting video.";
+      }
+    }
+    if (modeKey.includes("first_last_frame_video")) {
+      for (const requiredKey of ["first_frame", "last_frame"]) {
+        const slot = slots.find((item) => item.slotKey === requiredKey);
+        if (!slot || adminSlotMinCount(slot) < 1 || !adminSlotAcceptTypes(slot).includes("image")) {
+          fieldErrors[`${path}.assetSlots.${requiredKey}`] = "first_last_frame_video requires first_frame and last_frame image slots.";
+        }
+      }
+    }
+    if (modeKey.includes("action_clone_video")) {
+      const slot = slots.find((item) => item.slotKey === "motion_reference");
+      if (!slot || adminSlotMinCount(slot) < 1 || !adminSlotAcceptTypes(slot).some((type) => ["video", "image"].includes(type))) {
+        fieldErrors[`${path}.assetSlots.motion_reference`] = "action_clone_video requires a motion_reference asset slot.";
+      }
+    }
+
+    const options = adminToolModeOptions(tool, mode);
+    const allowedModels = adminStringList(options.models);
+    const defaultModelKey = String(options.defaultModelKey || "").trim();
+    if (defaultModelKey && allowedModels.length && !allowedModels.includes(defaultModelKey)) {
+      fieldErrors[`${path}.defaultModelKey`] = "defaultModelKey must be included in allowedModels/options.models.";
+    }
+    for (const modelKey of Array.from(new Set([...allowedModels, defaultModelKey].filter(Boolean)))) {
+      const items = modelRequirements.get(modelKey) || [];
+      items.push({
+        expectedOutputType: outputType,
+        inputTypes: Array.from(requiredInputTypes),
+        field: `${path}.models`
+      });
+      modelRequirements.set(modelKey, items);
+    }
+  }
+
+  if (modelRequirements.size) {
+    const modelKeys = Array.from(modelRequirements.keys());
+    const models = await ModelCapabilityModel.find({ modelKey: { $in: modelKeys }, deletedAt: null }).lean();
+    const modelByKey = new Map(models.map((model: any) => [String(model.modelKey), model as Record<string, unknown>]));
+    for (const modelKey of modelKeys) {
+      const capability = modelByKey.get(modelKey);
+      const requirements = modelRequirements.get(modelKey) || [];
+      if (!capability) {
+        fieldErrors[requirements[0]?.field || "options.models"] = `Model ${modelKey} is not configured in model capabilities.`;
+        continue;
+      }
+      const outputs = adminCapabilityOutputModalities(capability);
+      const inputs = adminCapabilityInputModalities(capability);
+      for (const requirement of requirements) {
+        if (requirement.expectedOutputType && !outputs.has(requirement.expectedOutputType)) {
+          fieldErrors[requirement.field] = `Model ${modelKey} does not support ${requirement.expectedOutputType} output.`;
+        }
+        for (const inputType of requirement.inputTypes) {
+          if (!inputs.has(inputType)) {
+            fieldErrors[requirement.field] = `Model ${modelKey} does not support ${inputType} input required by this mode.`;
+          }
+        }
+      }
+    }
+  }
+
+  if (Object.keys(fieldErrors).length) {
+    throw new ApiError(422, "ADMIN_TOOL_CONFIG_INVALID", "Tool configuration is invalid.", {
+      fieldErrors,
+      action: "fix_form"
+    });
+  }
+}
+
+async function normalizeAdminResourceWriteForMutation(
+  resource: string,
+  body: Record<string, unknown>,
+  current: Record<string, unknown> | null = null
+) {
+  const normalized = normalizeAdminResourceWrite(resource, body);
+  if (resource === "tools") {
+    await assertAdminToolConfig({
+      ...(current || {}),
+      ...normalized
+    });
+  }
+  return normalized;
 }
 
 async function attachProviderModelMappings(rows: Record<string, unknown>[]) {
@@ -2088,21 +2389,7 @@ adminRouter.get("/wallet-withdrawals/:id", requireAdmin, asyncHandler(async (req
 }));
 
 adminRouter.patch("/wallet-withdrawals/:id", requireAdmin, asyncHandler(async (req, res) => {
-  const body = z.object({
-    status: z.enum(["approved", "rejected", "paid"]),
-    payoutRef: z.string().optional(),
-    adminNote: z.string().optional()
-  }).parse(req.body || {});
-  const before = await WalletWithdrawalModel.findById(req.params.id).lean();
-  const result = await adminUpdateWalletWithdrawal({
-    withdrawalId: req.params.id,
-    status: body.status,
-    payoutRef: body.payoutRef,
-    adminNote: body.adminNote,
-    adminId: req.auth!.objectId
-  });
-  await writeAudit(req, `wallet_withdrawal_${body.status}`, "wallet-withdrawals", req.params.id, result, before);
-  ok(res, result);
+  throwWalletWithdrawalClosed();
 }));
 
 adminRouter.get("/payment/telegram-stars-orders", requireAdmin, asyncHandler(async (req, res) => {
@@ -2762,11 +3049,10 @@ adminRouter.post("/:resource", requireAdmin, asyncHandler(async (req, res) => {
   }
   const model = assertGenericMutationResource(resource, "create");
   assertCryptoBridgeProviderConfigPolicy(resource, req.body || {});
-  const doc = await model.create(
-    resource === "crypto-acquiring-settings"
-      ? withCryptoBridgeAcquiringDefaults(req.body || {})
-      : normalizeAdminResourceWrite(resource, req.body || {})
-  );
+  const writePayload = resource === "crypto-acquiring-settings"
+    ? withCryptoBridgeAcquiringDefaults(req.body || {})
+    : await normalizeAdminResourceWriteForMutation(resource, req.body || {});
+  const doc = await model.create(writePayload);
   if (resource === "crypto-acquiring-settings") {
     await reconcileAfterCryptoAcquiringChange(doc);
   }
@@ -2896,11 +3182,12 @@ adminRouter.patch("/:resource/:id", requireAdmin, asyncHandler(async (req, res) 
   const model = assertGenericMutationResource(resource, "update");
   const before = await model.findById(req.params.id).lean() as Record<string, unknown> | null;
   assertCryptoBridgeProviderConfigPolicy(resource, req.body || {}, before);
+  const writePayload = resource === "crypto-acquiring-settings"
+    ? withCryptoBridgeAcquiringDefaults(req.body || {}, before || {})
+    : await normalizeAdminResourceWriteForMutation(resource, req.body || {}, before);
   const doc = assertFound(await model.findByIdAndUpdate(
     req.params.id,
-    resource === "crypto-acquiring-settings"
-      ? withCryptoBridgeAcquiringDefaults(req.body || {}, before || {})
-      : normalizeAdminResourceWrite(resource, req.body || {}),
+    writePayload,
     { new: true }
   ), "数据不存在");
   if (resource === "crypto-acquiring-settings") {

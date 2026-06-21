@@ -64,6 +64,21 @@ export const initialTools = [
     icon: "image",
     cost: 14,
     fields: ["prompt", "style", "ratio", "resolution"],
+    modes: [{
+      modeKey: "text_to_image",
+      label: "AI 生图",
+      outputType: "image",
+      fields: ["prompt", "style", "ratio", "resolution"],
+      assetSlots: [],
+      enabled: true,
+      default: true
+    }],
+    assetSlots: [],
+    outputTypes: ["image"],
+    homeTabs: ["recommended", "ai_image"],
+    homeRecommended: true,
+    homeSort: 100,
+    searchKeywords: ["生图", "文生图", "灵感草图", "社媒配图"],
     options: {
       ratios: ["1:1", "4:3", "3:4", "16:9", "9:16"],
       resolutions: [
@@ -98,6 +113,21 @@ export const initialTools = [
     icon: "user",
     cost: 28,
     fields: ["upload", "prompt", "style", "ratio"],
+    modes: [{
+      modeKey: "text_image_to_image",
+      label: "图文生图",
+      outputType: "image",
+      fields: ["prompt", "style", "ratio"],
+      assetSlots: [{ slotKey: "reference_image", label: "参考图", type: "image", required: true, minCount: 1, maxCount: 1, acceptTypes: ["image"] }],
+      enabled: true,
+      default: true
+    }],
+    assetSlots: [{ slotKey: "reference_image", label: "参考图", type: "image", required: true, minCount: 1, maxCount: 1, acceptTypes: ["image"] }],
+    outputTypes: ["image"],
+    homeTabs: ["recommended", "ai_image"],
+    homeRecommended: true,
+    homeSort: 90,
+    searchKeywords: ["生图", "图文生图", "头像", "写真"],
     options: { ratios: ["1:1", "3:4", "9:16"] },
     featured: true,
     sort: 90
@@ -110,6 +140,21 @@ export const initialTools = [
     icon: "video",
     cost: 70,
     fields: ["prompt", "style", "duration", "ratio"],
+    modes: [{
+      modeKey: "text_to_video",
+      label: "AI 生视频",
+      outputType: "video",
+      fields: ["prompt", "style", "duration", "ratio"],
+      assetSlots: [],
+      enabled: true,
+      default: true
+    }],
+    assetSlots: [],
+    outputTypes: ["video"],
+    homeTabs: ["recommended", "ai_video"],
+    homeRecommended: true,
+    homeSort: 80,
+    searchKeywords: ["生视频", "文生视频", "短视频"],
     options: { durations: ["5 秒", "8 秒", "12 秒"] },
     featured: true,
     sort: 80
@@ -122,6 +167,21 @@ export const initialTools = [
     icon: "package",
     cost: 35,
     fields: ["upload", "prompt", "style", "ratio"],
+    modes: [{
+      modeKey: "text_image_to_image",
+      label: "图文生图",
+      outputType: "image",
+      fields: ["prompt", "style", "ratio"],
+      assetSlots: [{ slotKey: "reference_image", label: "商品参考图", type: "image", required: true, minCount: 1, maxCount: 1, acceptTypes: ["image"] }],
+      enabled: true,
+      default: true
+    }],
+    assetSlots: [{ slotKey: "reference_image", label: "商品参考图", type: "image", required: true, minCount: 1, maxCount: 1, acceptTypes: ["image"] }],
+    outputTypes: ["image"],
+    homeTabs: ["ai_image"],
+    homeRecommended: false,
+    homeSort: 70,
+    searchKeywords: ["商品图", "图文生图", "电商", "营销海报"],
     options: { ratios: ["1:1", "3:4", "16:9"] },
     featured: false,
     sort: 70
@@ -241,7 +301,7 @@ export const initialCreditRules = [
     key: "default",
     value: {
       currency: "CNY",
-      pointRate: 7,
+      pointRate: 1,
       newUserGrantPoints: 70,
       generationFailureRollback: true,
       allowPayPerGeneration: true
@@ -255,7 +315,7 @@ export const initialRechargeSettings = [
     key: "default",
     value: {
       currency: "CNY",
-      pointRate: 7,
+      pointRate: 1,
       minAmountCents: 100,
       maxAmountCents: 999900,
       allowCustomAmount: true,

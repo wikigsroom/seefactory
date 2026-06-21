@@ -47,10 +47,18 @@ assertIncludesAll(paymentService, "payment.service.ts", [
 
 const walletService = source("src/services/wallet.service.ts");
 assertIncludesAll(walletService, "wallet.service.ts", [
-  "import { assertAppFeatureEnabled } from \"./app-config.service.js\"",
-  "await assertAppFeatureEnabled(\"recharge\");",
+  "export function throwWalletRechargeClosed(): never",
+  "WALLET_RECHARGE_DISABLED",
   "export async function createCryptoWalletOrder"
 ]);
+assert.ok(
+  walletService.includes("throwWalletRechargeClosed();"),
+  "legacy wallet crypto recharge order route must be permanently closed."
+);
+assert.ok(
+  !walletService.includes("await assertAppFeatureEnabled(\"recharge\");"),
+  "legacy wallet crypto recharge must not rely on a feature gate after wallet recharge is closed."
+);
 
 const agentService = source("src/services/agent.service.ts");
 assertIncludesAll(agentService, "agent.service.ts", [
@@ -96,7 +104,7 @@ console.log(JSON.stringify({
     "AppConfig feature gate service",
     "generation task creation feature gate",
     "payment order creation feature gate",
-    "wallet recharge order feature gate",
+    "closed legacy wallet recharge guard",
     "agent invite binding feature gate",
     "gallery publish/list/detail and public download feature gates",
     "user recharge, generation payment and agent route gates"

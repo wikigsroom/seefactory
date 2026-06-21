@@ -30,20 +30,19 @@ import {
 import { loginByProvider, refreshAuthSession, requireUser, revokeAuthSession } from "../services/auth.service.js";
 import { assertAppFeatureEnabled, isAppFeatureEnabled } from "../services/app-config.service.js";
 import { createXAuthorizeUrl, verifyPlatformLogin, type PlatformProvider } from "../services/platform-auth.service.js";
-import { createGenerationTask, retryGenerationTask, rollbackTask } from "../services/generation.service.js";
+import { createGenerationTask, quoteGenerationCost, retryGenerationTask, rollbackTask } from "../services/generation.service.js";
 import { allowedProvidersForRuntime, applyPlatformPaymentCallback, createCryptoOrder, createPaymentOrder, createPlatformPaymentOrder, createTelegramStarsOrder, handleTelegramStarsUpdate, syncCryptoPaymentStatus } from "../services/payment.service.js";
 import {
-  cancelWalletWithdrawal,
   createCryptoWalletOrder,
-  createWalletWithdrawal,
   getRechargeOptions,
   getWalletOverview,
   getWithdrawalAddress,
   pollCryptoPaymentOnce,
-  saveWithdrawalAddress,
+  throwWalletWithdrawalClosed,
   walletPaymentMessages
 } from "../services/wallet.service.js";
 import { getCreditPolicy, getRechargePolicy } from "../services/credit-config.service.js";
+import { cnyCentsForPoints } from "../services/economy.service.js";
 import { createUploadPolicy, getLocalStoredObject, resolveDownloadUrl, validateUploadedAssetRecord } from "../providers/storage.provider.js";
 import { ApiError, assertFound } from "../utils/apiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -69,6 +68,17 @@ const generationRateLimit = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   max: env.RATE_LIMIT_GENERATION_MAX
 });
+
+const generationAssetIdSchema = z.string().refine((id) => Types.ObjectId.isValid(id), "Invalid asset id.");
+const generationInputAssetEntrySchema = z.object({
+  slotKey: z.string().trim().min(1),
+  assetId: generationAssetIdSchema,
+  order: z.coerce.number().int().min(0).optional()
+});
+const generationInputAssetsSchema = z.union([
+  z.record(z.union([generationAssetIdSchema, z.array(generationAssetIdSchema)])),
+  z.array(generationInputAssetEntrySchema)
+]);
 
 userRouter.get("/files/*", asyncHandler(async (req, res) => {
   const file = await getLocalStoredObject(String(req.params[0] || ""));
@@ -127,6 +137,13 @@ function toPublicToolPayload(tool: any) {
     icon: tool.icon || "sparkles",
     cost: tool.cost ?? 0,
     fields: tool.fields || [],
+    modes: Array.isArray(tool.modes) ? tool.modes : [],
+    assetSlots: Array.isArray(tool.assetSlots) ? tool.assetSlots : [],
+    outputTypes: Array.isArray(tool.outputTypes) ? tool.outputTypes : [],
+    homeTabs: Array.isArray(tool.homeTabs) ? tool.homeTabs : [],
+    homeRecommended: Boolean(tool.homeRecommended),
+    homeSort: tool.homeSort ?? tool.sort ?? 0,
+    searchKeywords: Array.isArray(tool.searchKeywords) ? tool.searchKeywords : [],
     options: tool.options || {},
     featured: Boolean(tool.featured),
     enabled: tool.enabled !== false,
@@ -161,6 +178,63 @@ function stringifyObjectIds(ids: any[] | undefined) {
   return Array.isArray(ids) ? ids.map((id) => String(id)).filter(Boolean) : [];
 }
 
+function modeListOf(tool: any) {
+  return Array.isArray(tool.modes) ? tool.modes.filter((mode: any) => mode && typeof mode === "object" && mode.enabled !== false) : [];
+}
+
+function modeKeyOf(mode: any) {
+  return String(mode?.modeKey || mode?.key || mode?.id || "").trim();
+}
+
+function selectToolModeForRequest(tool: any, modeKey?: string) {
+  const modes = modeListOf(tool);
+  if (!modes.length) return undefined;
+  const requested = String(modeKey || "").trim();
+  if (requested) {
+    const selected = modes.find((mode: any) => modeKeyOf(mode) === requested);
+    if (!selected) {
+      throw new ApiError(422, "GENERATION_MODE_INVALID", "请选择当前工具支持的生成模式", {
+        fieldErrors: { modeKey: "请选择当前工具支持的生成模式" },
+        action: "fix_form"
+      });
+    }
+    return selected;
+  }
+  return modes.find((mode: any) => mode.default === true) || modes[0];
+}
+
+function costPointsForMode(tool: any, mode?: any) {
+  return Math.max(0, Math.ceil(Number(mode?.costPoints ?? mode?.cost ?? tool.cost ?? 0)));
+}
+
+function normalizeGenerationInputAssetsPayload(inputAssets: unknown) {
+  if (!inputAssets) return undefined;
+  if (Array.isArray(inputAssets)) {
+    const grouped: Record<string, Array<{ assetId: string; order: number; index: number }>> = {};
+    inputAssets.forEach((entry: any, index) => {
+      const slotKey = String(entry?.slotKey || "").trim();
+      const assetId = String(entry?.assetId || "").trim();
+      if (!slotKey || !assetId) return;
+      grouped[slotKey] = grouped[slotKey] || [];
+      grouped[slotKey].push({
+        assetId,
+        order: Number.isInteger(entry?.order) ? entry.order : index,
+        index
+      });
+    });
+    return Object.fromEntries(Object.entries(grouped).map(([slotKey, entries]) => [
+      slotKey,
+      entries
+        .sort((a, b) => (a.order - b.order) || (a.index - b.index))
+        .map((entry) => new Types.ObjectId(entry.assetId))
+    ]));
+  }
+  return Object.fromEntries(Object.entries(inputAssets as Record<string, unknown>).map(([slotKey, value]) => [
+    slotKey,
+    ([] as string[]).concat(value as any).map((id) => new Types.ObjectId(id))
+  ]));
+}
+
 function toPublicAssetPayload(asset: any) {
   return {
     id: String(asset._id || asset.id),
@@ -184,7 +258,9 @@ function toPublicGenerationTaskPayload(task: any) {
     capabilityKey: task.capabilityKey,
     prompt: task.prompt,
     params: task.params || {},
+    modeKey: task.modeKey || task.params?.modeKey,
     inputAssetIds: stringifyObjectIds(task.inputAssetIds),
+    inputAssets: task.inputAssets || {},
     status: task.status || "queued",
     resultAssetIds: stringifyObjectIds(task.resultAssetIds),
     resultUrls: task.resultUrls || [],
@@ -230,6 +306,12 @@ function toPublicPaymentOrderPayload(order: any) {
     amountCents: order.amount ?? order.amountCents ?? 0,
     currency: order.currency || "CNY",
     points: order.points ?? 0,
+    sourceCurrency: order.sourceCurrency,
+    sourceAmount: order.sourceAmount,
+    pointRate: order.pointRate,
+    roundingMode: order.roundingMode,
+    creditedPoints: order.creditedPoints,
+    rateVersion: order.rateVersion,
     payScene: order.payScene || "recharge",
     generationTaskId: order.generationTaskId ? String(order.generationTaskId) : undefined,
     status: order.status || "pending",
@@ -251,6 +333,12 @@ function toPublicCryptoPaymentPayload(payment: any) {
     amountCents: payment.amountCents ?? 0,
     currency: payment.currency || "USD",
     points: payment.points ?? 0,
+    sourceCurrency: payment.sourceCurrency,
+    sourceAmount: payment.sourceAmount,
+    pointRate: payment.pointRate,
+    roundingMode: payment.roundingMode,
+    creditedPoints: payment.creditedPoints,
+    rateVersion: payment.rateVersion,
     chainName: payment.chainName || "",
     token: payment.token || payment.payToken || "",
     payChain: payment.payChain || "",
@@ -277,6 +365,13 @@ function toPublicTelegramStarsPaymentPayload(stars: any) {
     currency: "XTR",
     amountCents: stars.amountCents ?? 0,
     starsAmount: stars.starsAmount ?? 0,
+    points: stars.points ?? stars.creditedPoints ?? 0,
+    sourceCurrency: stars.sourceCurrency,
+    sourceAmount: stars.sourceAmount,
+    pointRate: stars.pointRate,
+    roundingMode: stars.roundingMode,
+    creditedPoints: stars.creditedPoints,
+    rateVersion: stars.rateVersion,
     invoiceLink: stars.invoiceLink || "",
     expiresAt: stars.expiresAt,
     status: stars.status || "PENDING",
@@ -307,6 +402,8 @@ function toPublicWorkPayload(work: any) {
     title: work.title || "",
     prompt: work.prompt || "",
     params: work.params || {},
+    modeKey: work.modeKey || work.params?.modeKey,
+    inputAssets: work.inputAssets || {},
     type: contentType,
     contentType,
     resultUrls: work.resultUrls || [],
@@ -627,18 +724,23 @@ userRouter.post("/generation-tasks", requireAuth, generationRateLimit, asyncHand
   const body = z.object({
     toolKey: z.string(),
     prompt: z.string(),
+    modeKey: z.string().optional(),
     modelKey: z.string().optional(),
     params: z.record(z.unknown()).optional(),
-    inputAssetIds: z.array(z.string().refine((id) => Types.ObjectId.isValid(id), "素材 ID 格式不正确")).optional()
+    inputAssetIds: z.array(generationAssetIdSchema).optional(),
+    inputAssets: generationInputAssetsSchema.optional()
   }).parse(req.body);
+  const inputAssets = normalizeGenerationInputAssetsPayload(body.inputAssets);
   const user = await requireUser(req.auth!.objectId);
   const result = await createGenerationTask({
     user: user as any,
     toolKey: body.toolKey,
     prompt: body.prompt,
+    modeKey: body.modeKey,
     modelKey: body.modelKey,
     params: body.params,
-    inputAssetIds: body.inputAssetIds?.map((id) => new Types.ObjectId(id))
+    inputAssetIds: body.inputAssetIds?.map((id) => new Types.ObjectId(id)),
+    inputAssets
   });
   created(res, toPublicGenerationTaskSubmitPayload(result));
 }));
@@ -887,19 +989,7 @@ userRouter.get("/wallet/withdrawal-address", requireAuth, asyncHandler(async (re
 }));
 
 userRouter.put("/wallet/withdrawal-address", requireAuth, asyncHandler(async (req, res) => {
-  const body = z.object({
-    chain: z.string(),
-    token: z.string(),
-    address: z.string().min(4),
-    memo: z.string().optional()
-  }).parse(req.body);
-  ok(res, await saveWithdrawalAddress({
-    userId: req.auth!.objectId,
-    chain: body.chain,
-    token: body.token,
-    address: body.address,
-    memo: body.memo
-  }));
+  throwWalletWithdrawalClosed();
 }));
 
 userRouter.get("/wallet/withdrawals", requireAuth, asyncHandler(async (req, res) => {
@@ -912,28 +1002,11 @@ userRouter.get("/wallet/withdrawals", requireAuth, asyncHandler(async (req, res)
 }));
 
 userRouter.post("/wallet/withdrawals", requireAuth, asyncHandler(async (req, res) => {
-  const body = z.object({
-    amount: z.union([z.number(), z.string()]),
-    chain: z.string().optional(),
-    token: z.string().optional(),
-    address: z.string().optional(),
-    memo: z.string().optional()
-  }).parse(req.body);
-  created(res, await createWalletWithdrawal({
-    userId: req.auth!.objectId,
-    amount: body.amount,
-    chain: body.chain,
-    token: body.token,
-    address: body.address,
-    memo: body.memo
-  }));
+  throwWalletWithdrawalClosed();
 }));
 
 userRouter.post("/wallet/withdrawals/:id/cancel", requireAuth, asyncHandler(async (req, res) => {
-  ok(res, await cancelWalletWithdrawal({
-    userId: req.auth!.objectId,
-    withdrawalId: req.params.id
-  }));
+  throwWalletWithdrawalClosed();
 }));
 
 userRouter.get("/payments/providers", asyncHandler(async (req, res) => {
@@ -978,12 +1051,14 @@ userRouter.post("/credits/generation-payment-orders", requireAuth, asyncHandler(
   await assertAppFeatureEnabled("generation");
   const body = z.object({
     toolKey: z.string(),
+    modeKey: z.string().optional(),
+    modelKey: z.string().optional(),
+    prompt: z.string().optional(),
+    params: z.record(z.unknown()).optional(),
+    inputAssetIds: z.array(generationAssetIdSchema).optional(),
+    inputAssets: generationInputAssetsSchema.optional(),
     clientRuntime: z.string()
   }).parse(req.body);
-  const tool = assertFound(
-    await ToolModel.findOne({ toolKey: body.toolKey, enabled: true, deletedAt: null }),
-    "工具不存在或已下架"
-  );
   const [creditPolicy, rechargePolicy] = await Promise.all([
     getCreditPolicy(),
     getRechargePolicy()
@@ -991,8 +1066,36 @@ userRouter.post("/credits/generation-payment-orders", requireAuth, asyncHandler(
   if (!creditPolicy.allowPayPerGeneration || !rechargePolicy.allowPayPerGeneration) {
     throw new ApiError(403, "PAY_PER_GENERATION_DISABLED", "当前暂未开放生成时直接支付");
   }
-  const costPoints = Number(tool.cost || 0);
-  const amountCents = Math.ceil((costPoints / rechargePolicy.pointRate) * 100);
+  let quotedTool: any;
+  let quotedModeKey: string | undefined;
+  let quotedModelKey: string | undefined;
+  let costPoints = 0;
+  if (typeof body.prompt === "string") {
+    const quote = await quoteGenerationCost({
+      userId: req.auth!.objectId,
+      toolKey: body.toolKey,
+      prompt: body.prompt,
+      modeKey: body.modeKey,
+      modelKey: body.modelKey,
+      params: body.params,
+      inputAssetIds: body.inputAssetIds?.map((id) => new Types.ObjectId(id)),
+      inputAssets: normalizeGenerationInputAssetsPayload(body.inputAssets)
+    });
+    quotedTool = quote.tool;
+    quotedModeKey = quote.modeKey;
+    quotedModelKey = quote.modelKey;
+    costPoints = quote.costPoints;
+  } else {
+    const tool = assertFound(
+      await ToolModel.findOne({ toolKey: body.toolKey, enabled: true, deletedAt: null }),
+      "工具不存在或已下架"
+    );
+    const selectedMode = selectToolModeForRequest(tool, body.modeKey);
+    quotedTool = tool;
+    quotedModeKey = selectedMode ? modeKeyOf(selectedMode) : undefined;
+    costPoints = costPointsForMode(tool, selectedMode);
+  }
+  const amountCents = cnyCentsForPoints(costPoints);
   const order = await createPaymentOrder({
     userId: req.auth!.objectId,
     clientRuntime: body.clientRuntime,
@@ -1002,8 +1105,10 @@ userRouter.post("/credits/generation-payment-orders", requireAuth, asyncHandler(
   created(res, {
     order: toPublicPaymentOrderPayload(order),
     tool: {
-      toolKey: tool.toolKey,
-      name: tool.name,
+      toolKey: quotedTool.toolKey,
+      name: quotedTool.name,
+      modeKey: quotedModeKey,
+      modelKey: quotedModelKey,
       cost: costPoints
     },
     amountCents,

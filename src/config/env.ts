@@ -38,7 +38,6 @@ const schema = z.object({
   SUPER_ADMIN_BOOTSTRAP_TOKEN: z.string().optional(),
   TELEGRAM_BOT_TOKEN: z.string().optional(),
   TELEGRAM_AUTH_MAX_AGE_SECONDS: z.coerce.number().default(86400),
-  TELEGRAM_STARS_CNY_RATE: z.coerce.number().default(0.1),
   WECHAT_MINIAPP_APP_ID: z.string().optional(),
   WECHAT_MINIAPP_APP_SECRET: z.string().optional(),
   ALIPAY_APP_ID: z.string().optional(),
@@ -178,7 +177,6 @@ function validateProductionEnv(runtimeEnv: RuntimeEnv) {
     "TELEGRAM_BOT_TOKEN must be configured in production."
   );
   assertProduction(runtimeEnv.TELEGRAM_AUTH_MAX_AGE_SECONDS > 0, "TELEGRAM_AUTH_MAX_AGE_SECONDS must be greater than 0.");
-  assertProduction(runtimeEnv.TELEGRAM_STARS_CNY_RATE > 0, "TELEGRAM_STARS_CNY_RATE must be greater than 0.");
   assertProduction(
     hasProductionCredential(runtimeEnv.WECHAT_MINIAPP_APP_ID),
     "WECHAT_MINIAPP_APP_ID must be configured in production."

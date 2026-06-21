@@ -27,6 +27,7 @@ const auditServiceSource = readSource("src/services/audit.service.ts");
 const modelsSource = readSource("src/models/index.ts");
 const userRoutesSource = readSource("src/routes/user.routes.ts");
 const seedServiceSource = readSource("src/services/seed.service.ts");
+const generationToolCatalogSource = readSource("src/config/generationToolCatalog.ts");
 
 assertIncludes(appSource, "app.use(requestContext);", "Request context must run before routes.");
 assertIncludes(appSource, "app.use(helmet());", "Helmet must be enabled.");
@@ -106,6 +107,11 @@ for (const pattern of [
 ]) {
   assertIncludes(userRoutesSource, pattern, `Public tool APIs must use typed public payloads: ${pattern}.`);
 }
+assertIncludes(userRoutesSource, "homeRecommended: Boolean(tool.homeRecommended)", "Public tool APIs must use explicit homeRecommended without legacy featured fallback.");
+assertNotIncludes(userRoutesSource, "homeRecommended: tool.homeRecommended ?? tool.featured", "Public tool APIs must not infer homeRecommended from featured.");
+assertIncludes(generationToolCatalogSource, "homeRecommended: Boolean(item.homeRecommended)", "Generation tool catalog sync must read explicit homeRecommended.");
+assertNotIncludes(generationToolCatalogSource, "homeRecommended: Boolean(item.featured)", "Generation tool catalog sync must not infer homeRecommended from featured.");
+assertNotIncludes(generationToolCatalogSource, "...(item.featured ? [\"recommended\"] : [])", "Generation tool catalog sync must not infer recommended tab from featured.");
 
 for (const pattern of [
   "function toPublicPromptCasePayload",

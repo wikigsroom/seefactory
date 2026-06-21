@@ -1,8 +1,7 @@
 import { createHmac } from "node:crypto";
-import { Decimal } from "decimal.js";
 import mongoose, { Types } from "mongoose";
 import { PAYMENT_RUNTIME_PROVIDER } from "../config/business.js";
-import { env, isProduction } from "../config/env.js";
+import { isProduction } from "../config/env.js";
 import {
   AuthIdentityModel,
   CreditTransactionModel,
@@ -19,7 +18,13 @@ import { ApiError, assertFound } from "../utils/apiError.js";
 import { assertAppFeatureEnabled } from "./app-config.service.js";
 import { createAgentCommissionsForPaidOrder } from "./agent.service.js";
 import { adjustCredits } from "./credit.service.js";
-import { getRechargePolicy } from "./credit-config.service.js";
+import {
+  assertCreditablePoints,
+  paymentRateSnapshot,
+  pointsFromCnyCents,
+  pointsFromTelegramStars,
+  usdAmountForPoints
+} from "./economy.service.js";
 import { applyCryptoPaymentCredit } from "./wallet.service.js";
 
 const PLATFORM_PAYMENT_PROVIDERS = ["wechat-pay", "alipay", "douyin-pay", "qq-pay"] as const;
@@ -65,8 +70,14 @@ export async function createPaymentOrder(input: {
 }) {
   await assertAppFeatureEnabled(input.payScene === "recharge" ? "recharge" : "generation");
 
-  const rechargePolicy = await getRechargePolicy();
-  const points = Math.floor((input.amountCents / 100) * rechargePolicy.pointRate);
+  const sourceAmount = input.amountCents / 100;
+  const points = pointsFromCnyCents(input.amountCents);
+  assertCreditablePoints(points, "amountCents");
+  const rateSnapshot = paymentRateSnapshot({
+    sourceCurrency: "CNY",
+    sourceAmount,
+    creditedPoints: points
+  });
   return PaymentOrderModel.create({
     userId: input.userId,
     orderNo: `SF${Date.now()}${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
@@ -74,6 +85,7 @@ export async function createPaymentOrder(input: {
     clientRuntime: input.clientRuntime,
     amount: input.amountCents,
     points,
+    ...rateSnapshot,
     payScene: input.payScene,
     generationTaskId: input.generationTaskId,
     status: "pending"
@@ -111,12 +123,8 @@ function normalizeCryptoChain(value: string) {
   return aliases[normalized] || normalized;
 }
 
-function decimalAmount(value: unknown) {
-  return new Decimal(value === undefined || value === null || value === "" ? 0 : String(value)).toDecimalPlaces(6);
-}
-
 function cnyCentsToUsdString(amountCents: number) {
-  return decimalAmount(amountCents).div(100).div(env.CNY_USD_RATE).toDecimalPlaces(6).toFixed(6).replace(/\.?0+$/, "");
+  return usdAmountForPoints(pointsFromCnyCents(amountCents)).toFixed(6).replace(/\.?0+$/, "");
 }
 
 function cryptoBridgeStatusToOrderStatus(status: string): "paid" | "closed" | "failed" | "pending" {
@@ -136,6 +144,12 @@ function cryptoPaymentPayload(crypto: any, order?: any) {
     amountCents: crypto.amountCents ?? order?.amount ?? 0,
     currency: crypto.currency || "USD",
     points: crypto.points ?? order?.points ?? 0,
+    sourceCurrency: crypto.sourceCurrency || order?.sourceCurrency,
+    sourceAmount: crypto.sourceAmount ?? order?.sourceAmount,
+    pointRate: crypto.pointRate ?? order?.pointRate,
+    roundingMode: crypto.roundingMode || order?.roundingMode,
+    creditedPoints: crypto.creditedPoints ?? order?.creditedPoints,
+    rateVersion: crypto.rateVersion || order?.rateVersion,
     chainName: crypto.chainName,
     token: crypto.token,
     payChain: crypto.payChain,
@@ -215,6 +229,11 @@ export async function createCryptoOrder(input: {
   const pay = findCryptoToken(chainCode, input.token as any);
   const receive = await activeCryptoBridgeSetting();
   const amountUsd = cnyCentsToUsdString(order.amount);
+  const cryptoRateSnapshot = paymentRateSnapshot({
+    sourceCurrency: "USD",
+    sourceAmount: amountUsd,
+    creditedPoints: order.points
+  });
   const bridgeOrder = await createBridgeOrder({
     fromCurrency: pay.bridgeCurrency,
     toCurrency: receive.bridgeCurrency,
@@ -233,6 +252,7 @@ export async function createCryptoOrder(input: {
     payCurrency: pay.bridgeCurrency,
     currency: "USD",
     points: order.points,
+    ...cryptoRateSnapshot,
     status: localStatus,
     chainName: pay.label,
     token: pay.token,
@@ -243,7 +263,7 @@ export async function createCryptoOrder(input: {
     receiveToken: receive.token,
     receiveBridgeCurrency: receive.bridgeCurrency,
     receiveAddress: receive.receiveAddress,
-    cnyUsdRate: env.CNY_USD_RATE,
+    cnyUsdRate: cryptoRateSnapshot.pointRate,
     bridgeOrderId: bridgeOrder.orderId,
     bridgeToken: bridgeOrder.token,
     bridgeDepositAddress: bridgeOrder.depositAddress,
@@ -345,6 +365,13 @@ export async function createTelegramStarsOrder(input: {
       configured: Boolean(existingStars.invoiceLink),
       currency: "XTR",
       starsAmount: existingStars.starsAmount,
+      points: existingStars.points,
+      sourceCurrency: existingStars.sourceCurrency,
+      sourceAmount: existingStars.sourceAmount,
+      pointRate: existingStars.pointRate,
+      roundingMode: existingStars.roundingMode,
+      creditedPoints: existingStars.creditedPoints,
+      rateVersion: existingStars.rateVersion,
       invoiceLink: existingStars.invoiceLink,
       payload: existingStars.payload,
       expiresAt: existingStars.expiresAt,
@@ -354,14 +381,25 @@ export async function createTelegramStarsOrder(input: {
 
   const invoice = await createTelegramStarsInvoice({
     orderNo: order.orderNo,
-    amountCents: order.amount
+    amountCents: order.amount,
+    points: order.points
+  });
+  const starsPoints = pointsFromTelegramStars(invoice.starsAmount);
+  if (starsPoints < Number(order.points || 0)) {
+    throw new ApiError(422, "TELEGRAM_STARS_POINTS_INSUFFICIENT", "Telegram Stars 金额不足以覆盖订单点数");
+  }
+  const starsRateSnapshot = paymentRateSnapshot({
+    sourceCurrency: "TELEGRAM_STARS",
+    sourceAmount: invoice.starsAmount,
+    creditedPoints: starsPoints
   });
   const stars = await TelegramStarsPaymentModel.create({
     userId: input.userId,
     paymentOrderId: order._id,
     amountCents: order.amount,
     starsAmount: invoice.starsAmount,
-    starCnyRate: invoice.starCnyRate,
+    points: starsPoints,
+    ...starsRateSnapshot,
     invoiceLink: invoice.invoiceLink,
     payload: invoice.payload,
     status: "PENDING",
@@ -375,6 +413,13 @@ export async function createTelegramStarsOrder(input: {
     configured: invoice.configured,
     currency: "XTR",
     starsAmount: invoice.starsAmount,
+    points: stars.points,
+    sourceCurrency: stars.sourceCurrency,
+    sourceAmount: stars.sourceAmount,
+    pointRate: stars.pointRate,
+    roundingMode: stars.roundingMode,
+    creditedPoints: stars.creditedPoints,
+    rateVersion: stars.rateVersion,
     invoiceLink: invoice.invoiceLink,
     payload: invoice.payload,
     expiresAt: invoice.expiresAt,
@@ -705,6 +750,13 @@ export async function handleTelegramStarsUpdate(update: any) {
     await TelegramStarsPaymentModel.findOne({ payload: successfulPayment.invoice_payload, deletedAt: null }),
     "Telegram Stars 订单不存在"
   );
+  const paidStarsAmount = Number(successfulPayment.total_amount || stars.starsAmount || 0);
+  const paidStarsPoints = pointsFromTelegramStars(paidStarsAmount);
+  if (paidStarsAmount !== Number(stars.starsAmount || 0) || paidStarsPoints < Number(stars.points || stars.creditedPoints || 0)) {
+    stars.status = "FAILED";
+    await stars.save();
+    throw new ApiError(422, "TELEGRAM_STARS_CALLBACK_AMOUNT_INVALID", "Telegram Stars 回调金额异常，已拒绝入账");
+  }
   stars.status = "PAID";
   stars.telegramPaymentChargeId = successfulPayment.telegram_payment_charge_id || stars.telegramPaymentChargeId;
   stars.providerPaymentChargeId = successfulPayment.provider_payment_charge_id || stars.providerPaymentChargeId;

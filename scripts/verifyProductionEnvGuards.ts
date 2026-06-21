@@ -18,7 +18,6 @@ const validProductionEnv: Record<string, string> = {
   SUPER_ADMIN_ACCOUNT: "admin@seefactory.ai",
   TELEGRAM_BOT_TOKEN: "prodTelegramBotTokenValue0000000000",
   TELEGRAM_AUTH_MAX_AGE_SECONDS: "86400",
-  TELEGRAM_STARS_CNY_RATE: "0.1",
   WECHAT_MINIAPP_APP_ID: "wechatMiniappProdId000000",
   WECHAT_MINIAPP_APP_SECRET: "wechatMiniappProdSecret000000",
   ALIPAY_APP_ID: "alipayProdAppId000000",
@@ -169,10 +168,6 @@ assertFail("telegram auth age positive", {
   TELEGRAM_AUTH_MAX_AGE_SECONDS: "0"
 }, "TELEGRAM_AUTH_MAX_AGE_SECONDS must be greater than 0.");
 
-assertFail("telegram stars rate positive", {
-  TELEGRAM_STARS_CNY_RATE: "0"
-}, "TELEGRAM_STARS_CNY_RATE must be greater than 0.");
-
 assertFail("wechat app id missing", {
   WECHAT_MINIAPP_APP_ID: ""
 }, "WECHAT_MINIAPP_APP_ID must be configured in production.");
@@ -292,7 +287,7 @@ console.log(JSON.stringify({
     "positive bridge poll interval and order ttl",
     "positive wallet minimum recharge and withdrawal amounts",
     "Telegram credential production rejection",
-    "Telegram auth age and Stars rate positivity",
+    "Telegram credential and auth age validation",
     "WeChat production credential rejection",
     "Alipay production credential and HTTPS rejection",
     "Douyin production credential and HTTPS rejection",
