@@ -798,7 +798,7 @@ export async function pollNewApiGenerationJob(provider: any, job: any): Promise<
       };
     }
 
-    if (resultUrl || base64 || successStatuses(config).includes(upstreamStatus)) {
+    if (resultUrl || base64) {
       const uploaded = await buildUploadedResult({ taskId, resultUrl, base64 });
       if (uploaded) {
         return {
@@ -814,9 +814,10 @@ export async function pollNewApiGenerationJob(provider: any, job: any): Promise<
           ...uploaded
         };
       }
+    }
+    if (successStatuses(config).includes(upstreamStatus)) {
       return {
         ok: false,
-        pending: true,
         providerMode: "async",
         providerKey: provider.key,
         requestId,
