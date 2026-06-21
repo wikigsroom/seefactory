@@ -35,8 +35,10 @@ assertIncludesAll(generation, "generation tool option contract", [
 
 assertIncludesAll(newApi, "NewAPI resolution request contract", [
   "function resolveImageSize",
+  "function videoSizeFromQuality",
   "params.resolution || params.size",
-  "resolution: imageSize.size",
+  "resolution: requestedResolution",
+  "actualResolution: imageSize.size",
   "size: imageSize.size",
   "width: imageSize.width",
   "height: imageSize.height"

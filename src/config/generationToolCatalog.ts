@@ -78,24 +78,24 @@ const image4kSpec: ModelResolutionSpec = {
 };
 
 const video720Spec: ModelResolutionSpec = {
-  supportedRatios: ["1:1", "3:4", "9:16", "16:9"],
-  supportedResolutions: ["720x720", "720x960", "720x1280", "1280x720"],
+  supportedRatios: ["4:3", "3:4", "16:9", "9:16"],
+  supportedResolutions: ["480P", "720P", "1080P"],
   ratioResolutionMap: {
-    "1:1": ["720x720"],
-    "3:4": ["720x960"],
-    "9:16": ["720x1280"],
-    "16:9": ["1280x720"]
+    "4:3": ["480P", "720P", "1080P"],
+    "3:4": ["480P", "720P", "1080P"],
+    "16:9": ["480P", "720P", "1080P"],
+    "9:16": ["480P", "720P", "1080P"]
   },
-  defaultResolution: "720x720",
-  allowCustomResolution: true,
+  defaultResolution: "720P",
+  allowCustomResolution: false,
   customResolution: {
-    enabled: true,
-    minWidth: 360,
-    maxWidth: 1280,
-    minHeight: 360,
-    maxHeight: 1280,
-    maxPixels: 1280 * 720,
-    step: 16,
+    enabled: false,
+    minWidth: 480,
+    maxWidth: 1920,
+    minHeight: 480,
+    maxHeight: 1920,
+    maxPixels: 1920 * 1080,
+    step: 2,
     ratioTolerance: 0.04
   }
 };

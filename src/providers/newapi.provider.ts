@@ -204,6 +204,42 @@ function ratioToImageSize(ratio?: unknown) {
   return "1024x1024";
 }
 
+function normalizeVideoQuality(value: unknown) {
+  const match = String(value || "").trim().toLowerCase().match(/^(480|720|1080)p$/);
+  return match ? `${match[1]}P` : "";
+}
+
+function parseRatioParts(value: unknown) {
+  const match = String(value || "").trim().match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/);
+  if (!match) return { width: 16, height: 9 };
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return { width: 16, height: 9 };
+  }
+  return { width, height };
+}
+
+function even(value: number) {
+  const rounded = Math.round(value);
+  return rounded % 2 === 0 ? rounded : rounded + 1;
+}
+
+function videoSizeFromQuality(ratio: unknown, resolution: unknown) {
+  const quality = normalizeVideoQuality(resolution);
+  if (!quality) return undefined;
+  const base = Number(quality.replace("P", ""));
+  const parts = parseRatioParts(ratio);
+  if (parts.width >= parts.height) {
+    const height = base;
+    const width = even((height * parts.width) / parts.height);
+    return { size: `${width}x${height}`, width, height, quality };
+  }
+  const width = base;
+  const height = even((width * parts.height) / parts.width);
+  return { size: `${width}x${height}`, width, height, quality };
+}
+
 function normalizeResolution(value: unknown) {
   const text = String(value || "").trim().toLowerCase().replace(/[×*]/g, "x");
   const match = text.match(/^(\d{2,5})x(\d{2,5})$/);
@@ -220,7 +256,11 @@ function normalizeResolution(value: unknown) {
 }
 
 function resolveImageSize(params: Record<string, unknown>) {
-  return normalizeResolution(params.resolution || params.size) || normalizeResolution(ratioToImageSize(params.ratio))!;
+  return (
+    videoSizeFromQuality(params.ratio, params.resolution || params.size) ||
+    normalizeResolution(params.resolution || params.size) ||
+    normalizeResolution(ratioToImageSize(params.ratio))!
+  );
 }
 
 function resolveModel(config: ProviderConfig, params: Record<string, unknown>) {
@@ -250,6 +290,8 @@ function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, 
   const inputAssetUrls = (input.inputAssets || []).map((asset) => asset.url).filter(Boolean);
   const imageSize = resolveImageSize(input.params);
   const duration = secondsFromDuration(input.params.duration);
+  const quality = (imageSize as { quality?: string }).quality || normalizeVideoQuality(input.params.resolution || input.params.size);
+  const requestedResolution = quality || imageSize.size;
   const context = {
     ...input.params,
     taskId: input.taskId,
@@ -257,10 +299,12 @@ function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, 
     prompt: input.prompt,
     model,
     count: input.resultCount,
-    resolution: imageSize.size,
+    resolution: requestedResolution,
+    actualResolution: imageSize.size,
     size: imageSize.size,
     width: imageSize.width,
     height: imageSize.height,
+    quality,
     duration,
     inputImageUrl: inputAssetUrls[0],
     inputAssetUrls
@@ -276,13 +320,16 @@ function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, 
       response_format: "url",
       width: imageSize.width,
       height: imageSize.height,
+      resolution: requestedResolution,
+      aspect_ratio: input.params.ratio,
       ...(duration ? { duration } : {}),
       ...(inputAssetUrls[0] ? { image: inputAssetUrls[0], image_url: inputAssetUrls[0] } : {}),
       metadata: {
         toolKey: input.toolKey,
         style: input.params.style,
         ratio: input.params.ratio,
-        resolution: imageSize.size
+        resolution: requestedResolution,
+        actualResolution: imageSize.size
       }
     };
   }

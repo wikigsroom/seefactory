@@ -70,6 +70,8 @@ function toolOptions(tool: any) {
 
 function normalizeResolution(value: unknown) {
   const text = String(value || "").trim().toLowerCase().replace(/[×*]/g, "x");
+  const quality = text.match(/^(480|720|1080)p$/);
+  if (quality) return `${quality[1]}P`;
   const match = text.match(/^(\d{2,5})x(\d{2,5})$/);
   if (!match) return "";
   const width = Number(match[1]);
@@ -90,7 +92,7 @@ function parseRatio(value: unknown) {
 
 function parseResolutionRatio(value: unknown) {
   const normalized = normalizeResolution(value);
-  if (!normalized) return undefined;
+  if (!normalized || !normalized.includes("x")) return undefined;
   const [width, height] = normalized.split("x").map(Number);
   return width / height;
 }
@@ -195,7 +197,7 @@ function allowedResolutionsForRatio(tool: any, ratio: string) {
 
 function resolutionParts(value: unknown) {
   const normalized = normalizeResolution(value);
-  if (!normalized) return undefined;
+  if (!normalized || !normalized.includes("x")) return undefined;
   const [width, height] = normalized.split("x").map(Number);
   return { normalized, width, height };
 }
