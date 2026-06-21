@@ -198,6 +198,7 @@ function secondsFromDuration(value: unknown) {
 
 function ratioToImageSize(ratio?: unknown) {
   const text = String(ratio || "");
+  if (text === "4:3") return "1365x1024";
   if (text === "9:16") return "1024x1792";
   if (text === "16:9") return "1792x1024";
   if (text === "3:4") return "1024x1365";

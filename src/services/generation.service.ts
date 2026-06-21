@@ -264,10 +264,6 @@ function validateResolutionMatchesRatio(input: {
   const mapped = allowedResolutionsForRatio(input.tool, ratio);
   if (mapped && mapped.length) {
     if (!mapped.includes(resolution)) {
-      const customError = validateCustomResolution(input.tool, resolution, ratio);
-      if (!customError) return;
-      input.fieldErrors.resolution = customError;
-      return;
       input.fieldErrors.resolution = `${resolution} 不适用于 ${ratio}，请选择该比例允许的分辨率`;
     }
     return;
@@ -301,16 +297,6 @@ function validateOptionParam(input: {
     return;
   }
   if (!allowed.includes(value)) {
-    if (input.field === "resolution") {
-      const customError = validateCustomResolution(input.tool, value, input.rawParams.ratio);
-      if (!customError) {
-        input.validatedParams[input.field] = value;
-        input.validatedParams.size = value;
-        return;
-      }
-      input.fieldErrors[input.field] = customError;
-      return;
-    }
     input.fieldErrors[input.field] = `${value} 不在当前工具允许选项内`;
     return;
   }

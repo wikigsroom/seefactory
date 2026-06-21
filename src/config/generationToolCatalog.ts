@@ -32,18 +32,30 @@ export type ModelResolutionSpec = {
 };
 
 const standardImageSpec: ModelResolutionSpec = {
-  supportedRatios: ["1:1", "3:4", "9:16", "16:9"],
-  supportedResolutions: ["1024x1024", "1024x1365", "1024x1792", "1792x1024"],
+  supportedRatios: ["1:1", "4:3", "3:4", "16:9", "9:16"],
+  supportedResolutions: [
+    "512x512",
+    "1024x1024",
+    "1024x768",
+    "1365x1024",
+    "768x1024",
+    "1024x1365",
+    "1024x576",
+    "1792x1024",
+    "576x1024",
+    "1024x1792"
+  ],
   ratioResolutionMap: {
-    "1:1": ["1024x1024"],
-    "3:4": ["1024x1365"],
-    "9:16": ["1024x1792"],
-    "16:9": ["1792x1024"]
+    "1:1": ["512x512", "1024x1024"],
+    "4:3": ["1024x768", "1365x1024"],
+    "3:4": ["768x1024", "1024x1365"],
+    "16:9": ["1024x576", "1792x1024"],
+    "9:16": ["576x1024", "1024x1792"]
   },
   defaultResolution: "1024x1024",
-  allowCustomResolution: true,
+  allowCustomResolution: false,
   customResolution: {
-    enabled: true,
+    enabled: false,
     minWidth: 512,
     maxWidth: 1792,
     minHeight: 512,
@@ -55,18 +67,30 @@ const standardImageSpec: ModelResolutionSpec = {
 };
 
 const image4kSpec: ModelResolutionSpec = {
-  supportedRatios: ["1:1", "3:4", "9:16", "16:9"],
-  supportedResolutions: ["4096x4096", "3072x4096", "2304x4096", "4096x2304"],
+  supportedRatios: ["1:1", "4:3", "3:4", "16:9", "9:16"],
+  supportedResolutions: [
+    "2048x2048",
+    "4096x4096",
+    "2048x1536",
+    "4096x3072",
+    "1536x2048",
+    "3072x4096",
+    "2048x1152",
+    "4096x2304",
+    "1152x2048",
+    "2304x4096"
+  ],
   ratioResolutionMap: {
-    "1:1": ["4096x4096"],
-    "3:4": ["3072x4096"],
-    "9:16": ["2304x4096"],
-    "16:9": ["4096x2304"]
+    "1:1": ["2048x2048", "4096x4096"],
+    "4:3": ["2048x1536", "4096x3072"],
+    "3:4": ["1536x2048", "3072x4096"],
+    "16:9": ["2048x1152", "4096x2304"],
+    "9:16": ["1152x2048", "2304x4096"]
   },
   defaultResolution: "4096x4096",
-  allowCustomResolution: true,
+  allowCustomResolution: false,
   customResolution: {
-    enabled: true,
+    enabled: false,
     minWidth: 1024,
     maxWidth: 4096,
     minHeight: 1024,
