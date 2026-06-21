@@ -1,0 +1,80 @@
+import { buildGenerationTools } from "../src/config/generationToolCatalog.js";
+import { connectMongo, disconnectMongo } from "../src/db/mongoose.js";
+import { ModelCapabilityModel, ToolCategoryModel, ToolModel } from "../src/models/index.js";
+
+async function main() {
+  await connectMongo();
+
+  const desiredTools = buildGenerationTools();
+  const desiredToolKeys = desiredTools.map((tool) => tool.toolKey);
+  const modelKeys = desiredTools.map((tool) => tool.options.defaultModelKey);
+  const capabilities = await ModelCapabilityModel.find({
+    modelKey: { $in: modelKeys },
+    status: "online",
+    deletedAt: null
+  }).select("modelKey").lean();
+  const onlineModelKeys = new Set(capabilities.map((item) => item.modelKey));
+  const missingModelKeys = modelKeys.filter((modelKey) => !onlineModelKeys.has(modelKey));
+
+  if (missingModelKeys.length) {
+    throw new Error(`Missing online model capabilities: ${missingModelKeys.join(", ")}`);
+  }
+
+  await ToolCategoryModel.updateOne(
+    { key: "image" },
+    { $set: { key: "image", name: "图片生成", sort: 90, enabled: true, deletedAt: null } },
+    { upsert: true }
+  );
+  await ToolCategoryModel.updateOne(
+    { key: "video" },
+    { $set: { key: "video", name: "视频生成", sort: 80, enabled: true, deletedAt: null } },
+    { upsert: true }
+  );
+
+  for (const tool of desiredTools) {
+    await ToolModel.updateOne(
+      { toolKey: tool.toolKey },
+      {
+        $set: {
+          ...tool,
+          deletedAt: null,
+          deletedBy: null
+        }
+      },
+      { upsert: true }
+    );
+  }
+
+  const softDeleted = await ToolModel.updateMany(
+    {
+      toolKey: { $nin: desiredToolKeys },
+      deletedAt: null
+    },
+    {
+      $set: {
+        enabled: false,
+        deletedAt: new Date()
+      }
+    }
+  );
+
+  const imageCount = desiredTools.filter((tool) => tool.category === "image").length;
+  const videoCount = desiredTools.filter((tool) => tool.category === "video").length;
+  console.log(JSON.stringify({
+    ok: true,
+    total: desiredTools.length,
+    imageCount,
+    videoCount,
+    softDeleted: softDeleted.modifiedCount,
+    firstTool: desiredTools[0]?.toolKey,
+    lastTool: desiredTools[desiredTools.length - 1]?.toolKey
+  }, null, 2));
+
+  await disconnectMongo();
+}
+
+main().catch(async (error) => {
+  console.error(error);
+  await disconnectMongo().catch(() => undefined);
+  process.exit(1);
+});

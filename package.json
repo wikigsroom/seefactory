@@ -36,7 +36,8 @@
     "bootstrap-admin": "tsx scripts/bootstrapAdmin.ts",
     "backend:bootstrap-admin": "tsx scripts/bootstrapAdmin.ts",
     "seed:preview": "tsx scripts/previewSeed.ts",
-    "seed:import": "tsx scripts/importSeed.ts"
+    "seed:import": "tsx scripts/importSeed.ts",
+    "tools:sync-generation": "tsx scripts/syncGenerationTools.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
