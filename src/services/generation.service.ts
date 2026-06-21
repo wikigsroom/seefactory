@@ -192,6 +192,62 @@ function allowedResolutionsForRatio(tool: any, ratio: string) {
   return undefined;
 }
 
+function resolutionParts(value: unknown) {
+  const normalized = normalizeResolution(value);
+  if (!normalized) return undefined;
+  const [width, height] = normalized.split("x").map(Number);
+  return { normalized, width, height };
+}
+
+function customResolutionConfig(tool: any) {
+  const options = toolOptions(tool);
+  const raw = options.customResolution && typeof options.customResolution === "object"
+    ? options.customResolution as Record<string, unknown>
+    : {};
+  const enabled = options.allowCustomResolution === true || raw.enabled === true;
+  if (!enabled) return undefined;
+  const numberValue = (key: string, fallback: number) => {
+    const value = Number(raw[key]);
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+  };
+  return {
+    minWidth: numberValue("minWidth", 64),
+    maxWidth: numberValue("maxWidth", 8192),
+    minHeight: numberValue("minHeight", 64),
+    maxHeight: numberValue("maxHeight", 8192),
+    maxPixels: numberValue("maxPixels", 8192 * 8192),
+    step: numberValue("step", 1),
+    ratioTolerance: numberValue("ratioTolerance", 0.04)
+  };
+}
+
+function validateCustomResolution(tool: any, resolution: unknown, ratio?: unknown) {
+  const config = customResolutionConfig(tool);
+  if (!config) return "当前工具不支持自定义分辨率";
+  const parsed = resolutionParts(resolution);
+  if (!parsed) return "请输入有效分辨率，例如 1024x1024";
+  if (
+    parsed.width < config.minWidth ||
+    parsed.width > config.maxWidth ||
+    parsed.height < config.minHeight ||
+    parsed.height > config.maxHeight
+  ) {
+    return `自定义分辨率需在 ${config.minWidth}x${config.minHeight} 到 ${config.maxWidth}x${config.maxHeight} 范围内`;
+  }
+  if (parsed.width * parsed.height > config.maxPixels) {
+    return `自定义分辨率像素总量不能超过 ${config.maxPixels}`;
+  }
+  if (config.step > 1 && (parsed.width % config.step !== 0 || parsed.height % config.step !== 0)) {
+    return `自定义分辨率宽高需为 ${config.step} 的整数倍`;
+  }
+  const expected = parseRatio(ratio);
+  const actual = parseResolutionRatio(parsed.normalized);
+  if (expected && actual && Math.abs(expected - actual) / expected > config.ratioTolerance) {
+    return `${parsed.normalized} 与 ${ratio} 不匹配，请调整宽高或切换比例`;
+  }
+  return "";
+}
+
 function validateResolutionMatchesRatio(input: {
   fieldErrors: Record<string, string>;
   tool: any;
@@ -205,6 +261,10 @@ function validateResolutionMatchesRatio(input: {
   const mapped = allowedResolutionsForRatio(input.tool, ratio);
   if (mapped && mapped.length) {
     if (!mapped.includes(resolution)) {
+      const customError = validateCustomResolution(input.tool, resolution, ratio);
+      if (!customError) return;
+      input.fieldErrors.resolution = customError;
+      return;
       input.fieldErrors.resolution = `${resolution} 不适用于 ${ratio}，请选择该比例允许的分辨率`;
     }
     return;
@@ -238,6 +298,16 @@ function validateOptionParam(input: {
     return;
   }
   if (!allowed.includes(value)) {
+    if (input.field === "resolution") {
+      const customError = validateCustomResolution(input.tool, value, input.rawParams.ratio);
+      if (!customError) {
+        input.validatedParams[input.field] = value;
+        input.validatedParams.size = value;
+        return;
+      }
+      input.fieldErrors[input.field] = customError;
+      return;
+    }
     input.fieldErrors[input.field] = `${value} 不在当前工具允许选项内`;
     return;
   }

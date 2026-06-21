@@ -11,23 +11,122 @@ export type GenerationToolCatalogItem = {
   featured?: boolean;
 };
 
-const imageRatios = ["1:1", "3:4", "9:16", "16:9"];
-const imageResolutions = ["1024x1024", "1024x1365", "1024x1792", "1792x1024"];
-const imageRatioResolutionMap = {
-  "1:1": ["1024x1024"],
-  "3:4": ["1024x1365"],
-  "9:16": ["1024x1792"],
-  "16:9": ["1792x1024"]
+export type CustomResolutionSpec = {
+  enabled: boolean;
+  minWidth: number;
+  maxWidth: number;
+  minHeight: number;
+  maxHeight: number;
+  maxPixels: number;
+  step: number;
+  ratioTolerance: number;
 };
 
-const videoRatios = ["1:1", "3:4", "9:16", "16:9"];
-const videoResolutions = ["720x720", "720x960", "720x1280", "1280x720"];
-const videoRatioResolutionMap = {
-  "1:1": ["720x720"],
-  "3:4": ["720x960"],
-  "9:16": ["720x1280"],
-  "16:9": ["1280x720"]
+export type ModelResolutionSpec = {
+  supportedRatios: string[];
+  supportedResolutions: string[];
+  ratioResolutionMap: Record<string, string[]>;
+  defaultResolution: string;
+  allowCustomResolution: boolean;
+  customResolution: CustomResolutionSpec;
 };
+
+const standardImageSpec: ModelResolutionSpec = {
+  supportedRatios: ["1:1", "3:4", "9:16", "16:9"],
+  supportedResolutions: ["1024x1024", "1024x1365", "1024x1792", "1792x1024"],
+  ratioResolutionMap: {
+    "1:1": ["1024x1024"],
+    "3:4": ["1024x1365"],
+    "9:16": ["1024x1792"],
+    "16:9": ["1792x1024"]
+  },
+  defaultResolution: "1024x1024",
+  allowCustomResolution: true,
+  customResolution: {
+    enabled: true,
+    minWidth: 512,
+    maxWidth: 1792,
+    minHeight: 512,
+    maxHeight: 1792,
+    maxPixels: 1792 * 1792,
+    step: 64,
+    ratioTolerance: 0.04
+  }
+};
+
+const image4kSpec: ModelResolutionSpec = {
+  supportedRatios: ["1:1", "3:4", "9:16", "16:9"],
+  supportedResolutions: ["4096x4096", "3072x4096", "2304x4096", "4096x2304"],
+  ratioResolutionMap: {
+    "1:1": ["4096x4096"],
+    "3:4": ["3072x4096"],
+    "9:16": ["2304x4096"],
+    "16:9": ["4096x2304"]
+  },
+  defaultResolution: "4096x4096",
+  allowCustomResolution: true,
+  customResolution: {
+    enabled: true,
+    minWidth: 1024,
+    maxWidth: 4096,
+    minHeight: 1024,
+    maxHeight: 4096,
+    maxPixels: 4096 * 4096,
+    step: 64,
+    ratioTolerance: 0.04
+  }
+};
+
+const video720Spec: ModelResolutionSpec = {
+  supportedRatios: ["1:1", "3:4", "9:16", "16:9"],
+  supportedResolutions: ["720x720", "720x960", "720x1280", "1280x720"],
+  ratioResolutionMap: {
+    "1:1": ["720x720"],
+    "3:4": ["720x960"],
+    "9:16": ["720x1280"],
+    "16:9": ["1280x720"]
+  },
+  defaultResolution: "720x720",
+  allowCustomResolution: true,
+  customResolution: {
+    enabled: true,
+    minWidth: 360,
+    maxWidth: 1280,
+    minHeight: 360,
+    maxHeight: 1280,
+    maxPixels: 1280 * 720,
+    step: 16,
+    ratioTolerance: 0.04
+  }
+};
+
+const explicitModelResolutionSpecs: Record<string, ModelResolutionSpec> = {
+  "newapi.gpt-image-2": standardImageSpec,
+  "newapi.gpt-image-2-4k": image4kSpec,
+  "newapi.oai-4k-gpt-image-2-4k": image4kSpec
+};
+
+export function resolutionSpecForTool(item: Pick<GenerationToolCatalogItem, "modelKey" | "mode">): ModelResolutionSpec {
+  if (explicitModelResolutionSpecs[item.modelKey]) return explicitModelResolutionSpecs[item.modelKey];
+  return item.mode === "image" ? standardImageSpec : video720Spec;
+}
+
+export function buildModelCapabilitySchema(item: GenerationToolCatalogItem, existingSchema: Record<string, unknown> = {}) {
+  const resolutionSpec = resolutionSpecForTool(item);
+  const nodeType = item.mode === "image" ? "text_to_image" : item.mode;
+  return {
+    ...existingSchema,
+    protocol: existingSchema.protocol || "QuantumNous/new-api-compatible",
+    nodeType,
+    upstreamModelName: item.modelKey.replace(/^newapi\./, ""),
+    supportedRatios: resolutionSpec.supportedRatios,
+    supportedResolutions: resolutionSpec.supportedResolutions,
+    ratioResolutionMap: resolutionSpec.ratioResolutionMap,
+    defaultResolution: resolutionSpec.defaultResolution,
+    allowCustomResolution: resolutionSpec.allowCustomResolution,
+    customResolution: resolutionSpec.customResolution
+  };
+}
 
 export const generationToolCatalog: GenerationToolCatalogItem[] = [
   {
@@ -587,18 +686,25 @@ function toolFields(mode: GenerationToolMode) {
 }
 
 function toolOptions(item: GenerationToolCatalogItem) {
+  const resolutionSpec = resolutionSpecForTool(item);
   const base = item.mode === "image"
     ? {
       styles: ["深空电影感", "冷调商业摄影", "品牌漫画", "赛博霓虹"],
-      ratios: imageRatios,
-      resolutions: imageResolutions,
-      ratioResolutionMap: imageRatioResolutionMap
+      ratios: resolutionSpec.supportedRatios,
+      resolutions: resolutionSpec.supportedResolutions,
+      ratioResolutionMap: resolutionSpec.ratioResolutionMap,
+      defaultResolution: resolutionSpec.defaultResolution,
+      allowCustomResolution: resolutionSpec.allowCustomResolution,
+      customResolution: resolutionSpec.customResolution
     }
     : {
       styles: ["电影运镜", "产品广告", "赛博霓虹", "真实记录"],
-      ratios: videoRatios,
-      resolutions: videoResolutions,
-      ratioResolutionMap: videoRatioResolutionMap,
+      ratios: resolutionSpec.supportedRatios,
+      resolutions: resolutionSpec.supportedResolutions,
+      ratioResolutionMap: resolutionSpec.ratioResolutionMap,
+      defaultResolution: resolutionSpec.defaultResolution,
+      allowCustomResolution: resolutionSpec.allowCustomResolution,
+      customResolution: resolutionSpec.customResolution,
       durations: ["5 秒", "8 秒", "12 秒"]
     };
 

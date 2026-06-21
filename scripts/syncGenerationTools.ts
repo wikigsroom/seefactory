@@ -1,4 +1,4 @@
-import { buildGenerationTools } from "../src/config/generationToolCatalog.js";
+import { buildGenerationTools, buildModelCapabilitySchema, generationToolCatalog } from "../src/config/generationToolCatalog.js";
 import { connectMongo, disconnectMongo } from "../src/db/mongoose.js";
 import { ModelCapabilityModel, ToolCategoryModel, ToolModel } from "../src/models/index.js";
 
@@ -12,12 +12,27 @@ async function main() {
     modelKey: { $in: modelKeys },
     status: "online",
     deletedAt: null
-  }).select("modelKey").lean();
+  }).select("modelKey schema").lean();
   const onlineModelKeys = new Set(capabilities.map((item) => item.modelKey));
   const missingModelKeys = modelKeys.filter((modelKey) => !onlineModelKeys.has(modelKey));
 
   if (missingModelKeys.length) {
     throw new Error(`Missing online model capabilities: ${missingModelKeys.join(", ")}`);
+  }
+
+  const capabilityByModelKey = new Map(capabilities.map((item: any) => [item.modelKey, item]));
+  for (const item of generationToolCatalog) {
+    const capability: any = capabilityByModelKey.get(item.modelKey);
+    await ModelCapabilityModel.updateOne(
+      { modelKey: item.modelKey },
+      {
+        $set: {
+          pricePoints: item.cost,
+          priceCents: item.cost,
+          schema: buildModelCapabilitySchema(item, capability?.schema || {})
+        }
+      }
+    );
   }
 
   await ToolCategoryModel.updateOne(
@@ -65,6 +80,7 @@ async function main() {
     total: desiredTools.length,
     imageCount,
     videoCount,
+    modelSpecsUpdated: generationToolCatalog.length,
     softDeleted: softDeleted.modifiedCount,
     firstTool: desiredTools[0]?.toolKey,
     lastTool: desiredTools[desiredTools.length - 1]?.toolKey
