@@ -121,6 +121,7 @@ export function inferNodeTypeFromProviderModel(providerModel: any) {
   if (hasVideo && hasImage) return "image_to_video";
   if (hasVideo) return "text_to_video";
   if (/vision|vl|multimodal|image[-_ ]?to[-_ ]?text|describe/.test(text)) return "image_to_text";
+  if (hasImage) return "text_to_image";
   if (/chat|text|gpt|llm|claude|gemini|qwen|deepseek/.test(text)) return "text_to_text";
   return "text_to_image";
 }

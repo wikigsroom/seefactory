@@ -15,6 +15,7 @@ function assertIncludesAll(text: string, label: string, patterns: string[]) {
 const generation = source("src/services/generation.service.ts");
 const newApi = source("src/providers/newapi.provider.ts");
 const seed = source("src/services/seed.service.ts");
+const providerService = source("src/services/provider.service.ts");
 
 assertIncludesAll(generation, "generation tool option contract", [
   "resolutions:",
@@ -46,12 +47,18 @@ assertIncludesAll(seed, "factory painter seed resolution contract", [
   "\"1792x1024\""
 ]);
 
+assertIncludesAll(providerService, "provider image model inference contract", [
+  "if (hasImage) return \"text_to_image\";",
+  "if (/chat|text|gpt|llm|claude|gemini|qwen|deepseek/.test(text)) return \"text_to_text\""
+]);
+
 console.log(JSON.stringify({
   checked: [
     "tool-level resolution options",
     "ratio-to-resolution compatibility validation",
     "online platform model requirement",
     "NewAPI request size/width/height context",
-    "factory-painter initial resolution config"
+    "factory-painter initial resolution config",
+    "gpt-image style upstream models infer as image before generic gpt text fallback"
   ]
 }, null, 2));
