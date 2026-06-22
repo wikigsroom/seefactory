@@ -697,6 +697,14 @@ paths:
         "200":
           $ref: "#/components/responses/PagedResponse"
 
+  /workflow-creator-income/summary:
+    get:
+      tags: [Workflow]
+      summary: Workflow creator anonymized income and activity summary
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
   /workflow-runs:
     get:
       tags: [Workflow]
