@@ -19,10 +19,14 @@ for (const pattern of [
   "hasReplacementModel",
   "purchaseId",
   "workflowVisibilityOf",
+  "versionStatus",
+  "versionChecked",
   "publiclyListed",
   "purchaseRecord = caseContent.workflowVersionId",
   "access.runBlockedReason",
+  "versionAccess",
   "toWorkflowPurchasePayload(purchase",
+  "workflowCaseAccessState(caseContent, purchase, version, { versionChecked: true })",
   "case: caseContent ? toCaseContentPayload(caseContent, { version, purchase }) : undefined"
 ]) {
   assertIncludes(pattern, `Workflow access contract must include ${pattern}.`);
@@ -35,7 +39,8 @@ for (const pattern of [
   "replacementAvailable: access.replacementAvailable",
   "trialRemaining: Math.max(0",
   "userRouter.get(\"/workflow-purchases\"",
-  "userRouter.get(\"/workflow-cases/:id/purchase-status\""
+  "userRouter.get(\"/workflow-cases/:id/purchase-status\"",
+  "{ versionChecked: true }"
 ]) {
   assertIncludes(pattern, `Workflow purchase status payload must include ${pattern}.`);
 }

@@ -421,19 +421,45 @@ function workflowVisibilityOf(caseContent: any) {
   return visibility || listingStatus || "listed";
 }
 
-function workflowCaseAccessState(caseContent: any, purchase?: any) {
+function workflowCaseAccessState(
+  caseContent: any,
+  purchase?: any,
+  version?: any,
+  options: { versionChecked?: boolean } = {}
+) {
   const visibility = workflowVisibilityOf(caseContent);
+  const versionChecked = Boolean(options.versionChecked);
+  const versionMissing = versionChecked && !version;
+  const versionVisibility = versionMissing
+    ? "disabled"
+    : String(version?.visibility || "").trim();
+  const versionStatus = versionMissing
+    ? "disabled"
+    : String(version?.versionStatus || "").trim();
+  const normalizedVersionVisibility = versionVisibility === "disabled" || versionStatus === "disabled"
+    ? "disabled"
+    : versionVisibility === "hidden" || versionStatus === "hidden"
+      ? "hidden"
+      : versionVisibility || (versionStatus === "active" ? "listed" : versionStatus) || "listed";
   const purchased = Boolean(purchase);
   const requiresPurchase = caseContent?.licenseMode === "closed_paid";
   const purchaseDisabled = purchased && (purchase.status === "disabled" || purchase.runnable === false);
-  const disabled = visibility === "disabled" || purchaseDisabled;
+  const versionDisabled = versionChecked && normalizedVersionVisibility === "disabled";
+  const disabled = visibility === "disabled" || purchaseDisabled || versionDisabled;
+  const versionDisabledReason = versionMissing
+    ? "Workflow 发布版本不存在或已不可用。"
+    : String(version?.disabledReason || "").trim();
   const disabledReason = String(
     caseContent?.disabledReason ||
+    versionDisabledReason ||
     purchase?.disabledReason ||
     ""
   ).trim();
-  const hasReplacementModel = Boolean(caseContent?.replacementAvailable || purchase?.replacementAvailable);
-  const publiclyListed = visibility === "listed" && caseContent?.public !== false && !caseContent?.deletedByAuthorAt;
+  const hasReplacementModel = Boolean(caseContent?.replacementAvailable || version?.replacementAvailable || purchase?.replacementAvailable);
+  const publiclyListed = visibility === "listed"
+    && (!versionChecked || normalizedVersionVisibility === "listed")
+    && caseContent?.public !== false
+    && !caseContent?.deletedByAuthorAt;
 
   let canRun = false;
   let runBlockedReason = "";
@@ -462,6 +488,7 @@ function workflowCaseAccessState(caseContent: any, purchase?: any) {
     disabledReason,
     hasReplacementModel,
     replacementAvailable: hasReplacementModel,
+    versionVisibility: normalizedVersionVisibility,
     visibility,
     publiclyListed
   };
@@ -471,7 +498,8 @@ function toCaseContentPayload(caseContent: any, options: { includeGraph?: boolea
   const includeGraph = Boolean(options.includeGraph);
   const version = options.version;
   const canExposeGraph = includeGraph && caseContent.licenseMode === "open_free";
-  const access = workflowCaseAccessState(caseContent, options.purchase);
+  const versionChecked = Object.prototype.hasOwnProperty.call(options, "version");
+  const access = workflowCaseAccessState(caseContent, options.purchase, version, { versionChecked });
   return {
     id: String(caseContent._id || caseContent.id),
     caseType: caseContent.caseType,
@@ -518,8 +546,10 @@ function toCaseContentPayload(caseContent: any, options: { includeGraph?: boolea
   };
 }
 
-function toWorkflowPurchasePayload(purchase: any, version?: any, caseContent?: any) {
-  const access = caseContent ? workflowCaseAccessState(caseContent, purchase) : {
+function toWorkflowPurchasePayload(purchase: any, version?: any, caseContent?: any, options: { versionChecked?: boolean } = {}) {
+  const access = caseContent ? workflowCaseAccessState(caseContent, purchase, version, {
+    versionChecked: options.versionChecked || Boolean(version)
+  }) : {
     canRun: Boolean(purchase.runnable) && purchase.status !== "disabled",
     runnable: Boolean(purchase.runnable) && purchase.status !== "disabled",
     runBlockedReason: purchase.disabledReason || "",
@@ -1179,7 +1209,15 @@ userRouter.get("/case-contents", optionalAuth, asyncHandler(async (req, res) => 
     CaseContentModel.find(query).sort({ featured: -1, sort: -1, runCount: -1, purchaseCount: -1, createdAt: -1 }).skip(skip).limit(pageSize).lean(),
     CaseContentModel.countDocuments(query)
   ]);
-  paged(res, rows.map((row) => toCaseContentPayload(row)), page, pageSize, total);
+  const workflowVersionIds = rows.map((row: any) => row.workflowVersionId).filter(Boolean);
+  const versions = workflowVersionIds.length
+    ? await WorkflowVersionModel.find({ _id: { $in: workflowVersionIds } }).lean()
+    : [];
+  const versionMap = new Map(versions.map((version: any) => [String(version._id), version]));
+  paged(res, rows.map((row: any) => toCaseContentPayload(
+    row,
+    row.workflowVersionId ? { version: versionMap.get(String(row.workflowVersionId)) || null } : {}
+  )), page, pageSize, total);
 }));
 
 userRouter.get("/case-contents/:id", optionalAuth, asyncHandler(async (req, res) => {
@@ -1223,7 +1261,15 @@ userRouter.get("/workflow-cases", optionalAuth, asyncHandler(async (req, res) =>
     CaseContentModel.find(query).sort({ featured: -1, sort: -1, runCount: -1, purchaseCount: -1, createdAt: -1 }).skip(skip).limit(pageSize).lean(),
     CaseContentModel.countDocuments(query)
   ]);
-  paged(res, rows.map((row) => toCaseContentPayload(row)), page, pageSize, total);
+  const workflowVersionIds = rows.map((row: any) => row.workflowVersionId).filter(Boolean);
+  const versions = workflowVersionIds.length
+    ? await WorkflowVersionModel.find({ _id: { $in: workflowVersionIds } }).lean()
+    : [];
+  const versionMap = new Map(versions.map((version: any) => [String(version._id), version]));
+  paged(res, rows.map((row: any) => toCaseContentPayload(
+    row,
+    { version: versionMap.get(String(row.workflowVersionId)) || null }
+  )), page, pageSize, total);
 }));
 
 userRouter.get("/workflow-cases/:id", optionalAuth, asyncHandler(async (req, res) => {
@@ -1259,6 +1305,9 @@ userRouter.get("/workflow-cases/:id/purchase-status", requireAuth, asyncHandler(
     buyerUserId: req.auth!.objectId,
     deletedAt: null
   }).lean() as any;
+  const version = caseContent.workflowVersionId
+    ? await WorkflowVersionModel.findById(caseContent.workflowVersionId).lean()
+    : null;
   const trialUsed = await WorkflowRunModel.countDocuments({
     workflowVersionId: caseContent.workflowVersionId,
     userId: req.auth!.objectId,
@@ -1266,7 +1315,7 @@ userRouter.get("/workflow-cases/:id/purchase-status", requireAuth, asyncHandler(
     deletedAt: null
   });
   const visibility = caseContent.visibility || caseContent.listingStatus || "listed";
-  const access = workflowCaseAccessState(caseContent, purchase);
+  const access = workflowCaseAccessState(caseContent, purchase, version, { versionChecked: true });
   ok(res, {
     purchased: access.purchased,
     purchaseId: purchase ? String(purchase._id || purchase.id) : undefined,
@@ -1689,13 +1738,24 @@ userRouter.post("/workflow-cases/:id/purchase", requireAuth, asyncHandler(async 
   if (purchaseVisibility !== "listed" || caseContent.public === false || caseContent.deletedByAuthorAt) {
     throw new ApiError(403, "WORKFLOW_PURCHASE_UNAVAILABLE", "该 workflow 已停止公开购买");
   }
+  const version = assertFound(
+    await WorkflowVersionModel.findById(caseContent.workflowVersionId).lean(),
+    "Workflow 版本不存在"
+  ) as any;
+  const purchaseAccess = workflowCaseAccessState(caseContent, null, version, { versionChecked: true });
+  if (purchaseAccess.disabled) {
+    throw new ApiError(409, "WORKFLOW_CASE_DISABLED", purchaseAccess.runBlockedReason || "该 workflow 暂不可购买");
+  }
+  if (!purchaseAccess.publiclyListed) {
+    throw new ApiError(403, "WORKFLOW_PURCHASE_UNAVAILABLE", "该 workflow 已停止公开购买");
+  }
   const existing = await WorkflowPurchaseModel.findOne({
     workflowVersionId: caseContent.workflowVersionId,
     buyerUserId: req.auth!.objectId,
     deletedAt: null
   });
   if (existing) {
-    ok(res, toWorkflowPurchasePayload(existing, undefined, caseContent));
+    ok(res, toWorkflowPurchasePayload(existing, version, caseContent, { versionChecked: true }));
     return;
   }
   const pricePoints = Math.max(0, Number(caseContent.pricePoints || 0));
@@ -1719,7 +1779,7 @@ userRouter.post("/workflow-cases/:id/purchase", requireAuth, asyncHandler(async 
     platformFeePoints,
     creatorIncomePoints,
     runnable: true,
-    replacementAvailable: Boolean(caseContent.replacementAvailable)
+    replacementAvailable: Boolean(caseContent.replacementAvailable || version.replacementAvailable)
   });
   const frozenUntil = new Date(Date.now() + 72 * 60 * 60 * 1000);
   await WorkflowCreatorIncomeModel.create({
@@ -1742,7 +1802,7 @@ userRouter.post("/workflow-cases/:id/purchase", requireAuth, asyncHandler(async 
     },
     { lockedUntilPurchase: false }
   );
-  created(res, toWorkflowPurchasePayload(purchase, undefined, caseContent));
+  created(res, toWorkflowPurchasePayload(purchase, version, caseContent, { versionChecked: true }));
 }));
 
 userRouter.post("/workflow-cases/:id/trial-run", requireAuth, generationRateLimit, asyncHandler(async (req, res) => {
@@ -1779,6 +1839,10 @@ userRouter.post("/workflow-cases/:id/trial-run", requireAuth, generationRateLimi
     await WorkflowVersionModel.findById(caseContent.workflowVersionId).lean(),
     "Workflow 版本不存在"
   ) as any;
+  const trialAccess = workflowCaseAccessState(caseContent, null, version, { versionChecked: true });
+  if (trialAccess.disabled || !trialAccess.publiclyListed) {
+    throw new ApiError(403, "WORKFLOW_TRIAL_UNAVAILABLE", trialAccess.runBlockedReason || "该 workflow 暂不开放购买前试运行。");
+  }
   const user = await requireUser(req.auth!.objectId);
   const result = await startWorkflowCaseRun({
     user: user as any,
@@ -1839,6 +1903,16 @@ userRouter.post("/workflow-cases/:id/run", requireAuth, generationRateLimit, asy
     await WorkflowVersionModel.findById(caseContent.workflowVersionId).lean(),
     "Workflow 版本不存在"
   ) as any;
+  const versionAccess = workflowCaseAccessState(caseContent, purchaseRecord, version, { versionChecked: true });
+  if (!versionAccess.canRun) {
+    const purchaseRequired = caseContent.licenseMode === "closed_paid" && !versionAccess.purchased;
+    throw new ApiError(
+      versionAccess.disabled ? 409 : purchaseRequired ? 402 : 403,
+      versionAccess.disabled ? "WORKFLOW_CASE_DISABLED" : purchaseRequired ? "WORKFLOW_PURCHASE_REQUIRED" : "WORKFLOW_CASE_UNAVAILABLE",
+      versionAccess.runBlockedReason || "\u8be5 workflow \u6682\u4e0d\u53ef\u8fd0\u884c\u3002",
+      purchaseRequired ? { action: "purchase_workflow" } : undefined
+    );
+  }
   const user = await requireUser(req.auth!.objectId);
   const result = await startWorkflowCaseRun({
     user: user as any,
@@ -1871,7 +1945,8 @@ userRouter.get("/workflow-purchases", requireAuth, asyncHandler(async (req, res)
   paged(res, purchases.map((purchase: any) => toWorkflowPurchasePayload(
     purchase,
     versionMap.get(String(purchase.workflowVersionId)),
-    caseMap.get(String(purchase.caseContentId))
+    caseMap.get(String(purchase.caseContentId)),
+    { versionChecked: true }
   )), page, pageSize, total);
 }));
 
