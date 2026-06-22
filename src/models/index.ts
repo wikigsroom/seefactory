@@ -289,13 +289,22 @@ const componentDefinitionSchema = withBase(
   new Schema({
     componentKey: { type: String, required: true, unique: true, index: true },
     label: { type: String, required: true },
+    displayName: { type: String },
     category: { type: String, required: true, index: true },
     description: { type: String, default: "" },
     modelKey: { type: String, index: true },
     inputSchema: { type: Schema.Types.Mixed, default: {} },
     outputSchema: { type: Schema.Types.Mixed, default: {} },
-    uiSchema: { type: Schema.Types.Mixed, default: {} }
-  })
+    uiSchema: { type: Schema.Types.Mixed, default: {} },
+    supportedPlatforms: [{ type: String }],
+    allowedInLinear: { type: Boolean, default: true, index: true },
+    allowedPublishModes: [{ type: String, enum: ["open_free", "closed_paid"] }],
+    ratioResolutionMap: { type: Schema.Types.Mixed, default: {} },
+    videoQualityOptions: [{ type: String }],
+    timeoutSeconds: { type: Number, default: 0 },
+    retryPolicy: { type: Schema.Types.Mixed, default: {} },
+    enabled: { type: Boolean, default: true, index: true }
+  }).index({ enabled: 1, category: 1, updatedAt: -1 })
 );
 
 const providerJobSchema = withBase(

@@ -896,7 +896,7 @@ userRouter.get("/models", asyncHandler(async (req, res) => {
 
 userRouter.get("/components", asyncHandler(async (req, res) => {
   const { page, pageSize, skip } = getPagination(req);
-  const query: Record<string, unknown> = { deletedAt: null };
+  const query: Record<string, unknown> = { deletedAt: null, enabled: { $ne: false } };
   if (req.query.category) query.category = req.query.category;
   if (req.query.modelKey) query.modelKey = req.query.modelKey;
   if (req.query.allowedInLinear === "true") query.allowedInLinear = { $ne: false };
