@@ -237,6 +237,13 @@ function assertDashboardSeoShell(html: string) {
   }
 }
 
+async function assertDashboardSpaRoutes() {
+  for (const path of ["/dashboard/workflow-purchases", "/dashboard/wallet", "/dashboard/workflow-runs"]) {
+    const { text } = await fetchText(`https://seefactory.xyz${path}`);
+    assertDashboardSeoShell(text);
+  }
+}
+
 function listFromEnvelope(payload: unknown, path: string) {
   const envelope = payload as ApiEnvelope;
   assert.equal(envelope.success, true, `${path} must return success=true.`);
@@ -341,7 +348,16 @@ async function verifyStaticSites() {
 
   const dashboard = await fetchSiteBundle("https://seefactory.xyz");
   assertDashboardSeoShell(dashboard.html);
+  await assertDashboardSpaRoutes();
   assert.ok(dashboard.combined.includes(apiBase), "Dashboard bundle must embed production API base.");
+  for (const marker of [
+    "/dashboard/workflow-purchases",
+    "/dashboard/wallet",
+    "/dashboard/workflow-runs",
+    "popstate"
+  ]) {
+    assert.ok(dashboard.combined.includes(marker), `Dashboard deployed bundle must include workspace routing marker ${marker}.`);
+  }
   assert.ok(dashboard.combined.includes("grid-template-columns:1fr"), "Dashboard deployed CSS must include mobile single-column model row layout.");
   assert.ok(dashboard.combined.includes(".model-row.header{display:none}"), "Dashboard deployed CSS must hide model table header on mobile.");
   assert.ok(!dashboard.combined.includes("min-width:620px"), "Dashboard deployed CSS must not regress to fixed-width mobile model rows.");
@@ -374,6 +390,7 @@ console.log(JSON.stringify({
     "App H5 production bundle excludes Telegram Mini App SDK and launch markers",
     "TMA production bundle keeps Telegram launch bridge",
     "Dashboard production bundle excludes preview login bypass",
+    "Dashboard production SPA serves deep-linked workspace routes",
     "Dashboard production HTML exposes public website SEO and share metadata",
     "Dashboard production CSS keeps mobile model rows as card layout",
     "public gallery detail exposes prompt, params and preview media",
