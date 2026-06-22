@@ -1587,6 +1587,17 @@ const economyResources = new Set([
   "wallet-withdrawals"
 ]);
 
+const workflowOpsResources = new Set([
+  "workflows",
+  "workflow-versions",
+  "case-contents",
+  "workflow-purchases",
+  "workflow-creator-income",
+  "workflow-runs",
+  "workflow-run-nodes",
+  "workflow-manifests"
+]);
+
 const economyRateCards = [
   { label: "人民币支付", value: "1 CNY = 7 点" },
   { label: "USD 支付", value: "1 USD = 7 点" },
@@ -1618,6 +1629,45 @@ const modelAccessSteps = [
     title: "开放节点组件",
     body: "把平台模型能力绑定到组件，供工具、工作流和用户侧生成入口使用。",
     action: "管理组件"
+  }
+];
+
+const workflowOpsSteps = [
+  {
+    resource: "workflows",
+    title: "草稿与画布",
+    body: "查看用户创建的 Workflow 草稿、来源链路和编辑模式，区分 PC 画布与小程序线性链。",
+    action: "管理草稿"
+  },
+  {
+    resource: "workflow-versions",
+    title: "不可变版本",
+    body: "发布版本承载 graph、runForm、价格、试运行和授权模式，用户运行时只读取版本快照。",
+    action: "查看版本"
+  },
+  {
+    resource: "case-contents",
+    title: "案例治理",
+    body: "统一案例负责公开广场、精选、排序、隐藏、恢复和禁用，是 Admin 事后治理的主入口。",
+    action: "治理案例"
+  },
+  {
+    resource: "workflow-purchases",
+    title: "购买权益",
+    body: "闭源模板购买记录永久保留，作者隐藏或删除案例不删除已购用户权益。",
+    action: "查看购买"
+  },
+  {
+    resource: "workflow-creator-income",
+    title: "收益冻结",
+    body: "模板收益购买后先冻结，72 小时后转为平台内可用点数，不提供提现。",
+    action: "查看收益"
+  },
+  {
+    resource: "workflow-runs",
+    title: "运行审计",
+    body: "保留运行输入、参数、点数冻结结算、失败摘要和节点输出来源，便于排错和风控。",
+    action: "查看运行"
   }
 ];
 
@@ -1685,6 +1735,53 @@ function EconomyRulesPanel({ activeResource }: { activeResource: string }) {
       </div>
       <p className="mt-3 text-xs leading-5 text-admin-muted">
         非 Stars 支付按 floor(amount * rate) 入账，到账点数低于 1 的订单不得创建；Stars 必须按 10 的整数倍创建和入账。
+      </p>
+    </section>
+  );
+}
+
+function WorkflowOpsPanel({ activeResource }: { activeResource: string }) {
+  if (!workflowOpsResources.has(activeResource)) return null;
+  return (
+    <section className="rounded-lg border border-admin-line bg-admin-panel2/80 p-4 shadow-glow">
+      <div className="flex flex-col justify-between gap-3 xl:flex-row xl:items-start">
+        <div>
+          <p className="text-xs uppercase tracking-[0.18em] text-admin-cyan">Workflow operations</p>
+          <h2 className="mt-1 text-lg font-semibold text-admin-text">Workflow 生命周期治理</h2>
+          <p className="mt-1 max-w-3xl text-sm text-admin-muted">
+            从草稿、发布版本、统一案例、购买权益到运行审计，Admin 负责事后治理、排序精选、禁用恢复和完整记录留存。
+          </p>
+        </div>
+        <Badge>open_free / closed_paid</Badge>
+      </div>
+      <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {workflowOpsSteps.map((step) => {
+          const active = step.resource === activeResource;
+          return (
+            <Link
+              key={step.resource}
+              to={`/${step.resource}`}
+              className={`focus-ring rounded-md border p-3 transition ${
+                active
+                  ? "border-admin-cyan/60 bg-admin-cyan/10 text-admin-text"
+                  : "border-admin-line bg-black/20 text-admin-muted hover:border-admin-cyan/40 hover:text-admin-text"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-sm font-semibold text-admin-text">{step.title}</div>
+                  <p className="mt-1 text-xs leading-5 text-admin-muted">{step.body}</p>
+                </div>
+                <span className="shrink-0 rounded-md border border-admin-line bg-black/30 px-2 py-1 text-[11px] text-admin-cyan">
+                  {step.action}
+                </span>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+      <p className="mt-3 text-xs leading-5 text-admin-muted">
+        公开案例可克隆和导出，闭源案例只购买运行权；禁用案例会保留购买记录和收益流水，但购买状态接口会阻止继续运行。
       </p>
     </section>
   );
@@ -2399,6 +2496,7 @@ export function ResourcePage({
     <div className="space-y-4">
       <ModelAccessPanel activeResource={resource} />
       <EconomyRulesPanel activeResource={resource} />
+      <WorkflowOpsPanel activeResource={resource} />
       <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
         <div>
           <h1 className="text-2xl font-semibold">{resourceTitles[resource] || "数据管理"}</h1>
@@ -2525,6 +2623,10 @@ export function ResourcePage({
         }
         actions={(row) => {
           const id = rowId(row);
+          const workflowCaseVisibility = String(row.visibility || row.listingStatus || "");
+          const isWorkflowCase = resource === "case-contents" && String(row.caseType || "") === "workflow";
+          const workflowCaseHidden = workflowCaseVisibility === "hidden" || row.public === false;
+          const workflowCaseDisabled = workflowCaseVisibility === "disabled";
           return (
             <>
               <Button variant="secondary" size="sm" disabled={viewingDetailId === id} onClick={() => openDetail(row)}>
@@ -2600,6 +2702,49 @@ export function ResourcePage({
                   >
                     {String(row.galleryStatus) === "hidden" || row.galleryVisible === false ? <Undo2 size={14} /> : <XCircle size={14} />}
                     {String(row.galleryStatus) === "hidden" || row.galleryVisible === false ? "恢复公开" : "隐藏"}
+                  </Button>
+                </>
+              ) : null}
+              {isWorkflowCase ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={actionLoadingKey === `/case-contents/${id}/feature` || actionLoadingKey === `/case-contents/${id}/unfeature`}
+                    onClick={() => {
+                      if (row.featured) {
+                        void runAction(`/case-contents/${id}/unfeature`, "Workflow 案例已取消精选");
+                      } else {
+                        void runAction(`/case-contents/${id}/feature`, "Workflow 案例已设为精选");
+                      }
+                    }}
+                  >
+                    <CheckCircle2 size={14} />
+                    {row.featured ? "取消精选" : "精选"}
+                  </Button>
+                  <Button
+                    variant={workflowCaseHidden || workflowCaseDisabled ? "secondary" : "ghost"}
+                    size="sm"
+                    disabled={actionLoadingKey === `/case-contents/${id}/hide` || actionLoadingKey === `/case-contents/${id}/list`}
+                    onClick={() => {
+                      if (workflowCaseHidden || workflowCaseDisabled) {
+                        void runAction(`/case-contents/${id}/list`, "Workflow 案例已恢复公开");
+                      } else {
+                        void runAction(`/case-contents/${id}/hide`, "Workflow 案例已隐藏");
+                      }
+                    }}
+                  >
+                    {workflowCaseHidden || workflowCaseDisabled ? <Undo2 size={14} /> : <XCircle size={14} />}
+                    {workflowCaseHidden || workflowCaseDisabled ? "恢复公开" : "隐藏"}
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={workflowCaseDisabled || actionLoadingKey === `/case-contents/${id}/disable`}
+                    onClick={() => runAction(`/case-contents/${id}/disable`, "Workflow 案例已禁用")}
+                  >
+                    <XCircle size={14} />
+                    {actionLoadingKey === `/case-contents/${id}/disable` ? "禁用中" : "禁用"}
                   </Button>
                 </>
               ) : null}
