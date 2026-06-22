@@ -118,6 +118,8 @@ for (const pattern of [
   "https://tma.seefactory.xyz",
   "https://seefactory.xyz",
   "public tools",
+  "unified public case contents",
+  "unified CaseContent contains prompt, work and workflow cases",
   "workflow marketplace cases",
   "seeFactoryTgLaunchParams",
   "assertNoBareProcessGlobal",

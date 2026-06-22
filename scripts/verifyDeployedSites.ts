@@ -340,23 +340,33 @@ async function verifyPublicApi() {
   const publicLists: Array<[string, string]> = [
     ["/tools", "public tools"],
     ["/models?pageSize=12", "user model capabilities"],
+    ["/case-contents?pageSize=12", "unified public case contents"],
     ["/workflow-cases?pageSize=12", "workflow marketplace cases"],
     ["/gallery/works?pageSize=12", "public gallery works"]
   ];
   const counts: Record<string, number> = {};
   let firstGalleryWork: PublicWork | null = null;
+  const caseContentTypes = new Set<string>();
   for (const [path, label] of publicLists) {
     const payload = await fetchJson(`${apiBase}${path}`);
     const list = listFromEnvelope(payload, path);
     assert.ok(list.length > 0, `${label} must not be empty on the current deployment.`);
     counts[path] = list.length;
+    if (path.startsWith("/case-contents")) {
+      for (const item of list as Array<{ caseType?: unknown }>) {
+        if (item.caseType) caseContentTypes.add(String(item.caseType));
+      }
+    }
     if (path.startsWith("/gallery/works")) {
       firstGalleryWork = list[0] as PublicWork;
     }
   }
+  for (const type of ["prompt", "work", "workflow"]) {
+    assert.ok(caseContentTypes.has(type), `/case-contents must include ${type} case content on the current deployment.`);
+  }
   assert.ok(firstGalleryWork, "Public gallery works must include at least one item.");
   const galleryDownload = await verifyPublicGalleryDownload(firstGalleryWork);
-  return { counts, galleryDownload };
+  return { counts, galleryDownload, caseContentTypes: Array.from(caseContentTypes).sort() };
 }
 
 async function verifyStaticSites() {
@@ -418,7 +428,8 @@ console.log(JSON.stringify({
     "deployed-site smoke uses bounded request, asset and task timeouts",
     "API health endpoint is reachable",
     "public AppConfig exposes seeFactory brand",
-    "public tools, models, workflow cases and gallery works are non-empty",
+    "public tools, models, unified case contents, workflow cases and gallery works are non-empty",
+    "unified CaseContent contains prompt, work and workflow cases",
     "Admin/App/TMA/Dashboard static sites return production assets",
     "browser static bundles exclude bare process global references",
     "static bundles exclude local/origin API markers",
@@ -432,6 +443,7 @@ console.log(JSON.stringify({
     "public gallery download URL rejects anonymous requests"
   ],
   apiCounts: apiResult.counts,
+  caseContentTypes: apiResult.caseContentTypes,
   galleryDownload: apiResult.galleryDownload,
   siteAssets
 }, null, 2));
