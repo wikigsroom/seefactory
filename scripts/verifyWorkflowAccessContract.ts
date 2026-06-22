@@ -12,6 +12,21 @@ function assertIncludes(pattern: string, message: string) {
   }
 }
 
+function assertNotIncludes(source: string, pattern: string, message: string) {
+  if (source.includes(pattern)) {
+    throw new Error(message);
+  }
+}
+
+function sliceBetween(start: string, end: string) {
+  const startIndex = routesSource.indexOf(start);
+  const endIndex = routesSource.indexOf(end, startIndex + start.length);
+  if (startIndex === -1 || endIndex === -1) {
+    throw new Error(`Unable to locate workflow contract slice: ${start} -> ${end}.`);
+  }
+  return routesSource.slice(startIndex, endIndex);
+}
+
 for (const pattern of [
   "function workflowCaseAccessState",
   "canRun",
@@ -47,6 +62,78 @@ for (const pattern of [
   "{ versionChecked: true }"
 ]) {
   assertIncludes(pattern, `Workflow purchase status payload must include ${pattern}.`);
+}
+
+const casePayloadSource = sliceBetween("function toCaseContentPayload", "function toWorkflowPurchasePayload");
+const purchasePayloadSource = sliceBetween("function toWorkflowPurchasePayload", "function toPublicModelCapabilityPayload");
+const workflowCaseDetailRoute = sliceBetween("userRouter.get(\"/workflow-cases/:id\"", "userRouter.get(\"/workflow-cases/:id/purchase-status\"");
+const workflowPurchaseStatusRoute = sliceBetween("userRouter.get(\"/workflow-cases/:id/purchase-status\"", "userRouter.get(\"/workflows\"");
+const workflowPurchasesRoute = sliceBetween("userRouter.get(\"/workflow-purchases\"", "userRouter.get(\"/workflow-creator-income\"");
+const workflowCaseCloneRoute = sliceBetween("userRouter.post(\"/workflow-cases/:id/clone\"", "userRouter.get(\"/workflow-cases/:id/export\"");
+const workflowCaseExportRoute = sliceBetween("userRouter.get(\"/workflow-cases/:id/export\"", "userRouter.post(\"/workflow-cases/:id/delete\"");
+const workflowPublishRoute = sliceBetween("userRouter.post(\"/workflows/:id/publish-case\"", "userRouter.get(\"/workflows/:id/export\"");
+
+for (const pattern of [
+  "const canExposeGraph = includeGraph && caseContent.licenseMode === \"open_free\"",
+  "graph: canExposeGraph && version ? normalizedWorkflowGraph(version.graph) : undefined"
+]) {
+  if (!casePayloadSource.includes(pattern)) {
+    throw new Error(`CaseContent payload must gate workflow graph with open_free license: ${pattern}.`);
+  }
+}
+
+for (const pattern of [
+  "case: caseContent ? toCaseContentPayload(caseContent, { version, purchase }) : undefined",
+  "version: version ? toWorkflowVersionPayload(version, { includeGraph: false }) : undefined"
+]) {
+  if (!purchasePayloadSource.includes(pattern)) {
+    throw new Error(`Workflow purchase payload must keep purchased templates graphless: ${pattern}.`);
+  }
+}
+
+for (const [label, source] of [
+  ["CaseContent payload", casePayloadSource],
+  ["WorkflowPurchase payload", purchasePayloadSource],
+  ["workflow purchase status route", workflowPurchaseStatusRoute],
+  ["workflow purchases route", workflowPurchasesRoute]
+] as const) {
+  for (const forbidden of ["apiKey", "configEncrypted", "providerConfig", "internalCost", "upstreamRequestTemplate"]) {
+    assertNotIncludes(source, forbidden, `${label} must not expose sensitive provider field ${forbidden}.`);
+  }
+}
+
+for (const pattern of [
+  "includeGraph: caseContent.licenseMode === \"open_free\"",
+  "purchase",
+  "trialUsed"
+]) {
+  if (!workflowCaseDetailRoute.includes(pattern)) {
+    throw new Error(`Workflow case detail must only expose graph for open_free and include user access context: ${pattern}.`);
+  }
+}
+
+for (const [label, source] of [
+  ["workflow case clone", workflowCaseCloneRoute],
+  ["workflow case export", workflowCaseExportRoute]
+] as const) {
+  if (!source.includes("licenseMode: \"open_free\"")) {
+    throw new Error(`${label} route must only allow open_free workflow cases.`);
+  }
+  if (source.includes("licenseMode: \"closed_paid\"")) {
+    throw new Error(`${label} route must never allow closed_paid workflow cases.`);
+  }
+}
+
+for (const pattern of [
+  "version: toWorkflowVersionPayload(version, { includeGraph: licenseMode === \"open_free\" })",
+  "case: toCaseContentPayload(caseContent, { includeGraph: licenseMode === \"open_free\", version })",
+  "allowClone: licenseMode === \"open_free\"",
+  "allowExport: licenseMode === \"open_free\"",
+  "purchaseRequired: licenseMode === \"closed_paid\""
+]) {
+  if (!workflowPublishRoute.includes(pattern)) {
+    throw new Error(`Workflow publish response must preserve license-specific exposure and commercial flags: ${pattern}.`);
+  }
 }
 
 console.log("Workflow access contract verified.");
