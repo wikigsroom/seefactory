@@ -178,16 +178,16 @@ const BRAND_HOME_INPUT_FIELDS: BrandHomeInputField[] = [
   {
     key: "home.videoUrl",
     label: "首页背景视频",
-    placeholder: "https://cdn.seefactory.ai/config/home/deep-factory-loop.mp4",
-    help: "用户端首页固定背景视频，建议使用阿里云 OSS/CDN mp4。",
-    inputType: "url"
+    placeholder: "/home-bg.mp4",
+    help: "用户端首页固定背景视频，支持站点静态路径或阿里云 OSS/CDN mp4。",
+    inputType: "text"
   },
   {
     key: "home.posterUrl",
     label: "视频封面",
-    placeholder: "https://cdn.seefactory.ai/config/home/deep-factory-poster.jpg",
+    placeholder: "/home-bg-poster.jpg",
     help: "视频加载前、失败或弱网时展示。",
-    inputType: "url"
+    inputType: "text"
   },
   {
     key: "home.fallbackMode",
