@@ -48,6 +48,7 @@ import {
   toWorkflowRunPayload
 } from "../services/workflow.service.js";
 import { settleExpiredWorkflowCreatorIncomes } from "../services/workflow-income.service.js";
+import { getWorkflowPublishPolicy } from "../services/workflow-policy.service.js";
 import { adjustCredits } from "../services/credit.service.js";
 import { allowedProvidersForRuntime, applyPlatformPaymentCallback, createCryptoOrder, createPaymentOrder, createPlatformPaymentOrder, createTelegramStarsOrder, handleTelegramStarsUpdate, syncCryptoPaymentStatus } from "../services/payment.service.js";
 import {
@@ -229,6 +230,10 @@ function normalizedWorkflowGraph(graph: any) {
 
 function workflowNodeCount(graph: any) {
   return normalizedWorkflowGraph(graph).nodes.length;
+}
+
+function workflowModelNodeCount(graph: any) {
+  return normalizedWorkflowGraph(graph).nodes.filter((node: any) => workflowNodeToolKey(node)).length;
 }
 
 function estimateWorkflowPoints(graph: any) {
@@ -640,7 +645,7 @@ const workflowPublishSchema = z.object({
   pricePoints: z.coerce.number().int().min(0).optional().default(0),
   runForm: z.record(z.any()).optional().default({}),
   trialEnabled: z.boolean().optional().default(false),
-  trialLimitPerUser: z.coerce.number().int().min(0).max(20).optional().default(0),
+  trialLimitPerUser: z.coerce.number().int().min(0).optional().default(0),
   publishAgreementAccepted: z.boolean().optional().default(false)
 });
 
@@ -1053,6 +1058,7 @@ userRouter.get("/auth/me", optionalAuth, asyncHandler(async (req, res) => {
 
 userRouter.get("/app/config", asyncHandler(async (_req, res) => {
   const configs = await AppConfigModel.find({ enabled: true, deletedAt: null }).lean();
+  const workflowPolicy = await getWorkflowPublishPolicy();
   const configMap = Object.fromEntries(configs.map((item) => [item.key, item.value]));
   ok(res, {
     brand: {
@@ -1092,7 +1098,8 @@ userRouter.get("/app/config", asyncHandler(async (_req, res) => {
     generation: {
       maxActiveTasksPerUser: BUSINESS_LIMITS.maxActiveTasksPerUser,
       resultCount: BUSINESS_LIMITS.generationResultCount
-    }
+    },
+    workflowPolicy
   });
 }));
 
@@ -1539,8 +1546,49 @@ userRouter.post("/workflows/:id/publish-case", requireAuth, asyncHandler(async (
   if (!workflowNodeCount(graph)) {
     throw new ApiError(422, "WORKFLOW_GRAPH_EMPTY", "Workflow 至少需要一个节点。");
   }
+  const policy = await getWorkflowPublishPolicy();
+  const editorMode = workflow.editorMode || "graph";
+  const maxNodes = editorMode === "linear" ? policy.maxLinearSteps : policy.maxGraphNodes;
+  const maxModelNodes = editorMode === "linear" ? policy.maxLinearModelNodes : policy.maxGraphModelNodes;
+  const nodeCount = workflowNodeCount(graph);
+  const modelNodeCount = workflowModelNodeCount(graph);
+  if (nodeCount > maxNodes) {
+    throw new ApiError(422, "WORKFLOW_NODE_LIMIT_EXCEEDED", `当前 Workflow 最多允许 ${maxNodes} 个节点。`, {
+      fieldErrors: { graph: `当前 Workflow 最多允许 ${maxNodes} 个节点。` }
+    });
+  }
+  if (modelNodeCount > maxModelNodes) {
+    throw new ApiError(422, "WORKFLOW_MODEL_NODE_LIMIT_EXCEEDED", `当前 Workflow 最多允许 ${maxModelNodes} 个 AI 模型节点。`, {
+      fieldErrors: { graph: `当前 Workflow 最多允许 ${maxModelNodes} 个 AI 模型节点。` }
+    });
+  }
   const licenseMode = body.licenseMode;
-  const pricePoints = licenseMode === "closed_paid" ? Math.max(1, body.pricePoints) : 0;
+  const pricePoints = licenseMode === "closed_paid" ? body.pricePoints : 0;
+  if (licenseMode === "closed_paid" && (pricePoints < policy.priceMinPoints || pricePoints > policy.priceMaxPoints)) {
+    throw new ApiError(
+      422,
+      "WORKFLOW_PRICE_OUT_OF_RANGE",
+      `闭源付费 Workflow 售价需在 ${policy.priceMinPoints} - ${policy.priceMaxPoints} 点之间。`,
+      {
+        fieldErrors: {
+          pricePoints: `售价需在 ${policy.priceMinPoints} - ${policy.priceMaxPoints} 点之间。`
+        }
+      }
+    );
+  }
+  const trialLimitPerUser = licenseMode === "closed_paid" ? body.trialLimitPerUser : 0;
+  if (trialLimitPerUser > policy.trialLimitMaxPerUser) {
+    throw new ApiError(
+      422,
+      "WORKFLOW_TRIAL_LIMIT_TOO_HIGH",
+      `购买前试运行次数不能超过 ${policy.trialLimitMaxPerUser} 次。`,
+      {
+        fieldErrors: {
+          trialLimitPerUser: `试运行次数不能超过 ${policy.trialLimitMaxPerUser} 次。`
+        }
+      }
+    );
+  }
   const version = await WorkflowVersionModel.create({
     workflowId: workflow._id,
     userId: req.auth!.objectId,
@@ -1557,11 +1605,13 @@ userRouter.post("/workflows/:id/publish-case", requireAuth, asyncHandler(async (
     allowClone: licenseMode === "open_free",
     allowExport: licenseMode === "open_free",
     purchaseRequired: licenseMode === "closed_paid",
-    editorMode: workflow.editorMode || "graph",
+    commissionRate: policy.commissionRate,
+    editorMode,
     lineageSourceWorkflowVersionId: workflow.lineageSourceWorkflowVersionId,
     isImportedFromSeeflow: Boolean(workflow.isImportedFromSeeflow),
     trialEnabled: licenseMode === "closed_paid" && body.trialEnabled,
-    trialLimitPerUser: licenseMode === "closed_paid" ? body.trialLimitPerUser : 0,
+    trialLimitPerUser,
+    publishLimitPolicyRef: policy.publishLimitPolicyRef,
     priceLockedAt: new Date(),
     publishAgreementAcceptedAt: new Date()
   });
@@ -1586,6 +1636,7 @@ userRouter.post("/workflows/:id/publish-case", requireAuth, asyncHandler(async (
     isImportedFromSeeflow: version.isImportedFromSeeflow,
     trialEnabled: version.trialEnabled,
     trialLimitPerUser: version.trialLimitPerUser,
+    publishLimitPolicyRef: version.publishLimitPolicyRef,
     costPoints: estimateWorkflowPoints(graph),
     public: true
   });
