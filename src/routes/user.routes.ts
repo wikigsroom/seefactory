@@ -413,10 +413,65 @@ function toWorkflowVersionPayload(version: any, options: { includeGraph?: boolea
   };
 }
 
+function workflowVisibilityOf(caseContent: any) {
+  const visibility = String(caseContent?.visibility || "").trim();
+  const listingStatus = String(caseContent?.listingStatus || "").trim();
+  if (visibility === "disabled" || listingStatus === "disabled") return "disabled";
+  if (visibility === "hidden" || listingStatus === "hidden") return "hidden";
+  return visibility || listingStatus || "listed";
+}
+
+function workflowCaseAccessState(caseContent: any, purchase?: any) {
+  const visibility = workflowVisibilityOf(caseContent);
+  const purchased = Boolean(purchase);
+  const requiresPurchase = caseContent?.licenseMode === "closed_paid";
+  const purchaseDisabled = purchased && (purchase.status === "disabled" || purchase.runnable === false);
+  const disabled = visibility === "disabled" || purchaseDisabled;
+  const disabledReason = String(
+    caseContent?.disabledReason ||
+    purchase?.disabledReason ||
+    ""
+  ).trim();
+  const hasReplacementModel = Boolean(caseContent?.replacementAvailable || purchase?.replacementAvailable);
+  const publiclyListed = visibility === "listed" && caseContent?.public !== false && !caseContent?.deletedByAuthorAt;
+
+  let canRun = false;
+  let runBlockedReason = "";
+  if (disabled) {
+    runBlockedReason = disabledReason || "该 Workflow 当前已被禁用，暂不可运行。";
+  } else if (requiresPurchase) {
+    if (purchased) {
+      canRun = true;
+    } else if (publiclyListed) {
+      runBlockedReason = "请先购买该 Workflow 模板后再运行。";
+    } else {
+      runBlockedReason = "该 Workflow 已停止公开购买。";
+    }
+  } else if (publiclyListed) {
+    canRun = true;
+  } else {
+    runBlockedReason = "该 Workflow 已停止公开展示。";
+  }
+
+  return {
+    purchased,
+    canRun,
+    runnable: canRun,
+    runBlockedReason,
+    disabled,
+    disabledReason,
+    hasReplacementModel,
+    replacementAvailable: hasReplacementModel,
+    visibility,
+    publiclyListed
+  };
+}
+
 function toCaseContentPayload(caseContent: any, options: { includeGraph?: boolean; version?: any; purchase?: any; trialUsed?: number } = {}) {
   const includeGraph = Boolean(options.includeGraph);
   const version = options.version;
   const canExposeGraph = includeGraph && caseContent.licenseMode === "open_free";
+  const access = workflowCaseAccessState(caseContent, options.purchase);
   return {
     id: String(caseContent._id || caseContent.id),
     caseType: caseContent.caseType,
@@ -439,9 +494,14 @@ function toCaseContentPayload(caseContent: any, options: { includeGraph?: boolea
     trialLimitPerUser: caseContent.trialLimitPerUser ?? 0,
     trialUsed: options.trialUsed ?? 0,
     trialRemaining: Math.max(0, Number(caseContent.trialLimitPerUser || 0) - Number(options.trialUsed || 0)),
-    visibility: caseContent.visibility || caseContent.listingStatus || "listed",
-    disabledReason: caseContent.disabledReason || "",
-    replacementAvailable: Boolean(caseContent.replacementAvailable),
+    visibility: access.visibility,
+    canRun: access.canRun,
+    runnable: access.runnable,
+    runBlockedReason: access.runBlockedReason,
+    disabled: access.disabled,
+    disabledReason: access.disabledReason,
+    hasReplacementModel: access.hasReplacementModel,
+    replacementAvailable: access.replacementAvailable,
     costPoints: caseContent.costPoints ?? 0,
     featured: Boolean(caseContent.featured),
     sort: caseContent.sort ?? 0,
@@ -450,8 +510,7 @@ function toCaseContentPayload(caseContent: any, options: { includeGraph?: boolea
     trialRunCount: caseContent.trialRunCount ?? 0,
     cloneCount: caseContent.cloneCount ?? 0,
     favoriteCount: caseContent.favoriteCount ?? 0,
-    purchased: Boolean(options.purchase),
-    runnable: caseContent.visibility !== "disabled" && caseContent.listingStatus !== "disabled",
+    purchased: access.purchased,
     graph: canExposeGraph && version ? normalizedWorkflowGraph(version.graph) : undefined,
     runForm: version?.runForm || {},
     createdAt: caseContent.createdAt,
@@ -460,6 +519,15 @@ function toCaseContentPayload(caseContent: any, options: { includeGraph?: boolea
 }
 
 function toWorkflowPurchasePayload(purchase: any, version?: any, caseContent?: any) {
+  const access = caseContent ? workflowCaseAccessState(caseContent, purchase) : {
+    canRun: Boolean(purchase.runnable) && purchase.status !== "disabled",
+    runnable: Boolean(purchase.runnable) && purchase.status !== "disabled",
+    runBlockedReason: purchase.disabledReason || "",
+    disabled: purchase.status === "disabled" || purchase.runnable === false,
+    disabledReason: purchase.disabledReason || "",
+    hasReplacementModel: Boolean(purchase.replacementAvailable),
+    replacementAvailable: Boolean(purchase.replacementAvailable)
+  };
   return {
     id: String(purchase._id || purchase.id),
     workflowVersionId: String(purchase.workflowVersionId),
@@ -470,9 +538,13 @@ function toWorkflowPurchasePayload(purchase: any, version?: any, caseContent?: a
     creatorIncomePoints: purchase.creatorIncomePoints ?? 0,
     status: purchase.status || "active",
     purchasedAt: purchase.purchasedAt,
-    runnable: Boolean(purchase.runnable),
-    disabledReason: purchase.disabledReason || "",
-    replacementAvailable: Boolean(purchase.replacementAvailable),
+    canRun: access.canRun,
+    runnable: access.runnable,
+    runBlockedReason: access.runBlockedReason,
+    disabled: access.disabled,
+    disabledReason: access.disabledReason,
+    hasReplacementModel: access.hasReplacementModel,
+    replacementAvailable: access.replacementAvailable,
     case: caseContent ? toCaseContentPayload(caseContent, { version, purchase }) : undefined,
     version: version ? toWorkflowVersionPayload(version, { includeGraph: false }) : undefined,
     createdAt: purchase.createdAt,
@@ -1194,16 +1266,18 @@ userRouter.get("/workflow-cases/:id/purchase-status", requireAuth, asyncHandler(
     deletedAt: null
   });
   const visibility = caseContent.visibility || caseContent.listingStatus || "listed";
-  const isListed = visibility === "listed" && caseContent.public !== false && !caseContent.deletedByAuthorAt;
-  const isDisabled = visibility === "disabled";
-  const purchased = Boolean(purchase);
-  const requiresPurchase = caseContent.licenseMode === "closed_paid";
+  const access = workflowCaseAccessState(caseContent, purchase);
   ok(res, {
-    purchased,
-    runnable: !isDisabled && (requiresPurchase ? purchased : isListed),
-    disabled: isDisabled,
-    disabledReason: caseContent.disabledReason || purchase?.disabledReason || "",
-    replacementAvailable: Boolean(caseContent.replacementAvailable || purchase?.replacementAvailable),
+    purchased: access.purchased,
+    purchaseId: purchase ? String(purchase._id || purchase.id) : undefined,
+    canRun: access.canRun,
+    runnable: access.runnable,
+    runBlockedReason: access.runBlockedReason,
+    disabled: access.disabled,
+    disabledReason: access.disabledReason,
+    hasReplacementModel: access.hasReplacementModel,
+    replacementAvailable: access.replacementAvailable,
+    visibility: access.visibility || visibility,
     trialEnabled: Boolean(caseContent.trialEnabled),
     trialLimitPerUser: caseContent.trialLimitPerUser ?? 0,
     trialUsed,
@@ -1726,6 +1800,23 @@ userRouter.post("/workflow-cases/:id/run", requireAuth, generationRateLimit, asy
     await CaseContentModel.findOne({ _id: req.params.id, caseType: "workflow", deletedAt: null }).lean(),
     "Workflow 案例不存在"
   ) as any;
+  const purchaseRecord = caseContent.workflowVersionId
+    ? await WorkflowPurchaseModel.findOne({
+        workflowVersionId: caseContent.workflowVersionId,
+        buyerUserId: req.auth!.objectId,
+        deletedAt: null
+      }).lean()
+    : null;
+  const access = workflowCaseAccessState(caseContent, purchaseRecord);
+  if (!access.canRun) {
+    const purchaseRequired = caseContent.licenseMode === "closed_paid" && !access.purchased;
+    throw new ApiError(
+      access.disabled ? 409 : purchaseRequired ? 402 : 403,
+      access.disabled ? "WORKFLOW_CASE_DISABLED" : purchaseRequired ? "WORKFLOW_PURCHASE_REQUIRED" : "WORKFLOW_CASE_UNAVAILABLE",
+      access.runBlockedReason || "\u8be5 workflow \u6682\u4e0d\u53ef\u8fd0\u884c\u3002",
+      purchaseRequired ? { action: "purchase_workflow" } : undefined
+    );
+  }
   const visibility = caseContent.visibility || caseContent.listingStatus || "listed";
   if (visibility === "disabled") {
     throw new ApiError(409, "WORKFLOW_CASE_DISABLED", caseContent.disabledReason || "该 workflow 暂不可运行");
