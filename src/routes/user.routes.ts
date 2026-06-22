@@ -228,6 +228,107 @@ function normalizedWorkflowGraph(graph: any) {
     : { schemaVersion: "seeFactory.workflow.v1", nodes: [], edges: [] };
 }
 
+const seeflowBlockedKeyFragments = [
+  "apikey",
+  "apisecret",
+  "accesskey",
+  "secret",
+  "password",
+  "token",
+  "authorization",
+  "cookie",
+  "headers",
+  "configencrypted",
+  "providerconfig",
+  "providerkey",
+  "newapimodel",
+  "newapiprovider",
+  "upstreammodel",
+  "upstreamrequesttemplate",
+  "requesttemplate",
+  "internalcost",
+  "baseurl",
+  "endpoint",
+  "rawcreateresponse",
+  "rawstatusresponse"
+];
+
+const seeflowBlockedExactKeys = new Set(["cost", "costpoints", "price", "pricepoints"]);
+
+function normalizedSeeflowKey(key: string) {
+  return key.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function isBlockedSeeflowKey(key: string) {
+  const normalized = normalizedSeeflowKey(key);
+  if (seeflowBlockedExactKeys.has(normalized)) return true;
+  return seeflowBlockedKeyFragments.some((fragment) => normalized.includes(fragment));
+}
+
+function isBinaryLikeSeeflowString(value: string) {
+  return /^data:(image|video|audio|application)\/[a-z0-9.+-]+;base64,/i.test(value);
+}
+
+function sanitizeSeeflowValue(value: any): any {
+  if (typeof value === "string") return isBinaryLikeSeeflowString(value) ? undefined : value;
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => sanitizeSeeflowValue(item))
+      .filter((item) => item !== undefined);
+  }
+  if (!value || typeof value !== "object") return value;
+  const sanitized: Record<string, any> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (isBlockedSeeflowKey(key)) continue;
+    const next = sanitizeSeeflowValue(entry);
+    if (next !== undefined) sanitized[key] = next;
+  }
+  return sanitized;
+}
+
+function sanitizeSeeflowGraph(graph: any) {
+  return normalizedWorkflowGraph(sanitizeSeeflowValue(graph));
+}
+
+function sanitizeSeeflowManifest(manifest: any) {
+  const sanitized = sanitizeSeeflowValue(manifest && typeof manifest === "object" ? manifest : {});
+  return {
+    format: "seefactory.workflow",
+    schemaVersion: sanitized.schemaVersion || "seeFactory.workflow.v1",
+    exportedAt: sanitized.exportedAt,
+    importedAt: sanitized.importedAt,
+    workflow: {
+      title: String(sanitized.workflow?.title || "").trim(),
+      description: String(sanitized.workflow?.description || "").trim(),
+      editorMode: sanitized.workflow?.editorMode === "linear" ? "linear" : "graph"
+    },
+    graph: sanitizeSeeflowGraph(sanitized.graph),
+    assets: Array.isArray(sanitized.assets)
+      ? sanitized.assets.filter((asset: any) => asset && typeof asset === "object" && !Object.values(asset).some((item) => typeof item === "string" && isBinaryLikeSeeflowString(item)))
+      : []
+  };
+}
+
+function buildSeeflowExportManifest(input: {
+  title: string;
+  description?: string;
+  editorMode?: string;
+  graph: any;
+}) {
+  return sanitizeSeeflowManifest({
+    format: "seefactory.workflow",
+    schemaVersion: "seeFactory.workflow.v1",
+    exportedAt: new Date().toISOString(),
+    workflow: {
+      title: input.title,
+      description: input.description || "",
+      editorMode: input.editorMode === "linear" ? "linear" : "graph"
+    },
+    graph: input.graph,
+    assets: []
+  });
+}
+
 function workflowNodeCount(graph: any) {
   return normalizedWorkflowGraph(graph).nodes.length;
 }
@@ -2055,18 +2156,12 @@ userRouter.get("/workflows/:id/export", requireAuth, asyncHandler(async (req, re
     await WorkflowModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, deletedAt: null }).lean(),
     "Workflow 不存在"
   ) as any;
-  const manifest = {
-    format: "seefactory.workflow",
-    schemaVersion: "seeFactory.workflow.v1",
-    exportedAt: new Date().toISOString(),
-    workflow: {
-      title: workflow.title,
-      description: workflow.description,
-      editorMode: workflow.editorMode
-    },
-    graph: normalizedWorkflowGraph(workflow.graph),
-    assets: []
-  };
+  const manifest = buildSeeflowExportManifest({
+    title: workflow.title,
+    description: workflow.description,
+    editorMode: workflow.editorMode,
+    graph: workflow.graph
+  });
   await WorkflowManifestModel.create({
     userId: req.auth!.objectId,
     workflowId: workflow._id,
@@ -2078,8 +2173,8 @@ userRouter.get("/workflows/:id/export", requireAuth, asyncHandler(async (req, re
 
 userRouter.post("/workflows/import", requireAuth, asyncHandler(async (req, res) => {
   const body = workflowImportSchema.parse(req.body);
-  const manifest: any = body.manifest;
-  const graph = normalizedWorkflowGraph(manifest.graph);
+  const manifest = sanitizeSeeflowManifest(body.manifest);
+  const graph = manifest.graph;
   const workflow = await WorkflowModel.create({
     userId: req.auth!.objectId,
     title: body.title || manifest.workflow?.title || "导入的 Workflow",
@@ -2129,18 +2224,12 @@ userRouter.get("/workflow-cases/:id/export", requireAuth, asyncHandler(async (re
     await WorkflowVersionModel.findById(caseContent.workflowVersionId).lean(),
     "Workflow 版本不存在"
   ) as any;
-  const manifest = {
-    format: "seefactory.workflow",
-    schemaVersion: "seeFactory.workflow.v1",
-    exportedAt: new Date().toISOString(),
-    workflow: {
-      title: caseContent.title,
-      description: caseContent.summary,
-      editorMode: version.editorMode
-    },
-    graph: normalizedWorkflowGraph(version.graph),
-    assets: []
-  };
+  const manifest = buildSeeflowExportManifest({
+    title: caseContent.title,
+    description: caseContent.summary,
+    editorMode: version.editorMode,
+    graph: version.graph
+  });
   await WorkflowManifestModel.create({
     userId: req.auth!.objectId,
     workflowVersionId: version._id,

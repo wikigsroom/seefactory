@@ -72,6 +72,8 @@ const workflowPurchaseStatusRoute = sliceBetween("userRouter.get(\"/workflow-cas
 const workflowPurchasesRoute = sliceBetween("userRouter.get(\"/workflow-purchases\"", "userRouter.get(\"/workflow-creator-income\"");
 const workflowCreatorIncomeSummaryRoute = sliceBetween("userRouter.get(\"/workflow-creator-income/summary\"", "userRouter.get(\"/workflow-creator-income\"");
 const workflowCaseCloneRoute = sliceBetween("userRouter.post(\"/workflow-cases/:id/clone\"", "userRouter.get(\"/workflow-cases/:id/export\"");
+const workflowOwnExportRoute = sliceBetween("userRouter.get(\"/workflows/:id/export\"", "userRouter.post(\"/workflows/import\"");
+const workflowImportRoute = sliceBetween("userRouter.post(\"/workflows/import\"", "userRouter.post(\"/workflow-cases/:id/clone\"");
 const workflowCaseExportRoute = sliceBetween("userRouter.get(\"/workflow-cases/:id/export\"", "userRouter.post(\"/workflow-cases/:id/delete\"");
 const workflowPublishRoute = sliceBetween("userRouter.post(\"/workflows/:id/publish-case\"", "userRouter.get(\"/workflows/:id/export\"");
 
@@ -135,6 +137,53 @@ for (const pattern of [
 ]) {
   if (!workflowIncomeServiceSource.includes(pattern)) {
     throw new Error(`Workflow creator summary service must include ${pattern}.`);
+  }
+}
+
+for (const pattern of [
+  "const seeflowBlockedKeyFragments",
+  "const seeflowBlockedExactKeys",
+  "function sanitizeSeeflowValue",
+  "function sanitizeSeeflowGraph",
+  "function sanitizeSeeflowManifest",
+  "function buildSeeflowExportManifest",
+  "isBinaryLikeSeeflowString",
+  "providerconfig",
+  "providerkey",
+  "newapimodel",
+  "upstreamrequesttemplate",
+  "requesttemplate",
+  "internalcost",
+  "baseurl",
+  "endpoint",
+  "rawcreateresponse",
+  "rawstatusresponse",
+  "costpoints",
+  "pricepoints"
+]) {
+  assertIncludes(pattern, `Workflow .seeflow sanitizer contract must include ${pattern}.`);
+}
+
+for (const pattern of [
+  "buildSeeflowExportManifest",
+  "WorkflowManifestModel.create"
+]) {
+  if (!workflowOwnExportRoute.includes(pattern)) {
+    throw new Error(`Own workflow .seeflow export must sanitize and audit manifest: ${pattern}.`);
+  }
+  if (!workflowCaseExportRoute.includes(pattern)) {
+    throw new Error(`Open workflow case .seeflow export must sanitize and audit manifest: ${pattern}.`);
+  }
+}
+
+for (const pattern of [
+  "sanitizeSeeflowManifest(body.manifest)",
+  "const graph = manifest.graph",
+  "isImportedFromSeeflow: true",
+  "WorkflowManifestModel.create"
+]) {
+  if (!workflowImportRoute.includes(pattern)) {
+    throw new Error(`Workflow .seeflow import must sanitize private draft and audit manifest: ${pattern}.`);
   }
 }
 
