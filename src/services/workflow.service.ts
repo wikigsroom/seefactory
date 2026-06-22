@@ -258,12 +258,20 @@ export function toWorkflowRunPayload(run: any) {
 }
 
 export function toWorkflowRunNodePayload(node: any) {
+  const hasWork = Boolean(node.workId || node.workStatus || node.workLockedUntilPurchase !== undefined || node.workDownloadEnabled !== undefined);
   return {
     id: String(node._id || node.id),
     workflowRunId: String(node.workflowRunId),
     workflowVersionId: node.workflowVersionId ? String(node.workflowVersionId) : undefined,
     generationTaskId: node.generationTaskId ? String(node.generationTaskId) : undefined,
     workId: node.workId ? String(node.workId) : undefined,
+    workStatus: hasWork ? node.workStatus || "" : undefined,
+    workDownloadEnabled: hasWork ? node.workDownloadEnabled !== false : undefined,
+    workLockedUntilPurchase: hasWork ? Boolean(node.workLockedUntilPurchase) : undefined,
+    workIsTrialOutput: hasWork ? Boolean(node.workIsTrialOutput) : undefined,
+    workIsIntermediateOutput: hasWork ? Boolean(node.workIsIntermediateOutput) : undefined,
+    workGalleryVisible: hasWork ? Boolean(node.workGalleryVisible) : undefined,
+    workGalleryStatus: hasWork ? node.workGalleryStatus || "" : undefined,
     nodeId: node.nodeId,
     componentKey: node.componentKey || "",
     label: node.label || "",
@@ -279,6 +287,32 @@ export function toWorkflowRunNodePayload(node: any) {
     createdAt: node.createdAt,
     updatedAt: node.updatedAt
   };
+}
+
+async function attachWorkflowNodeWorkState(nodes: any[]) {
+  const workIds = nodes.map((node) => node.workId).filter(Boolean);
+  if (!workIds.length) {
+    return nodes.map((node) => node.toObject ? node.toObject() : node);
+  }
+  const works = await WorkModel.find({ _id: { $in: workIds }, deletedAt: null })
+    .select("_id status downloadEnabled galleryVisible galleryStatus isTrialOutput lockedUntilPurchase isIntermediateOutput")
+    .lean();
+  const workById = new Map(works.map((work: any) => [String(work._id), work]));
+  return nodes.map((node) => {
+    const row = node.toObject ? node.toObject() : node;
+    const work: any = row.workId ? workById.get(String(row.workId)) : null;
+    if (!work) return row;
+    return {
+      ...row,
+      workStatus: work.status || "",
+      workDownloadEnabled: work.downloadEnabled !== false,
+      workLockedUntilPurchase: Boolean(work.lockedUntilPurchase),
+      workIsTrialOutput: Boolean(work.isTrialOutput),
+      workIsIntermediateOutput: Boolean(work.isIntermediateOutput),
+      workGalleryVisible: Boolean(work.galleryVisible),
+      workGalleryStatus: work.galleryStatus || "private"
+    };
+  });
 }
 
 export async function startWorkflowCaseRun(options: {
@@ -523,7 +557,7 @@ export async function syncWorkflowRunStatus(
   const nodes: any[] = await WorkflowRunNodeModel.find({ workflowRunId: run._id, deletedAt: null }).sort({ createdAt: 1 });
   const generationNodes = nodes.filter((node) => node.generationTaskId);
   if (!generationNodes.length) {
-    return { run, nodes: options.fallbackNodes || nodes };
+    return { run, nodes: await attachWorkflowNodeWorkState(options.fallbackNodes || nodes) };
   }
 
   const taskIds = generationNodes.map((node) => node.generationTaskId).filter(Boolean);
@@ -635,7 +669,7 @@ export async function syncWorkflowRunStatus(
   await run.save();
 
   const freshNodes = await WorkflowRunNodeModel.find({ workflowRunId: run._id, deletedAt: null }).sort({ createdAt: 1 }).lean();
-  return { run: run.toObject ? run.toObject() : run, nodes: freshNodes };
+  return { run: run.toObject ? run.toObject() : run, nodes: await attachWorkflowNodeWorkState(freshNodes) };
 }
 
 export async function syncActiveWorkflowRuns(options: { userId?: Types.ObjectId; limit?: number } = {}) {
