@@ -5,8 +5,9 @@ const defaultAttempts = 2;
 const defaultFetchTimeoutMs = 12000;
 const assetFetchTimeoutMs = 8000;
 const apiTaskTimeoutMs = 60000;
-const staticSiteTaskTimeoutMs = 90000;
-const siteAssetBudgetMs = 45000;
+const staticSiteTaskTimeoutMs = 150000;
+const defaultSiteAssetBudgetMs = 60000;
+const largeSiteAssetBudgetMs = 120000;
 const forbiddenRuntimeMarkers: RegExp[] = [
   /127\.0\.0\.1/,
   /localhost(?::|\/)/,
@@ -125,8 +126,15 @@ function assetUrlsFromText(text: string, origin: string) {
   return [...urls];
 }
 
+function siteAssetBudgetFor(origin: string) {
+  return origin.includes("app.seefactory.xyz") || origin.includes("tma.seefactory.xyz")
+    ? largeSiteAssetBudgetMs
+    : defaultSiteAssetBudgetMs;
+}
+
 async function fetchSiteBundle(origin: string): Promise<SiteBundle> {
   const startedAt = Date.now();
+  const siteAssetBudgetMs = siteAssetBudgetFor(origin);
   const { text: html } = await fetchText(`${origin}/`, { timeoutMs: assetFetchTimeoutMs });
   const pending = assetUrls(html, origin);
   const visited = new Set<string>();

@@ -129,6 +129,8 @@ for (const pattern of [
   "deployed-site smoke uses bounded request, asset and task timeouts",
   "withTaskTimeout",
   "assetFetchTimeoutMs",
+  "largeSiteAssetBudgetMs",
+  "siteAssetBudgetFor",
   "siteAssetBudgetMs",
   "Failed while fetching"
 ]) {
