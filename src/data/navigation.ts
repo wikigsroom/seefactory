@@ -54,6 +54,19 @@ export const navigationGroups: NavigationGroup[] = [
     ]
   },
   {
+    label: "Workflow 运营",
+    items: [
+      { label: "Workflow 草稿", path: "/workflows", icon: Network },
+      { label: "发布版本", path: "/workflow-versions", icon: Network },
+      { label: "统一案例", path: "/case-contents", icon: Sparkles },
+      { label: "购买记录", path: "/workflow-purchases", icon: CircleDollarSign },
+      { label: "收益流水", path: "/workflow-creator-income", icon: Coins },
+      { label: "运行记录", path: "/workflow-runs", icon: ChartSpline },
+      { label: "节点明细", path: "/workflow-run-nodes", icon: ClipboardList },
+      { label: "导入导出", path: "/workflow-manifests", icon: FileText }
+    ]
+  },
+  {
     label: "模型接入",
     items: [
       { label: "模型供应方", path: "/providers", icon: Network },
@@ -110,6 +123,14 @@ export const resourceTitles: Record<string, string> = {
   works: "作品管理",
   "gallery-works": "作品广场",
   "generation-tasks": "生成任务",
+  workflows: "Workflow 草稿",
+  "workflow-versions": "Workflow 发布版本",
+  "case-contents": "统一案例内容",
+  "workflow-purchases": "Workflow 购买记录",
+  "workflow-creator-income": "Workflow 创作者收益",
+  "workflow-runs": "Workflow 运行记录",
+  "workflow-run-nodes": "Workflow 节点明细",
+  "workflow-manifests": "Workflow 导入导出",
   "credit-transactions": "点数流水",
   "credit-rules": "点数规则",
   "recharge-settings": "充值配置",

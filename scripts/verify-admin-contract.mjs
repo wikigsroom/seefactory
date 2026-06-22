@@ -240,7 +240,22 @@ assertIncludesAll(resourcePageSource, "Model provider workflow contract", [
 ]);
 
 assertIncludesAll(resourcePageSource, "Resource form select controls contract", [
-  "type FieldSourceKey = \"users\" | \"tools\" | \"tool-categories\" | \"providers\" | \"provider-models\" | \"models\" | \"components\" | \"agents\"",
+  "type FieldSourceKey =",
+  "| \"users\"",
+  "| \"tools\"",
+  "| \"tool-categories\"",
+  "| \"providers\"",
+  "| \"provider-models\"",
+  "| \"models\"",
+  "| \"components\"",
+  "| \"agents\"",
+  "| \"workflows\"",
+  "| \"workflow-versions\"",
+  "| \"case-contents\"",
+  "| \"workflow-purchases\"",
+  "| \"workflow-runs\"",
+  "| \"generation-tasks\"",
+  "| \"works\"",
   "type?: \"text\" | \"number\" | \"boolean\" | \"textarea\" | \"json\" | \"array\" | \"select\" | \"multi-select\"",
   "const toolFieldOptions",
   "{ label: \"分辨率\", value: \"resolution\" }",

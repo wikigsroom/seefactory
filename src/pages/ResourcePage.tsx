@@ -37,7 +37,22 @@ type FieldOption = {
   value: string;
 };
 
-type FieldSourceKey = "users" | "tools" | "tool-categories" | "providers" | "provider-models" | "models" | "components" | "agents";
+type FieldSourceKey =
+  | "users"
+  | "tools"
+  | "tool-categories"
+  | "providers"
+  | "provider-models"
+  | "models"
+  | "components"
+  | "agents"
+  | "workflows"
+  | "workflow-versions"
+  | "case-contents"
+  | "workflow-purchases"
+  | "workflow-runs"
+  | "generation-tasks"
+  | "works";
 
 type SortOrder = "asc" | "desc";
 
@@ -175,6 +190,36 @@ const stableTokenOptions: FieldOption[] = [
   { label: "USDC", value: "USDC" }
 ];
 
+const workflowLicenseOptions: FieldOption[] = [
+  { label: "开源免费", value: "open_free" },
+  { label: "闭源付费", value: "closed_paid" }
+];
+
+const workflowVisibilityOptions: FieldOption[] = [
+  { label: "公开展示", value: "listed" },
+  { label: "隐藏", value: "hidden" },
+  { label: "禁用", value: "disabled" }
+];
+
+const workflowEditorModeOptions: FieldOption[] = [
+  { label: "PC 专业画布", value: "graph" },
+  { label: "小程序线性链", value: "linear" }
+];
+
+const workflowRunStatusOptions: FieldOption[] = [
+  { label: "排队中", value: "queued" },
+  { label: "处理中", value: "processing" },
+  { label: "成功", value: "success" },
+  { label: "失败", value: "failed" },
+  { label: "已取消", value: "canceled" },
+  { label: "已跳过", value: "skipped" }
+];
+
+const workflowIncomeStatusOptions: FieldOption[] = [
+  { label: "冻结中", value: "frozen" },
+  { label: "可用", value: "available" }
+];
+
 const bridgeCurrencyOptions: FieldOption[] = [
   { label: "USDT TRC20", value: "USDTTRC" },
   { label: "USDC Base", value: "USDCBASE" },
@@ -200,7 +245,12 @@ const readonlyResources = new Set([
   "payment/telegram-stars-orders",
   "wallet-withdrawals",
   "commission-records",
-  "provider-jobs"
+  "provider-jobs",
+  "workflow-purchases",
+  "workflow-creator-income",
+  "workflow-runs",
+  "workflow-run-nodes",
+  "workflow-manifests"
 ]);
 
 const noCreateEditResources = new Set([
@@ -208,7 +258,12 @@ const noCreateEditResources = new Set([
   "assets",
   "works",
   "generation-tasks",
-  "provider-models"
+  "provider-models",
+  "workflow-purchases",
+  "workflow-creator-income",
+  "workflow-runs",
+  "workflow-run-nodes",
+  "workflow-manifests"
 ]);
 
 const noDeleteRestoreResources = new Set([
@@ -220,7 +275,12 @@ const noDeleteRestoreResources = new Set([
   "payment/crypto-orders",
   "payment/telegram-stars-orders",
   "gallery-works",
-  "wallet-withdrawals"
+  "wallet-withdrawals",
+  "workflow-purchases",
+  "workflow-creator-income",
+  "workflow-runs",
+  "workflow-run-nodes",
+  "workflow-manifests"
 ]);
 
 const noCreateResources = new Set([
@@ -235,6 +295,7 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "phone", label: "手机号" },
     { key: "status", label: "状态", type: "select", options: activeStatusOptions },
     { key: "creditBalance", label: "点数余额", type: "number" },
+    { key: "creditFrozenBalance", label: "冻结点数", type: "number" },
     { key: "remark", label: "备注", type: "textarea" }
   ],
   "auth-identities": [
@@ -401,6 +462,165 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "galleryFeatured", label: "精选", type: "boolean" },
     { key: "gallerySort", label: "排序", type: "number" },
     { key: "downloadEnabled", label: "允许下载", type: "boolean" }
+  ],
+  workflows: [
+    { key: "userId", label: "作者用户", type: "select", source: "users" },
+    { key: "title", label: "标题" },
+    { key: "description", label: "描述", type: "textarea" },
+    { key: "coverUrl", label: "封面 URL" },
+    { key: "editorMode", label: "编辑模式", type: "select", options: workflowEditorModeOptions },
+    { key: "status", label: "状态", type: "select", options: [
+      { label: "草稿", value: "draft" },
+      { label: "已发布", value: "published" },
+      { label: "已归档", value: "archived" }
+    ] },
+    { key: "latestVersionId", label: "最新发布版本", type: "select", source: "workflow-versions" },
+    { key: "lineageSourceWorkflowVersionId", label: "衍生来源版本", type: "select", source: "workflow-versions" },
+    { key: "isImportedFromSeeflow", label: "来自 .seeflow 导入", type: "boolean" },
+    { key: "graph", label: "Graph JSON", type: "json", placeholder: "{\"schemaVersion\":\"seeFactory.workflow.v1\",\"nodes\":[],\"edges\":[]}" }
+  ],
+  "workflow-versions": [
+    { key: "workflowId", label: "所属 Workflow", type: "select", source: "workflows" },
+    { key: "userId", label: "作者用户", type: "select", source: "users" },
+    { key: "version", label: "版本号", type: "number" },
+    { key: "title", label: "标题" },
+    { key: "summary", label: "摘要", type: "textarea" },
+    { key: "coverUrl", label: "封面 URL" },
+    { key: "category", label: "分类" },
+    { key: "tags", label: "标签", type: "array" },
+    { key: "licenseMode", label: "授权模式", type: "select", options: workflowLicenseOptions },
+    { key: "pricePoints", label: "模板售价点数", type: "number" },
+    { key: "allowClone", label: "允许克隆", type: "boolean" },
+    { key: "allowExport", label: "允许导出", type: "boolean" },
+    { key: "purchaseRequired", label: "购买后运行", type: "boolean" },
+    { key: "commissionRate", label: "平台抽佣比例", type: "number" },
+    { key: "editorMode", label: "编辑模式", type: "select", options: workflowEditorModeOptions },
+    { key: "versionStatus", label: "版本状态", type: "select", options: [
+      { label: "可用", value: "active" },
+      { label: "隐藏", value: "hidden" },
+      { label: "禁用", value: "disabled" }
+    ] },
+    { key: "visibility", label: "可见性", type: "select", options: workflowVisibilityOptions },
+    { key: "disabledReason", label: "禁用原因", type: "textarea" },
+    { key: "replacementAvailable", label: "有替代模型", type: "boolean" },
+    { key: "lineageSourceWorkflowVersionId", label: "衍生来源版本", type: "select", source: "workflow-versions" },
+    { key: "isImportedFromSeeflow", label: "来自 .seeflow 导入", type: "boolean" },
+    { key: "trialEnabled", label: "允许试运行", type: "boolean" },
+    { key: "trialLimitPerUser", label: "每人试运行次数", type: "number" },
+    { key: "publishLimitPolicyRef", label: "发布限制策略" },
+    { key: "runForm", label: "运行表单 JSON", type: "json" },
+    { key: "replacementPolicy", label: "替代策略 JSON", type: "json" },
+    { key: "graph", label: "Graph JSON", type: "json" }
+  ],
+  "case-contents": [
+    { key: "caseType", label: "案例类型", type: "select", options: [
+      { label: "提示词案例", value: "prompt" },
+      { label: "作品案例", value: "work" },
+      { label: "Workflow 案例", value: "workflow" }
+    ] },
+    { key: "title", label: "标题" },
+    { key: "coverUrl", label: "封面 URL" },
+    { key: "summary", label: "摘要", type: "textarea" },
+    { key: "category", label: "分类" },
+    { key: "tags", label: "标签", type: "array" },
+    { key: "toolKey", label: "关联工具", type: "select", source: "tools" },
+    { key: "workflowVersionId", label: "Workflow 发布版本", type: "select", source: "workflow-versions" },
+    { key: "creatorUserId", label: "创作者", type: "select", source: "users" },
+    { key: "licenseMode", label: "授权模式", type: "select", options: workflowLicenseOptions },
+    { key: "pricePoints", label: "模板售价点数", type: "number" },
+    { key: "purchaseRequired", label: "购买后运行", type: "boolean" },
+    { key: "allowClone", label: "允许克隆", type: "boolean" },
+    { key: "allowExport", label: "允许导出", type: "boolean" },
+    { key: "commissionRate", label: "平台抽佣比例", type: "number" },
+    { key: "trialEnabled", label: "允许试运行", type: "boolean" },
+    { key: "trialLimitPerUser", label: "每人试运行次数", type: "number" },
+    { key: "visibility", label: "可见性", type: "select", options: workflowVisibilityOptions },
+    { key: "listingStatus", label: "展示状态", type: "select", options: workflowVisibilityOptions },
+    { key: "disabledReason", label: "禁用原因", type: "textarea" },
+    { key: "replacementAvailable", label: "有替代模型", type: "boolean" },
+    { key: "publishLimitPolicyRef", label: "发布限制策略" },
+    { key: "public", label: "公开", type: "boolean" },
+    { key: "featured", label: "精选", type: "boolean" },
+    { key: "sort", label: "排序", type: "number" },
+    { key: "prompt", label: "提示词正文", type: "textarea" },
+    { key: "params", label: "参数 JSON", type: "json" }
+  ],
+  "workflow-purchases": [
+    { key: "workflowVersionId", label: "Workflow 发布版本", type: "select", source: "workflow-versions", readOnly: true },
+    { key: "caseContentId", label: "统一案例", type: "select", source: "case-contents", readOnly: true },
+    { key: "buyerUserId", label: "购买用户", type: "select", source: "users", readOnly: true },
+    { key: "creatorUserId", label: "创作者", type: "select", source: "users", readOnly: true },
+    { key: "pricePoints", label: "售价点数", type: "number", readOnly: true },
+    { key: "platformFeePoints", label: "平台抽佣点数", type: "number", readOnly: true },
+    { key: "creatorIncomePoints", label: "创作者收益点数", type: "number", readOnly: true },
+    { key: "status", label: "状态", type: "select", options: [
+      { label: "有效", value: "active" },
+      { label: "已禁用", value: "disabled" }
+    ], readOnly: true },
+    { key: "runnable", label: "可运行", type: "boolean", readOnly: true },
+    { key: "disabledReason", label: "禁用原因", type: "textarea", readOnly: true },
+    { key: "replacementAvailable", label: "有替代模型", type: "boolean", readOnly: true }
+  ],
+  "workflow-creator-income": [
+    { key: "creatorUserId", label: "创作者", type: "select", source: "users", readOnly: true },
+    { key: "sourceType", label: "来源类型", readOnly: true },
+    { key: "sourceId", label: "来源购买记录", type: "select", source: "workflow-purchases", readOnly: true },
+    { key: "grossPoints", label: "成交点数", type: "number", readOnly: true },
+    { key: "platformFeePoints", label: "平台抽佣点数", type: "number", readOnly: true },
+    { key: "incomePoints", label: "收益点数", type: "number", readOnly: true },
+    { key: "availablePoints", label: "可用点数", type: "number", readOnly: true },
+    { key: "usedPoints", label: "已消费点数", type: "number", readOnly: true },
+    { key: "status", label: "收益状态", type: "select", options: workflowIncomeStatusOptions, readOnly: true },
+    { key: "frozenUntil", label: "冻结到期时间", readOnly: true },
+    { key: "settledAt", label: "解冻时间", readOnly: true }
+  ],
+  "workflow-runs": [
+    { key: "userId", label: "运行用户", type: "select", source: "users", readOnly: true },
+    { key: "workflowId", label: "Workflow 草稿", type: "select", source: "workflows", readOnly: true },
+    { key: "workflowVersionId", label: "Workflow 发布版本", type: "select", source: "workflow-versions", readOnly: true },
+    { key: "caseContentId", label: "统一案例", type: "select", source: "case-contents", readOnly: true },
+    { key: "templateCreatorUserId", label: "模板创作者", type: "select", source: "users", readOnly: true },
+    { key: "status", label: "运行状态", type: "select", options: workflowRunStatusOptions, readOnly: true },
+    { key: "isTrial", label: "试运行", type: "boolean", readOnly: true },
+    { key: "estimatedPoints", label: "预估点数", type: "number", readOnly: true },
+    { key: "actualPoints", label: "实际点数", type: "number", readOnly: true },
+    { key: "frozenPoints", label: "冻结点数", type: "number", readOnly: true },
+    { key: "settledPoints", label: "结算点数", type: "number", readOnly: true },
+    { key: "releasedPoints", label: "释放点数", type: "number", readOnly: true },
+    { key: "freezeTransactionId", label: "冻结流水", readOnly: true },
+    { key: "settleTransactionId", label: "结算流水", readOnly: true },
+    { key: "releaseTransactionId", label: "释放流水", readOnly: true },
+    { key: "input", label: "原始输入 JSON", type: "json", readOnly: true },
+    { key: "params", label: "参数 JSON", type: "json", readOnly: true },
+    { key: "failureReason", label: "失败原因", type: "textarea", readOnly: true }
+  ],
+  "workflow-run-nodes": [
+    { key: "workflowRunId", label: "运行记录", type: "select", source: "workflow-runs", readOnly: true },
+    { key: "userId", label: "运行用户", type: "select", source: "users", readOnly: true },
+    { key: "workflowVersionId", label: "Workflow 发布版本", type: "select", source: "workflow-versions", readOnly: true },
+    { key: "generationTaskId", label: "生成任务", type: "select", source: "generation-tasks", readOnly: true },
+    { key: "workId", label: "作品", type: "select", source: "works", readOnly: true },
+    { key: "nodeId", label: "节点 ID", readOnly: true },
+    { key: "componentKey", label: "组件", type: "select", source: "components", readOnly: true },
+    { key: "label", label: "节点名称", readOnly: true },
+    { key: "status", label: "节点状态", type: "select", options: workflowRunStatusOptions, readOnly: true },
+    { key: "costPoints", label: "消耗点数", type: "number", readOnly: true },
+    { key: "isTerminalOutput", label: "最终输出", type: "boolean", readOnly: true },
+    { key: "isIntermediateOutput", label: "中间输出", type: "boolean", readOnly: true },
+    { key: "input", label: "节点输入 JSON", type: "json", readOnly: true },
+    { key: "output", label: "节点输出 JSON", type: "json", readOnly: true },
+    { key: "errorMessage", label: "错误信息", type: "textarea", readOnly: true }
+  ],
+  "workflow-manifests": [
+    { key: "userId", label: "用户", type: "select", source: "users", readOnly: true },
+    { key: "workflowId", label: "Workflow 草稿", type: "select", source: "workflows", readOnly: true },
+    { key: "workflowVersionId", label: "Workflow 发布版本", type: "select", source: "workflow-versions", readOnly: true },
+    { key: "direction", label: "方向", type: "select", options: [
+      { label: "导入", value: "import" },
+      { label: "导出", value: "export" }
+    ], readOnly: true },
+    { key: "sourceFilename", label: "来源文件名", readOnly: true },
+    { key: "manifest", label: "Manifest JSON", type: "json", readOnly: true }
   ]
 };
 
@@ -435,7 +655,15 @@ const resourceKeywordPlaceholders: Record<string, string> = {
   agreements: "搜索协议类型、标题或版本",
   "app-configs": "搜索配置 Key、说明或配置值",
   "audit-logs": "搜索管理员、资源、动作或目标 ID",
-  "export-tasks": "搜索导出资源、创建人或状态"
+  "export-tasks": "搜索导出资源、创建人或状态",
+  workflows: "搜索 Workflow 标题、作者用户、编辑模式或状态",
+  "workflow-versions": "搜索发布版本标题、分类、标签、授权模式或可见性",
+  "case-contents": "搜索统一案例标题、分类、标签、授权模式或可见性",
+  "workflow-purchases": "搜索购买用户、创作者、案例、版本或状态",
+  "workflow-creator-income": "搜索创作者、收益来源或收益状态",
+  "workflow-runs": "搜索运行用户、案例、版本、状态或错误摘要",
+  "workflow-run-nodes": "搜索运行记录、节点 ID、组件、状态或错误信息",
+  "workflow-manifests": "搜索导入导出用户、Workflow、方向或来源文件"
 };
 
 const resourceFieldPlaceholders: Record<string, Record<string, string>> = {
@@ -641,6 +869,137 @@ Object.assign(resourceFieldPlaceholders, {
     latencyMs: "填写预估延迟毫秒数，例如 30000",
     status: "选择平台模型状态",
     schema: "填写结构配置 JSON，例如 {\"protocol\":\"QuantumNous/new-api-compatible\",\"nodeType\":\"text_to_image\"}"
+  },
+  workflows: {
+    userId: "选择草稿归属作者；用户端只允许作者管理自己的草稿",
+    title: "填写 Workflow 草稿标题，发布后会作为默认案例标题",
+    description: "填写用途、适合人群、输入素材要求和预期输出",
+    coverUrl: "填写 OSS 或公开封面 URL",
+    editorMode: "选择 PC 专业画布或小程序线性链模式",
+    status: "草稿可编辑；已发布版本不可直接更新，只能克隆为新草稿",
+    latestVersionId: "选择该草稿最近一次发布产生的版本；通常由系统自动写入",
+    lineageSourceWorkflowVersionId: "选择衍生来源版本；用于后台 lineage 追踪，不在前台强制署名",
+    isImportedFromSeeflow: "导入 .seeflow 后由系统标记，人工编辑时请谨慎调整",
+    graph: "填写 Workflow Graph JSON，例如 {\"schemaVersion\":\"seeFactory.workflow.v1\",\"nodes\":[],\"edges\":[]}"
+  },
+  "workflow-versions": {
+    workflowId: "选择本发布版本对应的 Workflow 草稿",
+    userId: "选择版本作者",
+    version: "填写版本号；同一 workflowId 下必须唯一",
+    title: "填写发布版本标题，用户端案例卡片会展示",
+    summary: "填写案例摘要、适合场景和运行效果",
+    coverUrl: "填写 OSS 或公开封面 URL",
+    category: "填写作者自定义分类；Admin 可事后调整",
+    tags: "用英文逗号分隔标签，例如 电商, 海报, 人像",
+    licenseMode: "选择开源免费或闭源付费；闭源不会向用户返回 graph",
+    pricePoints: "闭源付费模板售价点数；开源免费应为 0",
+    allowClone: "开源免费通常开启；闭源付费必须关闭",
+    allowExport: "开源免费通常开启；闭源付费必须关闭",
+    purchaseRequired: "闭源付费必须开启，开源免费应关闭",
+    commissionRate: "填写平台抽佣比例，例如 0.15；最终由 Admin 配置策略控制",
+    editorMode: "选择该版本来源编辑器模式",
+    versionStatus: "选择版本运营状态",
+    visibility: "公开展示、隐藏或禁用；禁用会阻止运行",
+    disabledReason: "禁用时填写用户侧和客服排查可理解的原因",
+    replacementAvailable: "已有可替代模型时开启，购买状态接口会返回该信息",
+    lineageSourceWorkflowVersionId: "选择衍生来源版本，用于后台追踪",
+    isImportedFromSeeflow: "标记是否由 .seeflow 导入后发布",
+    trialEnabled: "闭源付费可由作者决定是否允许购买前试运行",
+    trialLimitPerUser: "填写每个用户可试运行次数，需小于等于 Admin 全局上限",
+    publishLimitPolicyRef: "填写发布频率策略 Key，例如 default-workflow-publish-limit",
+    runForm: "填写运行表单 JSON，声明哪些参数可由运行者覆盖",
+    replacementPolicy: "填写替代模型策略 JSON；没有替代方案可留空对象",
+    graph: "仅开源版本可向用户返回完整 graph；闭源 graph 只供后台和执行器使用"
+  },
+  "case-contents": {
+    caseType: "选择统一案例类型；Workflow 案例请选择 workflow",
+    title: "填写公开案例标题",
+    coverUrl: "填写 OSS 或公开封面 URL",
+    summary: "填写公开案例摘要",
+    category: "填写作者自填分类；Admin 可直接修正",
+    tags: "用英文逗号分隔标签，例如 工作流, 电商, 批量生成",
+    toolKey: "提示词或作品案例可选择关联工具；Workflow 案例可留空",
+    workflowVersionId: "Workflow 案例必须选择对应发布版本",
+    creatorUserId: "选择案例创作者",
+    licenseMode: "选择开源免费或闭源付费",
+    pricePoints: "闭源付费模板售价点数；前端可折算展示人民币",
+    purchaseRequired: "闭源付费必须开启，未购买用户不可正式运行",
+    allowClone: "开源免费可开启；闭源付费必须关闭",
+    allowExport: "开源免费可开启；闭源付费必须关闭",
+    commissionRate: "填写平台抽佣比例，例如 0.15",
+    trialEnabled: "闭源付费是否开放购买前试运行",
+    trialLimitPerUser: "每个用户购买前可试运行次数",
+    visibility: "公开展示、隐藏或禁用；隐藏不影响已购权益，禁用阻止运行",
+    listingStatus: "与 visibility 保持一致，用于列表展示兼容",
+    disabledReason: "禁用或隐藏时填写治理原因",
+    replacementAvailable: "是否存在替代模型或替代版本",
+    publishLimitPolicyRef: "填写发布限制策略 Key",
+    public: "关闭后不进入公开广场和公开搜索",
+    featured: "开启后作为精选案例展示",
+    sort: "数字越小越靠前，例如 10",
+    prompt: "提示词案例填写完整提示词；Workflow 案例可留空",
+    params: "填写公开参数 JSON，不得包含密钥或供应方私有配置"
+  },
+  "workflow-purchases": {
+    workflowVersionId: "购买锁定的发布版本，作者删除或隐藏不删除该权益",
+    caseContentId: "购买对应的统一案例",
+    buyerUserId: "购买用户",
+    creatorUserId: "模板创作者",
+    pricePoints: "购买时锁定的模板售价点数",
+    platformFeePoints: "平台抽佣点数",
+    creatorIncomePoints: "创作者冻结收益点数",
+    status: "购买记录状态；保留审计，不做物理删除",
+    runnable: "Admin 禁用案例后可运行状态应关闭",
+    disabledReason: "记录暂停运行原因",
+    replacementAvailable: "是否存在替代模型"
+  },
+  "workflow-creator-income": {
+    creatorUserId: "收益归属创作者",
+    sourceType: "收益来源类型，当前为 workflow_purchase",
+    sourceId: "关联购买记录",
+    grossPoints: "模板成交总点数",
+    platformFeePoints: "平台抽佣点数",
+    incomePoints: "创作者应得点数",
+    availablePoints: "72 小时冻结结束后的可用点数",
+    usedPoints: "创作者已在平台内消费的收益点数",
+    status: "收益冻结或可用状态",
+    frozenUntil: "购买成功后固定冻结 72 小时",
+    settledAt: "收益解冻入账时间"
+  },
+  "workflow-runs": {
+    userId: "运行发起用户；作品归该用户所有",
+    workflowId: "运行来源 Workflow 草稿",
+    workflowVersionId: "运行锁定的发布版本",
+    caseContentId: "运行来源统一案例",
+    templateCreatorUserId: "模板创作者，仅获得模板购买收益",
+    status: "运行状态",
+    isTrial: "试运行结果会进入私有作品库，购买前不可下载或发布",
+    estimatedPoints: "运行前预估冻结点数",
+    actualPoints: "运行完成后的实际结算点数",
+    input: "永久保存的原始输入、素材引用和运行表单快照",
+    params: "永久保存的参数快照",
+    failureReason: "失败摘要；中间成功结果仍应入用户私有作品库"
+  },
+  "workflow-run-nodes": {
+    workflowRunId: "所属 Workflow 运行记录",
+    userId: "运行用户",
+    workflowVersionId: "节点所属发布版本",
+    nodeId: "Graph 中的节点 ID",
+    componentKey: "节点绑定组件",
+    label: "节点展示名称",
+    status: "节点执行状态",
+    costPoints: "该节点实际消耗点数",
+    input: "节点输入快照，Admin 可查看完整明细",
+    output: "节点输出快照，包含中间素材引用",
+    errorMessage: "节点失败错误摘要"
+  },
+  "workflow-manifests": {
+    userId: "导入或导出用户",
+    workflowId: "关联 Workflow 草稿",
+    workflowVersionId: "关联发布版本",
+    direction: "选择导入或导出方向",
+    sourceFilename: "导入文件名或导出来源说明",
+    manifest: ".seeflow manifest JSON；只记录公开 URL/引用，不打包二进制素材"
   }
 });
 
@@ -750,6 +1109,43 @@ const statusOptions: Record<string, Array<{ label: string; value: string }>> = {
     { label: "已成功", value: "succeeded" },
     { label: "失败", value: "failed" },
     { label: "已取消", value: "cancelled" }
+  ],
+  workflows: [
+    { label: "草稿", value: "draft" },
+    { label: "已发布", value: "published" },
+    { label: "已归档", value: "archived" }
+  ],
+  "workflow-versions": [
+    { label: "可用", value: "active" },
+    { label: "隐藏", value: "hidden" },
+    { label: "禁用", value: "disabled" }
+  ],
+  "case-contents": [
+    { label: "公开展示", value: "listed" },
+    { label: "隐藏", value: "hidden" },
+    { label: "禁用", value: "disabled" }
+  ],
+  "workflow-purchases": [
+    { label: "有效", value: "active" },
+    { label: "已禁用", value: "disabled" }
+  ],
+  "workflow-creator-income": [
+    { label: "冻结中", value: "frozen" },
+    { label: "可用", value: "available" }
+  ],
+  "workflow-runs": [
+    { label: "排队中", value: "queued" },
+    { label: "处理中", value: "processing" },
+    { label: "成功", value: "success" },
+    { label: "失败", value: "failed" },
+    { label: "已取消", value: "canceled" }
+  ],
+  "workflow-run-nodes": [
+    { label: "排队中", value: "queued" },
+    { label: "处理中", value: "processing" },
+    { label: "成功", value: "success" },
+    { label: "失败", value: "failed" },
+    { label: "已跳过", value: "skipped" }
   ]
 };
 
@@ -902,7 +1298,14 @@ async function fetchResourceSelectOptions(): Promise<Record<FieldSourceKey, Fiel
     providerModels,
     models,
     components,
-    agents
+    agents,
+    workflows,
+    workflowVersions,
+    caseContents,
+    workflowPurchases,
+    workflowRuns,
+    generationTasks,
+    works
   ] = await Promise.all([
     apiRequest<Paged<Row>>("/users?page=1&pageSize=200&includeDeleted=false&sortBy=createdAt&sortOrder=desc"),
     apiRequest<Paged<Row>>("/tools?page=1&pageSize=200&includeDeleted=false&sortBy=sort&sortOrder=asc"),
@@ -911,7 +1314,14 @@ async function fetchResourceSelectOptions(): Promise<Record<FieldSourceKey, Fiel
     apiRequest<Paged<Row>>("/provider-models?page=1&pageSize=500&includeDeleted=false&sortBy=upstreamModelName&sortOrder=asc"),
     apiRequest<Paged<Row>>("/models?page=1&pageSize=500&includeDeleted=false&sortBy=modelKey&sortOrder=asc"),
     apiRequest<Paged<Row>>("/components?page=1&pageSize=500&includeDeleted=false&sortBy=componentKey&sortOrder=asc"),
-    apiRequest<Paged<Row>>("/agents?page=1&pageSize=200&includeDeleted=false&sortBy=createdAt&sortOrder=desc")
+    apiRequest<Paged<Row>>("/agents?page=1&pageSize=200&includeDeleted=false&sortBy=createdAt&sortOrder=desc"),
+    apiRequest<Paged<Row>>("/workflows?page=1&pageSize=500&includeDeleted=false&sortBy=updatedAt&sortOrder=desc"),
+    apiRequest<Paged<Row>>("/workflow-versions?page=1&pageSize=500&includeDeleted=false&sortBy=createdAt&sortOrder=desc"),
+    apiRequest<Paged<Row>>("/case-contents?page=1&pageSize=500&includeDeleted=false&sortBy=sort&sortOrder=asc"),
+    apiRequest<Paged<Row>>("/workflow-purchases?page=1&pageSize=500&includeDeleted=false&sortBy=purchasedAt&sortOrder=desc"),
+    apiRequest<Paged<Row>>("/workflow-runs?page=1&pageSize=500&includeDeleted=false&sortBy=createdAt&sortOrder=desc"),
+    apiRequest<Paged<Row>>("/generation-tasks?page=1&pageSize=500&includeDeleted=false&sortBy=createdAt&sortOrder=desc"),
+    apiRequest<Paged<Row>>("/works?page=1&pageSize=500&includeDeleted=false&sortBy=createdAt&sortOrder=desc")
   ]);
 
   return {
@@ -927,7 +1337,14 @@ async function fetchResourceSelectOptions(): Promise<Record<FieldSourceKey, Fiel
     ),
     models: makeFieldOptions(models.list || [], ["modelKey"], ["name", "modelKey"], ["modelKey", "provider", "status"]),
     components: makeFieldOptions(components.list || [], ["componentKey"], ["label", "componentKey"], ["componentKey", "category"]),
-    agents: makeFieldOptions(agents.list || [], ["id", "_id"], ["inviteCode", "userId"], ["userId", "status", "id", "_id"])
+    agents: makeFieldOptions(agents.list || [], ["id", "_id"], ["inviteCode", "userId"], ["userId", "status", "id", "_id"]),
+    workflows: makeFieldOptions(workflows.list || [], ["id", "_id"], ["title"], ["status", "editorMode", "id", "_id"]),
+    "workflow-versions": makeFieldOptions(workflowVersions.list || [], ["id", "_id"], ["title"], ["licenseMode", "visibility", "id", "_id"]),
+    "case-contents": makeFieldOptions(caseContents.list || [], ["id", "_id"], ["title"], ["caseType", "licenseMode", "id", "_id"]),
+    "workflow-purchases": makeFieldOptions(workflowPurchases.list || [], ["id", "_id"], ["caseContentId", "workflowVersionId"], ["buyerUserId", "status", "id", "_id"]),
+    "workflow-runs": makeFieldOptions(workflowRuns.list || [], ["id", "_id"], ["caseContentId", "workflowVersionId"], ["userId", "status", "id", "_id"]),
+    "generation-tasks": makeFieldOptions(generationTasks.list || [], ["id", "_id"], ["toolKey", "prompt"], ["status", "modelKey", "id", "_id"]),
+    works: makeFieldOptions(works.list || [], ["id", "_id"], ["title", "toolKey"], ["status", "modelKey", "id", "_id"])
   };
 }
 
@@ -1020,6 +1437,60 @@ function initialFormValue(resource: string, row: Row | null, field: FieldConfig)
       };
       return defaults[field.key];
     }
+    if (resource === "workflows") {
+      const defaults: Record<string, unknown> = {
+        editorMode: "graph",
+        status: "draft",
+        isImportedFromSeeflow: false,
+        graph: { schemaVersion: "seeFactory.workflow.v1", nodes: [], edges: [] }
+      };
+      return defaults[field.key];
+    }
+    if (resource === "workflow-versions") {
+      const defaults: Record<string, unknown> = {
+        version: 1,
+        tags: [],
+        graph: { schemaVersion: "seeFactory.workflow.v1", nodes: [], edges: [] },
+        runForm: {},
+        licenseMode: "open_free",
+        pricePoints: 0,
+        allowClone: true,
+        allowExport: true,
+        purchaseRequired: false,
+        commissionRate: 0.15,
+        editorMode: "graph",
+        versionStatus: "active",
+        visibility: "listed",
+        replacementAvailable: false,
+        isImportedFromSeeflow: false,
+        trialEnabled: false,
+        trialLimitPerUser: 0,
+        replacementPolicy: {}
+      };
+      return defaults[field.key];
+    }
+    if (resource === "case-contents") {
+      const defaults: Record<string, unknown> = {
+        caseType: "workflow",
+        tags: [],
+        licenseMode: "open_free",
+        pricePoints: 0,
+        purchaseRequired: false,
+        allowClone: true,
+        allowExport: true,
+        commissionRate: 0.15,
+        trialEnabled: false,
+        trialLimitPerUser: 0,
+        visibility: "listed",
+        listingStatus: "listed",
+        replacementAvailable: false,
+        public: true,
+        featured: false,
+        sort: 0,
+        params: {}
+      };
+      return defaults[field.key];
+    }
     return undefined;
   }
   if (resource === "provider-models") return providerModelFormValue(row, field);
@@ -1037,9 +1508,39 @@ function stripFixedPointRateFromConfig(payload: Row) {
   };
 }
 
+function normalizeWorkflowCommercialFields(payload: Row): Row {
+  const licenseMode = String(payload.licenseMode || "open_free");
+  if (licenseMode === "closed_paid") {
+    return {
+      ...payload,
+      allowClone: false,
+      allowExport: false,
+      purchaseRequired: true,
+      pricePoints: Math.max(1, Number(payload.pricePoints || 0))
+    };
+  }
+  return {
+    ...payload,
+    licenseMode: "open_free",
+    allowClone: payload.allowClone === undefined ? true : Boolean(payload.allowClone),
+    allowExport: payload.allowExport === undefined ? true : Boolean(payload.allowExport),
+    purchaseRequired: false,
+    pricePoints: 0,
+    trialEnabled: false,
+    trialLimitPerUser: 0
+  };
+}
+
 function normalizeResourcePayload(resource: string, payload: Row) {
   if (resource === "credit-rules" || resource === "recharge-settings") {
     return stripFixedPointRateFromConfig(payload);
+  }
+  if (resource === "workflow-versions" || resource === "case-contents") {
+    const normalized = normalizeWorkflowCommercialFields(payload);
+    if (resource === "case-contents" && normalized.visibility) {
+      normalized.listingStatus = normalized.listingStatus || normalized.visibility;
+    }
+    return normalized;
   }
   if (resource === "models") {
     const provider = payload.provider ?? payload.providerKey;
@@ -1570,6 +2071,7 @@ export function ResourcePage({
         { key: "nickname", label: "昵称" },
         { key: "email", label: "邮箱" },
         { key: "creditBalance", label: "点数" },
+        { key: "creditFrozenBalance", label: "冻结点数" },
         { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
         { key: "createdAt", label: "注册时间", render: (row: Row) => formatDate(row.createdAt as string) }
       ];
@@ -1685,6 +2187,104 @@ export function ResourcePage({
         { key: "updatedAt", label: "更新时间", render: (row: Row) => formatDate(row.updatedAt as string) }
       ];
     }
+    if (resource === "workflows") {
+      return [
+        { key: "title", label: "标题" },
+        { key: "userId", label: "作者" },
+        { key: "editorMode", label: "编辑模式" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "isImportedFromSeeflow", label: "导入", render: (row: Row) => <Status value={String(row.isImportedFromSeeflow)} /> },
+        { key: "latestVersionId", label: "最新版本", render: (row: Row) => displayText(row.latestVersionId) },
+        { key: "updatedAt", label: "更新时间", render: (row: Row) => formatDate(row.updatedAt as string) }
+      ];
+    }
+    if (resource === "workflow-versions") {
+      return [
+        { key: "title", label: "标题" },
+        { key: "licenseMode", label: "授权" },
+        { key: "pricePoints", label: "售价/点" },
+        { key: "visibility", label: "可见性", render: (row: Row) => <Status value={String(row.visibility || "-")} /> },
+        { key: "versionStatus", label: "版本状态", render: (row: Row) => <Status value={String(row.versionStatus || "-")} /> },
+        { key: "trialEnabled", label: "试运行", render: (row: Row) => <Status value={String(row.trialEnabled)} /> },
+        { key: "createdAt", label: "发布时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    if (resource === "case-contents") {
+      return [
+        { key: "title", label: "标题" },
+        { key: "caseType", label: "类型" },
+        { key: "category", label: "分类" },
+        { key: "licenseMode", label: "授权" },
+        { key: "pricePoints", label: "售价/点" },
+        { key: "visibility", label: "可见性", render: (row: Row) => <Status value={String(row.visibility || "-")} /> },
+        { key: "featured", label: "精选", render: (row: Row) => <Status value={String(row.featured)} /> },
+        { key: "sort", label: "排序" },
+        { key: "updatedAt", label: "更新时间", render: (row: Row) => formatDate(row.updatedAt as string) }
+      ];
+    }
+    if (resource === "workflow-purchases") {
+      return [
+        { key: "buyerUserId", label: "购买用户" },
+        { key: "creatorUserId", label: "创作者" },
+        { key: "pricePoints", label: "售价/点" },
+        { key: "creatorIncomePoints", label: "创作者收益" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "runnable", label: "可运行", render: (row: Row) => <Status value={String(row.runnable)} /> },
+        { key: "purchasedAt", label: "购买时间", render: (row: Row) => formatDate(row.purchasedAt as string) }
+      ];
+    }
+    if (resource === "workflow-creator-income") {
+      return [
+        { key: "creatorUserId", label: "创作者" },
+        { key: "grossPoints", label: "成交点数" },
+        { key: "platformFeePoints", label: "平台抽佣" },
+        { key: "incomePoints", label: "应得收益" },
+        { key: "availablePoints", label: "可用点数" },
+        { key: "status", label: "收益状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "frozenUntil", label: "冻结到期", render: (row: Row) => formatDate(row.frozenUntil as string) }
+      ];
+    }
+    if (resource === "workflow-runs") {
+      return [
+        { key: "userId", label: "运行用户" },
+        { key: "caseContentId", label: "案例" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "isTrial", label: "试运行", render: (row: Row) => <Status value={String(row.isTrial)} /> },
+        { key: "estimatedPoints", label: "预估/点" },
+        { key: "actualPoints", label: "实际/点" },
+        { key: "frozenPoints", label: "冻结/点" },
+        { key: "settledPoints", label: "结算/点" },
+        { key: "releasedPoints", label: "释放/点" },
+        { key: "failureReason", label: "失败摘要", render: (row: Row) => <span className="line-clamp-2">{displayText(row.failureReason)}</span> },
+        { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
+    if (resource === "workflow-run-nodes") {
+      return [
+        { key: "workflowRunId", label: "运行记录" },
+        { key: "generationTaskId", label: "生成任务" },
+        { key: "workId", label: "作品" },
+        { key: "nodeId", label: "节点 ID" },
+        { key: "componentKey", label: "组件" },
+        { key: "label", label: "节点名称" },
+        { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
+        { key: "costPoints", label: "消耗/点" },
+        { key: "isTerminalOutput", label: "最终输出", render: (row: Row) => <Status value={String(row.isTerminalOutput)} /> },
+        { key: "isIntermediateOutput", label: "中间输出", render: (row: Row) => <Status value={String(row.isIntermediateOutput)} /> },
+        { key: "errorMessage", label: "错误摘要", render: (row: Row) => <span className="line-clamp-2">{displayText(row.errorMessage)}</span> },
+        { key: "updatedAt", label: "更新时间", render: (row: Row) => formatDate(row.updatedAt as string) }
+      ];
+    }
+    if (resource === "workflow-manifests") {
+      return [
+        { key: "userId", label: "用户" },
+        { key: "direction", label: "方向" },
+        { key: "workflowId", label: "Workflow" },
+        { key: "workflowVersionId", label: "发布版本" },
+        { key: "sourceFilename", label: "来源文件" },
+        { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
     if (resource === "payment-orders") {
       return [
         { key: "orderNo", label: "订单号" },
@@ -1738,6 +2338,7 @@ export function ResourcePage({
         { key: "type", label: "类型" },
         { key: "amount", label: "变动点数" },
         { key: "balanceAfter", label: "变动后余额" },
+        { key: "frozenAfter", label: "变动后冻结" },
         { key: "reason", label: "原因" },
         { key: "operatorId", label: "操作人" },
         { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
@@ -2706,6 +3307,17 @@ function Status({ value }: { value: string }) {
   if (normalized === "archived") return <Badge variant="warning">已归档</Badge>;
   if (normalized === "draft") return <Badge variant="info">草稿</Badge>;
   if (normalized === "published") return <Badge variant="success">已发布</Badge>;
+  if (normalized === "listed") return <Badge variant="success">公开展示</Badge>;
+  if (normalized === "hidden") return <Badge variant="warning">隐藏</Badge>;
+  if (normalized === "active") return <Badge variant="success">可用</Badge>;
+  if (normalized === "available") return <Badge variant="success">可用</Badge>;
+  if (normalized === "frozen") return <Badge variant="warning">冻结中</Badge>;
+  if (normalized === "queued") return <Badge variant="warning">排队中</Badge>;
+  if (normalized === "processing") return <Badge variant="info">处理中</Badge>;
+  if (normalized === "success") return <Badge variant="success">成功</Badge>;
+  if (normalized === "failed") return <Badge variant="danger">失败</Badge>;
+  if (normalized === "canceled" || normalized === "cancelled") return <Badge variant="warning">已取消</Badge>;
+  if (normalized === "skipped") return <Badge variant="warning">已跳过</Badge>;
   const variant = normalized.includes("fail") || normalized.includes("disabled")
     ? "danger"
     : normalized.includes("pending") || normalized.includes("queued")
