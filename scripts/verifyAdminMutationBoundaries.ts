@@ -177,6 +177,13 @@ for (const pattern of [
   "adminRouter.post(\"/gallery-works/:id/unfeature\"",
   "adminRouter.post(\"/gallery-works/:id/hide\"",
   "adminRouter.post(\"/gallery-works/:id/restore\"",
+  "adminRouter.post(\"/case-contents/:id/feature\"",
+  "adminRouter.post(\"/case-contents/:id/unfeature\"",
+  "adminRouter.post(\"/case-contents/:id/hide\"",
+  "adminRouter.post(\"/case-contents/:id/list\"",
+  "adminRouter.post(\"/case-contents/:id/disable\"",
+  "updateWorkflowCaseGovernance(req, \"disable\")",
+  "workflow_case_${action}",
   "adminRouter.patch(\"/:resource/:id\"",
   "adminRouter.post(\"/payment-orders/:id/mark-paid\"",
   "adminRouter.post(\"/payment-orders/:id/close\"",
@@ -200,7 +207,7 @@ console.log(JSON.stringify({
     "provider/model admin contract aligns provider fields, priceCents and mapped upstream model DTOs",
     "tool admin writes validate modes, asset slots, multimodal mode boundaries, homepage tabs and model capabilities",
     "payment order status still requires dedicated action endpoint",
-    "dedicated gallery, payment and sub-order action routes remain available",
+    "dedicated gallery, workflow case, payment and sub-order action routes remain available",
     "wallet withdrawal patch route is preserved only as a closed legacy guard"
   ]
 }, null, 2));

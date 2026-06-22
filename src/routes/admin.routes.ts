@@ -1424,6 +1424,10 @@ const agentCommissionSettleBodySchema = z.object({
   limit: z.coerce.number().int().min(1).max(1000).default(200)
 });
 
+const workflowCaseGovernanceBodySchema = z.object({
+  disabledReason: z.string().trim().max(500).optional()
+});
+
 const bulkIdsBodySchema = z.object({
   ids: z.array(z.string().trim().min(1)).min(1).max(1000)
 });
@@ -1672,6 +1676,53 @@ const handlePaymentProviderTest = asyncHandler(async (req, res) => {
   await writeAudit(req, "test", "payment-providers", provider._id.toString(), result, before);
   ok(res, result);
 });
+
+async function updateWorkflowCaseGovernance(req: any, action: "feature" | "unfeature" | "hide" | "list" | "disable") {
+  assertObjectId(req.params.id, "统一案例 ID 不合法");
+  const body = workflowCaseGovernanceBodySchema.parse(req.body || {});
+  const caseContent = assertFound(
+    await CaseContentModel.findOne({ _id: req.params.id, caseType: "workflow", deletedAt: null }),
+    "Workflow 案例不存在"
+  ) as any;
+  const before = caseContent.toObject();
+  if (action === "feature") {
+    caseContent.featured = true;
+  } else if (action === "unfeature") {
+    caseContent.featured = false;
+  } else if (action === "hide") {
+    caseContent.visibility = "hidden";
+    caseContent.listingStatus = "hidden";
+    caseContent.public = false;
+  } else if (action === "list") {
+    caseContent.visibility = "listed";
+    caseContent.listingStatus = "listed";
+    caseContent.public = true;
+    caseContent.disabledReason = "";
+  } else if (action === "disable") {
+    caseContent.visibility = "disabled";
+    caseContent.listingStatus = "disabled";
+    caseContent.public = false;
+    caseContent.disabledReason = body.disabledReason || caseContent.disabledReason || "管理员禁用该 Workflow 案例";
+  }
+  await caseContent.save();
+
+  if (caseContent.workflowVersionId && ["hide", "list", "disable"].includes(action)) {
+    await WorkflowVersionModel.updateOne(
+      { _id: caseContent.workflowVersionId },
+      {
+        visibility: caseContent.visibility,
+        ...(action === "disable"
+          ? { disabledReason: caseContent.disabledReason }
+          : action === "list"
+            ? { disabledReason: "" }
+            : {})
+      }
+    );
+  }
+
+  await writeAudit(req, `workflow_case_${action}`, "case-contents", req.params.id, sanitizeAdminResource("case-contents", caseContent), before);
+  return caseContent;
+}
 
 adminRouter.post(
   "/auth/login",
@@ -1962,6 +2013,31 @@ adminRouter.post("/gallery-works/:id/restore", requireAdmin, asyncHandler(async 
   const work = assertFound(await WorkModel.findByIdAndUpdate(req.params.id, { galleryStatus: "published", galleryVisible: true }, { new: true }), "作品不存在");
   await writeAudit(req, "restore", "gallery-works", req.params.id, work);
   ok(res, work);
+}));
+
+adminRouter.post("/case-contents/:id/feature", requireAdmin, asyncHandler(async (req, res) => {
+  const caseContent = await updateWorkflowCaseGovernance(req, "feature");
+  ok(res, sanitizeAdminResource("case-contents", caseContent));
+}));
+
+adminRouter.post("/case-contents/:id/unfeature", requireAdmin, asyncHandler(async (req, res) => {
+  const caseContent = await updateWorkflowCaseGovernance(req, "unfeature");
+  ok(res, sanitizeAdminResource("case-contents", caseContent));
+}));
+
+adminRouter.post("/case-contents/:id/hide", requireAdmin, asyncHandler(async (req, res) => {
+  const caseContent = await updateWorkflowCaseGovernance(req, "hide");
+  ok(res, sanitizeAdminResource("case-contents", caseContent));
+}));
+
+adminRouter.post("/case-contents/:id/list", requireAdmin, asyncHandler(async (req, res) => {
+  const caseContent = await updateWorkflowCaseGovernance(req, "list");
+  ok(res, sanitizeAdminResource("case-contents", caseContent));
+}));
+
+adminRouter.post("/case-contents/:id/disable", requireAdmin, asyncHandler(async (req, res) => {
+  const caseContent = await updateWorkflowCaseGovernance(req, "disable");
+  ok(res, sanitizeAdminResource("case-contents", caseContent));
 }));
 
 adminRouter.post("/payment-providers/:id/test", requireAdmin, handlePaymentProviderTest);
