@@ -921,7 +921,6 @@ paths:
   /works/{id}/download-url:
     get:
       tags: [Works]
-      security: []
       summary: 获取作品下载 URL
       parameters:
         - $ref: "#/components/parameters/Id"
