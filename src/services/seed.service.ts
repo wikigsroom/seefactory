@@ -1,6 +1,7 @@
 import {
   AppConfigModel,
   AgreementModel,
+  CaseContentModel,
   CreditRuleModel,
   CryptoAcquiringSettingModel,
   GenerationProviderConfigModel,
@@ -8,7 +9,10 @@ import {
   PromptCaseModel,
   RechargeSettingModel,
   ToolCategoryModel,
-  ToolModel
+  ToolModel,
+  UserModel,
+  WorkflowModel,
+  WorkflowVersionModel
 } from "../models/index.js";
 
 export const initialConfigs = [
@@ -273,6 +277,184 @@ export const initialPromptCases = [
   }
 ];
 
+export const workflowSeedAuthor = {
+  account: "seefactory-workflow-seed",
+  email: "workflow-seed@seefactory.local",
+  nickname: "seeFactory 官方工作流",
+  avatarUrl: "https://seefactory.xyz/logo.png"
+} as const;
+
+export const initialWorkflowCaseSeeds = [
+  {
+    title: "开源免费：产品主图到社媒海报线性链",
+    summary: "把一句产品卖点扩展成电商主图和社媒海报两步创作链。完整 graph、节点提示词和参数公开，可克隆、可导出 .seeflow。",
+    coverUrl: "https://seefactory.xyz/home-bg-poster.jpg",
+    tags: ["开源", "电商", "海报", "线性链"],
+    category: "commerce",
+    editorMode: "linear",
+    licenseMode: "open_free",
+    pricePoints: 0,
+    allowClone: true,
+    allowExport: true,
+    purchaseRequired: false,
+    trialEnabled: false,
+    trialLimitPerUser: 0,
+    featured: true,
+    sort: 980,
+    graph: {
+      schemaVersion: "seeFactory.workflow.v1",
+      nodes: [
+        {
+          id: "key_visual",
+          label: "生成产品主视觉",
+          toolKey: "factory-painter",
+          promptTemplate: "为 {{prompt}} 生成深邃暗色调电商主视觉，玻璃拟态反射、蓝紫边缘光、产品主体清晰、商业摄影质感。",
+          config: {
+            toolKey: "factory-painter",
+            modeKey: "text_to_image",
+            costPoints: 14,
+            params: {
+              style: "深邃科技商业摄影",
+              ratio: "1:1",
+              resolution: "1024x1024"
+            }
+          }
+        },
+        {
+          id: "social_poster",
+          label: "扩展社媒海报",
+          toolKey: "factory-painter",
+          promptTemplate: "基于 {{prompt}} 生成适合社媒发布的高级感海报，保留产品卖点，加入空间纵深、细腻排版留白和品牌活动氛围。",
+          config: {
+            toolKey: "factory-painter",
+            modeKey: "text_to_image",
+            costPoints: 14,
+            params: {
+              style: "深色品牌海报",
+              ratio: "1:1",
+              resolution: "1024x1024"
+            }
+          }
+        }
+      ],
+      edges: [{ source: "key_visual", target: "social_poster" }]
+    },
+    runForm: {
+      fields: [
+        {
+          key: "prompt",
+          label: "产品卖点",
+          type: "textarea",
+          required: true,
+          placeholder: "例如：一款适合城市通勤的透明外壳机械键盘，主打轻薄、安静、未来感。"
+        },
+        {
+          key: "ratio",
+          label: "画面比例",
+          type: "select",
+          defaultValue: "1:1",
+          options: ["1:1", "4:3", "3:4", "16:9", "9:16"]
+        },
+        {
+          key: "resolution",
+          label: "图像分辨率",
+          type: "select",
+          defaultValue: "1024x1024",
+          options: ["512x512", "1024x1024", "1024x768", "768x1024", "1024x576", "576x1024"]
+        }
+      ]
+    }
+  },
+  {
+    title: "闭源付费：品牌活动短视频分镜包",
+    summary: "输入活动主题后自动生成主视觉和短视频方向。购买前可试运行，购买后永久获得该发布版本运行权；graph、内部节点提示词和 .seeflow 不公开。",
+    coverUrl: "https://seefactory.xyz/home-bg-poster.jpg",
+    tags: ["闭源", "付费", "短视频", "品牌活动"],
+    category: "video",
+    editorMode: "linear",
+    licenseMode: "closed_paid",
+    pricePoints: 140,
+    allowClone: false,
+    allowExport: false,
+    purchaseRequired: true,
+    trialEnabled: true,
+    trialLimitPerUser: 2,
+    featured: true,
+    sort: 970,
+    graph: {
+      schemaVersion: "seeFactory.workflow.v1",
+      nodes: [
+        {
+          id: "campaign_visual",
+          label: "生成活动主视觉",
+          toolKey: "factory-painter",
+          promptTemplate: "为 {{prompt}} 生成电影级品牌活动主视觉，深色空间、精密光效、产品或主题主体清晰、具备发布会海报质感。",
+          config: {
+            toolKey: "factory-painter",
+            modeKey: "text_to_image",
+            costPoints: 14,
+            params: {
+              style: "电影级品牌活动主视觉",
+              ratio: "16:9",
+              resolution: "1792x1024"
+            }
+          }
+        },
+        {
+          id: "campaign_video",
+          label: "生成活动短视频",
+          toolKey: "story-video",
+          promptTemplate: "围绕 {{prompt}} 生成高级品牌活动短视频：开场空间推进、主体出现、光效扫过、结尾留出品牌标语区域，节奏克制但有冲击力。",
+          config: {
+            toolKey: "story-video",
+            modeKey: "text_to_video",
+            costPoints: 70,
+            params: {
+              style: "深色科技品牌短片",
+              duration: "5 秒",
+              ratio: "16:9",
+              quality: "720P"
+            }
+          }
+        }
+      ],
+      edges: [{ source: "campaign_visual", target: "campaign_video" }]
+    },
+    runForm: {
+      fields: [
+        {
+          key: "prompt",
+          label: "活动主题",
+          type: "textarea",
+          required: true,
+          placeholder: "例如：一场面向年轻创作者的 AI 影像工具发布活动，强调速度、质感和自由创作。"
+        },
+        {
+          key: "ratio",
+          label: "视频比例",
+          type: "select",
+          defaultValue: "16:9",
+          options: ["16:9", "9:16", "1:1", "4:3", "3:4"]
+        },
+        {
+          key: "quality",
+          label: "视频精度",
+          type: "select",
+          defaultValue: "720P",
+          options: ["480P", "720P", "1080P"]
+        },
+        {
+          key: "duration",
+          label: "生成时长",
+          type: "select",
+          defaultValue: "5 秒",
+          options: ["5 秒", "8 秒", "12 秒"]
+        }
+      ]
+    }
+  }
+] as const;
+
 export const initialPaymentProviders = [
   {
     key: "wechat-pay",
@@ -459,6 +641,111 @@ function seedDiff(existing: number, incoming: number, matchedSeedRows: number) {
   };
 }
 
+function estimateSeedWorkflowPoints(graph: any) {
+  const nodes = graph && typeof graph === "object" && Array.isArray(graph.nodes) ? graph.nodes : [];
+  return nodes.reduce((sum: number, node: any) => {
+    const cost = Number(node?.config?.costPoints ?? node?.costPoints ?? 0);
+    return sum + (Number.isFinite(cost) ? Math.max(0, Math.ceil(cost)) : 0);
+  }, 0);
+}
+
+async function importWorkflowCaseSeeds() {
+  const author = await UserModel.findOneAndUpdate(
+    { account: workflowSeedAuthor.account },
+    {
+      $set: {
+        nickname: workflowSeedAuthor.nickname,
+        avatarUrl: workflowSeedAuthor.avatarUrl,
+        status: "active",
+        remark: "seeFactory official workflow case seed author"
+      },
+      $setOnInsert: {
+        role: "user",
+        account: workflowSeedAuthor.account,
+        email: workflowSeedAuthor.email,
+        creditBalance: 0,
+        creditFrozenBalance: 0
+      }
+    },
+    { upsert: true, new: true }
+  );
+
+  for (const seed of initialWorkflowCaseSeeds) {
+    const existingCase = await CaseContentModel.exists({
+      caseType: "workflow",
+      title: seed.title,
+      deletedAt: null
+    });
+    if (existingCase) continue;
+
+    const workflow = await WorkflowModel.create({
+      userId: author._id,
+      title: seed.title,
+      description: seed.summary,
+      coverUrl: seed.coverUrl,
+      graph: seed.graph,
+      editorMode: seed.editorMode,
+      status: "published",
+      isImportedFromSeeflow: false
+    });
+    const version = await WorkflowVersionModel.create({
+      workflowId: workflow._id,
+      userId: author._id,
+      version: 1,
+      title: seed.title,
+      summary: seed.summary,
+      coverUrl: seed.coverUrl,
+      tags: seed.tags,
+      category: seed.category,
+      graph: seed.graph,
+      runForm: seed.runForm,
+      licenseMode: seed.licenseMode,
+      pricePoints: seed.pricePoints,
+      allowClone: seed.allowClone,
+      allowExport: seed.allowExport,
+      purchaseRequired: seed.purchaseRequired,
+      commissionRate: 0.15,
+      editorMode: seed.editorMode,
+      visibility: "listed",
+      versionStatus: "active",
+      trialEnabled: seed.trialEnabled,
+      trialLimitPerUser: seed.trialLimitPerUser,
+      publishLimitPolicyRef: "default-workflow-publish-limit",
+      priceLockedAt: new Date(),
+      publishAgreementAcceptedAt: new Date()
+    });
+    workflow.latestVersionId = version._id;
+    await workflow.save();
+    await CaseContentModel.create({
+      caseType: "workflow",
+      title: seed.title,
+      coverUrl: seed.coverUrl,
+      summary: seed.summary,
+      tags: seed.tags,
+      category: seed.category,
+      sourceId: workflow._id,
+      sourceVersionId: version._id,
+      workflowVersionId: version._id,
+      creatorUserId: author._id,
+      licenseMode: seed.licenseMode,
+      pricePoints: seed.pricePoints,
+      purchaseRequired: seed.purchaseRequired,
+      allowClone: seed.allowClone,
+      allowExport: seed.allowExport,
+      commissionRate: 0.15,
+      trialEnabled: seed.trialEnabled,
+      trialLimitPerUser: seed.trialLimitPerUser,
+      publishLimitPolicyRef: "default-workflow-publish-limit",
+      visibility: "listed",
+      listingStatus: "listed",
+      costPoints: estimateSeedWorkflowPoints(seed.graph),
+      featured: seed.featured,
+      sort: seed.sort,
+      public: true
+    });
+  }
+}
+
 export async function previewSeed() {
   const configKeys = initialConfigs.map(([key]) => key);
   const categoryKeys = initialCategories.map((item) => item.key);
@@ -469,6 +756,7 @@ export async function previewSeed() {
   const creditRuleKeys = initialCreditRules.map((item) => item.key);
   const rechargeSettingKeys = initialRechargeSettings.map((item) => item.key);
   const cryptoRouteKeys = initialCryptoAcquiringSettings.map((item) => item.key);
+  const workflowCaseTitles = initialWorkflowCaseSeeds.map((item) => item.title);
   const agreementQueries = agreementSeeds.map((item) => ({ type: item.type, version: item.version }));
   const [
     configs,
@@ -489,6 +777,8 @@ export async function previewSeed() {
     rechargeSettingMatches,
     cryptoRoutes,
     cryptoRouteMatches,
+    workflowCases,
+    workflowCaseMatches,
     agreements,
     agreementMatches
   ] = await Promise.all([
@@ -510,6 +800,8 @@ export async function previewSeed() {
     RechargeSettingModel.countDocuments({ key: { $in: rechargeSettingKeys } }),
     CryptoAcquiringSettingModel.countDocuments(),
     CryptoAcquiringSettingModel.countDocuments({ key: { $in: cryptoRouteKeys } }),
+    CaseContentModel.countDocuments({ caseType: "workflow" }),
+    CaseContentModel.countDocuments({ caseType: "workflow", title: { $in: workflowCaseTitles } }),
     AgreementModel.countDocuments(),
     AgreementModel.countDocuments({ $or: agreementQueries })
   ]);
@@ -523,6 +815,7 @@ export async function previewSeed() {
     creditRules: seedDiff(creditRules, initialCreditRules.length, creditRuleMatches),
     rechargeSettings: seedDiff(rechargeSettings, initialRechargeSettings.length, rechargeSettingMatches),
     cryptoRoutes: seedDiff(cryptoRoutes, initialCryptoAcquiringSettings.length, cryptoRouteMatches),
+    workflowCases: seedDiff(workflowCases, initialWorkflowCaseSeeds.length, workflowCaseMatches),
     agreements: seedDiff(agreements, agreementSeeds.length, agreementMatches)
   };
 }
@@ -566,6 +859,7 @@ export async function importSeed(contentMarkdown = "# seeFactory 协议文本\n\
       { upsert: true }
     );
   }
+  await importWorkflowCaseSeeds();
   for (const agreement of agreementSeeds) {
     await AgreementModel.updateOne(
       { type: agreement.type, version: agreement.version },
