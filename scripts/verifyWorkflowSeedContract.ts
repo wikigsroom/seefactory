@@ -6,6 +6,7 @@ const scriptDir = dirname(fileURLToPath(import.meta.url));
 const backendRoot = resolve(scriptDir, "..");
 const seedSource = readFileSync(resolve(backendRoot, "src/services/seed.service.ts"), "utf8");
 const userRoutesSource = readFileSync(resolve(backendRoot, "src/routes/user.routes.ts"), "utf8");
+const toolCatalogSource = readFileSync(resolve(backendRoot, "src/config/generationToolCatalog.ts"), "utf8");
 
 function assertIncludes(source: string, pattern: string, message: string) {
   if (!source.includes(pattern)) {
@@ -33,6 +34,9 @@ for (const pattern of [
   "toolKey: \"video-jimeng-video-3-0-fast\"",
   "model: \"newapi.gpt-image-2\"",
   "model: \"newapi.jimeng-video-3.0-fast\"",
+  "style: \"冷调商业摄影\"",
+  "style: \"深空电影感\"",
+  "style: \"产品广告\"",
   "runForm",
   "workflowCases: seedDiff",
   "async function importWorkflowCaseSeeds",
@@ -62,6 +66,13 @@ for (const pattern of [
   "sanitizeWorkflowRunInputByRunForm(body, version.runForm)"
 ]) {
   assertIncludes(userRoutesSource, pattern, `Workflow purchase/run end-to-end contract must include ${pattern}.`);
+}
+
+for (const pattern of [
+  "styles: [\"深空电影感\", \"冷调商业摄影\", \"品牌漫画\", \"赛博霓虹\"]",
+  "styles: [\"电影运镜\", \"产品广告\", \"赛博霓虹\", \"真实记录\"]"
+]) {
+  assertIncludes(toolCatalogSource, pattern, `Workflow seed enum contract must include ${pattern}.`);
 }
 
 console.log("Workflow seed and end-to-end purchase/run contract verified.");

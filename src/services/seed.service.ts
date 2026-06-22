@@ -313,7 +313,7 @@ export const initialWorkflowCaseSeeds = [
             toolKey: "image-gpt-image-2",
             costPoints: 5,
             params: {
-              style: "深邃科技商业摄影",
+              style: "冷调商业摄影",
               ratio: "1:1",
               resolution: "1024x1024",
               model: "newapi.gpt-image-2"
@@ -329,7 +329,7 @@ export const initialWorkflowCaseSeeds = [
             toolKey: "image-gpt-image-2",
             costPoints: 5,
             params: {
-              style: "深色品牌海报",
+              style: "深空电影感",
               ratio: "1:1",
               resolution: "1024x1024",
               model: "newapi.gpt-image-2"
@@ -393,7 +393,7 @@ export const initialWorkflowCaseSeeds = [
             toolKey: "video-jimeng-video-3-0-fast",
             costPoints: 30,
             params: {
-              style: "深色科技品牌短片",
+              style: "产品广告",
               duration: "5 秒",
               ratio: "16:9",
               resolution: "480P",
