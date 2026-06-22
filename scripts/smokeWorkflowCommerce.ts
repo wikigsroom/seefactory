@@ -172,8 +172,8 @@ async function main() {
       token: login.accessToken,
       method: "POST",
       body: {
-        input: { prompt: smokePrompt, ratio: "16:9", quality: "480P", duration: "5 秒" },
-        params: { ratio: "16:9", quality: "480P", duration: "5 秒" }
+        input: { prompt: smokePrompt, ratio: "16:9", resolution: "480P", duration: "5 秒" },
+        params: { ratio: "16:9", resolution: "480P", duration: "5 秒" }
       }
     });
     const trialIds = idsFromRunPayload(trial);
@@ -214,8 +214,8 @@ async function main() {
       token: login.accessToken,
       method: "POST",
       body: {
-        input: { prompt: `${smokePrompt} formal`, ratio: "16:9", quality: "480P", duration: "5 秒" },
-        params: { ratio: "16:9", quality: "480P", duration: "5 秒" }
+        input: { prompt: `${smokePrompt} formal`, ratio: "16:9", resolution: "480P", duration: "5 秒" },
+        params: { ratio: "16:9", resolution: "480P", duration: "5 秒" }
       }
     });
     const formalIds = idsFromRunPayload(formal);

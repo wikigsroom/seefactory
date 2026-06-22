@@ -307,32 +307,32 @@ export const initialWorkflowCaseSeeds = [
         {
           id: "key_visual",
           label: "生成产品主视觉",
-          toolKey: "factory-painter",
+          toolKey: "image-gpt-image-2",
           promptTemplate: "为 {{prompt}} 生成深邃暗色调电商主视觉，玻璃拟态反射、蓝紫边缘光、产品主体清晰、商业摄影质感。",
           config: {
-            toolKey: "factory-painter",
-            modeKey: "text_to_image",
-            costPoints: 14,
+            toolKey: "image-gpt-image-2",
+            costPoints: 5,
             params: {
               style: "深邃科技商业摄影",
               ratio: "1:1",
-              resolution: "1024x1024"
+              resolution: "1024x1024",
+              model: "newapi.gpt-image-2"
             }
           }
         },
         {
           id: "social_poster",
           label: "扩展社媒海报",
-          toolKey: "factory-painter",
+          toolKey: "image-gpt-image-2",
           promptTemplate: "基于 {{prompt}} 生成适合社媒发布的高级感海报，保留产品卖点，加入空间纵深、细腻排版留白和品牌活动氛围。",
           config: {
-            toolKey: "factory-painter",
-            modeKey: "text_to_image",
-            costPoints: 14,
+            toolKey: "image-gpt-image-2",
+            costPoints: 5,
             params: {
               style: "深色品牌海报",
               ratio: "1:1",
-              resolution: "1024x1024"
+              resolution: "1024x1024",
+              model: "newapi.gpt-image-2"
             }
           }
         }
@@ -367,7 +367,7 @@ export const initialWorkflowCaseSeeds = [
   },
   {
     title: "闭源付费：品牌活动短视频分镜包",
-    summary: "输入活动主题后自动生成主视觉和短视频方向。购买前可试运行，购买后永久获得该发布版本运行权；graph、内部节点提示词和 .seeflow 不公开。",
+    summary: "输入活动主题后生成高级品牌活动短视频方向。购买前可试运行，购买后永久获得该发布版本运行权；graph、内部节点提示词和 .seeflow 不公开。",
     coverUrl: "https://seefactory.xyz/home-bg-poster.jpg",
     tags: ["闭源", "付费", "短视频", "品牌活动"],
     category: "video",
@@ -385,40 +385,24 @@ export const initialWorkflowCaseSeeds = [
       schemaVersion: "seeFactory.workflow.v1",
       nodes: [
         {
-          id: "campaign_visual",
-          label: "生成活动主视觉",
-          toolKey: "factory-painter",
-          promptTemplate: "为 {{prompt}} 生成电影级品牌活动主视觉，深色空间、精密光效、产品或主题主体清晰、具备发布会海报质感。",
-          config: {
-            toolKey: "factory-painter",
-            modeKey: "text_to_image",
-            costPoints: 14,
-            params: {
-              style: "电影级品牌活动主视觉",
-              ratio: "16:9",
-              resolution: "1792x1024"
-            }
-          }
-        },
-        {
           id: "campaign_video",
           label: "生成活动短视频",
-          toolKey: "story-video",
+          toolKey: "video-jimeng-video-3-0-fast",
           promptTemplate: "围绕 {{prompt}} 生成高级品牌活动短视频：开场空间推进、主体出现、光效扫过、结尾留出品牌标语区域，节奏克制但有冲击力。",
           config: {
-            toolKey: "story-video",
-            modeKey: "text_to_video",
-            costPoints: 70,
+            toolKey: "video-jimeng-video-3-0-fast",
+            costPoints: 30,
             params: {
               style: "深色科技品牌短片",
               duration: "5 秒",
               ratio: "16:9",
-              quality: "720P"
+              resolution: "480P",
+              model: "newapi.jimeng-video-3.0-fast"
             }
           }
         }
       ],
-      edges: [{ source: "campaign_visual", target: "campaign_video" }]
+      edges: []
     },
     runForm: {
       fields: [
@@ -437,10 +421,10 @@ export const initialWorkflowCaseSeeds = [
           options: ["16:9", "9:16", "1:1", "4:3", "3:4"]
         },
         {
-          key: "quality",
+          key: "resolution",
           label: "视频精度",
           type: "select",
-          defaultValue: "720P",
+          defaultValue: "480P",
           options: ["480P", "720P", "1080P"]
         },
         {
@@ -671,52 +655,96 @@ async function importWorkflowCaseSeeds() {
   );
 
   for (const seed of initialWorkflowCaseSeeds) {
-    const existingCase = await CaseContentModel.exists({
+    const existingCase: any = await CaseContentModel.findOne({
       caseType: "workflow",
       title: seed.title,
       deletedAt: null
     });
-    if (existingCase) continue;
+    if (existingCase?.creatorUserId && String(existingCase.creatorUserId) !== String(author._id)) continue;
 
-    const workflow = await WorkflowModel.create({
-      userId: author._id,
-      title: seed.title,
-      description: seed.summary,
-      coverUrl: seed.coverUrl,
-      graph: seed.graph,
-      editorMode: seed.editorMode,
-      status: "published",
-      isImportedFromSeeflow: false
-    });
-    const version = await WorkflowVersionModel.create({
-      workflowId: workflow._id,
-      userId: author._id,
-      version: 1,
-      title: seed.title,
-      summary: seed.summary,
-      coverUrl: seed.coverUrl,
-      tags: seed.tags,
-      category: seed.category,
-      graph: seed.graph,
-      runForm: seed.runForm,
-      licenseMode: seed.licenseMode,
-      pricePoints: seed.pricePoints,
-      allowClone: seed.allowClone,
-      allowExport: seed.allowExport,
-      purchaseRequired: seed.purchaseRequired,
-      commissionRate: 0.15,
-      editorMode: seed.editorMode,
-      visibility: "listed",
-      versionStatus: "active",
-      trialEnabled: seed.trialEnabled,
-      trialLimitPerUser: seed.trialLimitPerUser,
-      publishLimitPolicyRef: "default-workflow-publish-limit",
-      priceLockedAt: new Date(),
-      publishAgreementAcceptedAt: new Date()
-    });
+    let workflow: any = existingCase?.sourceId
+      ? await WorkflowModel.findById(existingCase.sourceId)
+      : null;
+    if (!workflow) {
+      workflow = await WorkflowModel.create({
+        userId: author._id,
+        title: seed.title,
+        description: seed.summary,
+        coverUrl: seed.coverUrl,
+        graph: seed.graph,
+        editorMode: seed.editorMode,
+        status: "published",
+        isImportedFromSeeflow: false
+      });
+    } else {
+      workflow.title = seed.title;
+      workflow.description = seed.summary;
+      workflow.coverUrl = seed.coverUrl;
+      workflow.graph = seed.graph;
+      workflow.editorMode = seed.editorMode;
+      workflow.status = "published";
+      workflow.isImportedFromSeeflow = false;
+    }
+
+    let version: any = existingCase?.workflowVersionId
+      ? await WorkflowVersionModel.findById(existingCase.workflowVersionId)
+      : null;
+    if (!version) {
+      version = await WorkflowVersionModel.create({
+        workflowId: workflow._id,
+        userId: author._id,
+        version: 1,
+        title: seed.title,
+        summary: seed.summary,
+        coverUrl: seed.coverUrl,
+        tags: seed.tags,
+        category: seed.category,
+        graph: seed.graph,
+        runForm: seed.runForm,
+        licenseMode: seed.licenseMode,
+        pricePoints: seed.pricePoints,
+        allowClone: seed.allowClone,
+        allowExport: seed.allowExport,
+        purchaseRequired: seed.purchaseRequired,
+        commissionRate: 0.15,
+        editorMode: seed.editorMode,
+        visibility: "listed",
+        versionStatus: "active",
+        trialEnabled: seed.trialEnabled,
+        trialLimitPerUser: seed.trialLimitPerUser,
+        publishLimitPolicyRef: "default-workflow-publish-limit",
+        priceLockedAt: new Date(),
+        publishAgreementAcceptedAt: new Date()
+      });
+    } else {
+      version.title = seed.title;
+      version.summary = seed.summary;
+      version.coverUrl = seed.coverUrl;
+      version.tags = seed.tags;
+      version.category = seed.category;
+      version.graph = seed.graph;
+      version.runForm = seed.runForm;
+      version.licenseMode = seed.licenseMode;
+      version.pricePoints = seed.pricePoints;
+      version.allowClone = seed.allowClone;
+      version.allowExport = seed.allowExport;
+      version.purchaseRequired = seed.purchaseRequired;
+      version.commissionRate = 0.15;
+      version.editorMode = seed.editorMode;
+      version.visibility = "listed";
+      version.versionStatus = "active";
+      version.trialEnabled = seed.trialEnabled;
+      version.trialLimitPerUser = seed.trialLimitPerUser;
+      version.publishLimitPolicyRef = "default-workflow-publish-limit";
+      version.priceLockedAt = version.priceLockedAt || new Date();
+      version.publishAgreementAcceptedAt = version.publishAgreementAcceptedAt || new Date();
+      version.deletedByAuthorAt = undefined;
+      version.disabledReason = "";
+      await version.save();
+    }
     workflow.latestVersionId = version._id;
     await workflow.save();
-    await CaseContentModel.create({
+    const casePayload = {
       caseType: "workflow",
       title: seed.title,
       coverUrl: seed.coverUrl,
@@ -738,11 +766,18 @@ async function importWorkflowCaseSeeds() {
       publishLimitPolicyRef: "default-workflow-publish-limit",
       visibility: "listed",
       listingStatus: "listed",
+      deletedByAuthorAt: undefined,
+      disabledReason: "",
       costPoints: estimateSeedWorkflowPoints(seed.graph),
       featured: seed.featured,
       sort: seed.sort,
       public: true
-    });
+    };
+    if (existingCase) {
+      await CaseContentModel.updateOne({ _id: existingCase._id }, { $set: casePayload });
+    } else {
+      await CaseContentModel.create(casePayload);
+    }
   }
 }
 

@@ -22,6 +22,7 @@ for (const pattern of [
   "/purchase",
   "/purchase-status",
   "/run",
+  "resolution: \"480P\"",
   "Closed workflow detail must not expose graph.",
   "Trial workflow outputs were not unlocked after purchase.",
   "Workflow creator income was not frozen after purchase.",
