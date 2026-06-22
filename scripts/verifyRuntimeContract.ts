@@ -88,6 +88,14 @@ for (const pattern of [
 }
 
 for (const pattern of [
+  '["home.videoUrl", "/home-bg.mp4"]',
+  '["home.posterUrl", "/home-bg-poster.jpg"]'
+]) {
+  assertIncludes(seedServiceSource, pattern, `Initial AppConfig seed must point to reachable dashboard home asset: ${pattern}.`);
+}
+assert.ok(!seedServiceSource.includes("cdn.seefactory.ai/config/home"), "Initial AppConfig seed must not point home media to unresolved cdn.seefactory.ai URLs.");
+
+for (const pattern of [
   "legal.operatorName",
   "legal.contactEmail",
   "legal.contactAddress",

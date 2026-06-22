@@ -14,8 +14,8 @@ import {
 export const initialConfigs = [
   ["brand.name", "seeFactory"],
   ["brand.logoUrl", "docs/logo.png"],
-  ["home.videoUrl", "https://cdn.seefactory.ai/config/home/deep-factory-loop.mp4"],
-  ["home.posterUrl", "https://cdn.seefactory.ai/config/home/deep-factory-poster.jpg"],
+  ["home.videoUrl", "/home-bg.mp4"],
+  ["home.posterUrl", "/home-bg-poster.jpg"],
   ["home.fallbackMode", "deep_motion_poster"],
   ["home.videoFixed", true],
   ["home.videoMuted", true],
