@@ -12,6 +12,8 @@ export type WorkflowPublishPolicy = {
   maxConcurrentRunsPerUser: number;
   runTimeoutMinutes: number;
   nodeRetryMax: number;
+  publishMaxPerDay: number;
+  publishMaxTotal: number;
   publishLimitPolicyRef: string;
 };
 
@@ -27,6 +29,8 @@ export const DEFAULT_WORKFLOW_PUBLISH_POLICY: WorkflowPublishPolicy = {
   maxConcurrentRunsPerUser: 5,
   runTimeoutMinutes: 60,
   nodeRetryMax: 1,
+  publishMaxPerDay: 0,
+  publishMaxTotal: 0,
   publishLimitPolicyRef: "default-workflow-publish-limit"
 };
 
@@ -42,6 +46,8 @@ const CONFIG_KEYS = {
   maxConcurrentRunsPerUser: "workflow.maxConcurrentRunsPerUser",
   runTimeoutMinutes: "workflow.runTimeoutMinutes",
   nodeRetryMax: "workflow.nodeRetryMax",
+  publishMaxPerDay: "workflow.publishMaxPerDay",
+  publishMaxTotal: "workflow.publishMaxTotal",
   publishLimitPolicyRef: "workflow.publishLimitPolicyRef"
 } as const;
 
@@ -83,6 +89,8 @@ export async function getWorkflowPublishPolicy(): Promise<WorkflowPublishPolicy>
     maxConcurrentRunsPerUser: numberFromConfig(configMap[CONFIG_KEYS.maxConcurrentRunsPerUser], DEFAULT_WORKFLOW_PUBLISH_POLICY.maxConcurrentRunsPerUser, { min: 1, integer: true }),
     runTimeoutMinutes: numberFromConfig(configMap[CONFIG_KEYS.runTimeoutMinutes], DEFAULT_WORKFLOW_PUBLISH_POLICY.runTimeoutMinutes, { min: 1, integer: true }),
     nodeRetryMax: numberFromConfig(configMap[CONFIG_KEYS.nodeRetryMax], DEFAULT_WORKFLOW_PUBLISH_POLICY.nodeRetryMax, { min: 0, integer: true }),
+    publishMaxPerDay: numberFromConfig(configMap[CONFIG_KEYS.publishMaxPerDay], DEFAULT_WORKFLOW_PUBLISH_POLICY.publishMaxPerDay, { min: 0, integer: true }),
+    publishMaxTotal: numberFromConfig(configMap[CONFIG_KEYS.publishMaxTotal], DEFAULT_WORKFLOW_PUBLISH_POLICY.publishMaxTotal, { min: 0, integer: true }),
     publishLimitPolicyRef: String(configMap[CONFIG_KEYS.publishLimitPolicyRef] || DEFAULT_WORKFLOW_PUBLISH_POLICY.publishLimitPolicyRef).trim()
   };
 }

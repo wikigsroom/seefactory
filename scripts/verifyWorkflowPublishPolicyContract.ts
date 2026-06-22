@@ -22,6 +22,8 @@ for (const pattern of [
   "workflow.priceMaxPoints",
   "workflow.trialLimitMaxPerUser",
   "workflow.commissionRate",
+  "workflow.publishMaxPerDay",
+  "workflow.publishMaxTotal",
   "workflow.publishLimitPolicyRef",
   "export async function getWorkflowPublishPolicy"
 ]) {
@@ -33,6 +35,8 @@ for (const pattern of [
   "workflow.priceMaxPoints",
   "workflow.trialLimitMaxPerUser",
   "workflow.commissionRate",
+  "workflow.publishMaxPerDay",
+  "workflow.publishMaxTotal",
   "workflow.publishLimitPolicyRef"
 ]) {
   assertIncludes(seedSource, pattern, `Workflow publish policy seed must include ${pattern}.`);
@@ -45,6 +49,10 @@ for (const pattern of [
   "WORKFLOW_TRIAL_LIMIT_TOO_HIGH",
   "WORKFLOW_NODE_LIMIT_EXCEEDED",
   "WORKFLOW_MODEL_NODE_LIMIT_EXCEEDED",
+  "WORKFLOW_PUBLISH_DAILY_LIMIT_EXCEEDED",
+  "WORKFLOW_PUBLISH_TOTAL_LIMIT_EXCEEDED",
+  "policy.publishMaxPerDay",
+  "policy.publishMaxTotal",
   "workflowModelNodeCount",
   "commissionRate: policy.commissionRate",
   "publishLimitPolicyRef: policy.publishLimitPolicyRef"
@@ -58,7 +66,9 @@ for (const pattern of [
   "workflowPolicy={appConfig?.workflowPolicy",
   "priceMinPoints",
   "priceMaxPoints",
-  "trialLimitMaxPerUser"
+  "trialLimitMaxPerUser",
+  "publishMaxPerDay",
+  "publishMaxTotal"
 ]) {
   assertIncludes(dashboardSource, pattern, `Dashboard workflow publisher must consume policy field ${pattern}.`);
 }

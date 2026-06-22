@@ -39,6 +39,8 @@ export const initialConfigs = [
   ["workflow.maxConcurrentRunsPerUser", 5],
   ["workflow.runTimeoutMinutes", 60],
   ["workflow.nodeRetryMax", 1],
+  ["workflow.publishMaxPerDay", 0],
+  ["workflow.publishMaxTotal", 0],
   ["workflow.publishLimitPolicyRef", "default-workflow-publish-limit"],
   ["promptCase.visibility", "public"],
   ["agent.applyEnabled", false],

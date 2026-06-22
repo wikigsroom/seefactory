@@ -1881,6 +1881,32 @@ userRouter.post("/workflows/:id/publish-case", requireAuth, asyncHandler(async (
   }
   const policy = await getWorkflowPublishPolicy();
   const editorMode = workflow.editorMode || "graph";
+  if (policy.publishMaxTotal > 0) {
+    const totalPublished = await WorkflowVersionModel.countDocuments({
+      userId: req.auth!.objectId,
+      deletedAt: null
+    });
+    if (totalPublished >= policy.publishMaxTotal) {
+      throw new ApiError(429, "WORKFLOW_PUBLISH_TOTAL_LIMIT_EXCEEDED", `当前账号最多发布 ${policy.publishMaxTotal} 个 Workflow 案例。`, {
+        fieldErrors: { publishLimit: `最多发布 ${policy.publishMaxTotal} 个 Workflow 案例。` },
+        action: "contact_support"
+      });
+    }
+  }
+  if (policy.publishMaxPerDay > 0) {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const recentPublished = await WorkflowVersionModel.countDocuments({
+      userId: req.auth!.objectId,
+      createdAt: { $gte: since },
+      deletedAt: null
+    });
+    if (recentPublished >= policy.publishMaxPerDay) {
+      throw new ApiError(429, "WORKFLOW_PUBLISH_DAILY_LIMIT_EXCEEDED", `当前账号 24 小时内最多发布 ${policy.publishMaxPerDay} 个 Workflow 案例。`, {
+        fieldErrors: { publishLimit: `24 小时内最多发布 ${policy.publishMaxPerDay} 个 Workflow 案例。` },
+        action: "retry_later"
+      });
+    }
+  }
   const availability = await workflowAvailabilityResult(graph, {
     editorMode,
     policy
