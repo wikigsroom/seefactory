@@ -257,6 +257,16 @@ function workflowNodeComponentKey(node: any) {
   return String(node?.componentKey || node?.type || config.componentKey || "").trim();
 }
 
+function workflowNodeLabel(node: any, index: number) {
+  const config = workflowNodeConfig(node);
+  return String(node?.label || node?.name || config.label || config.name || workflowNodeId(node, index)).trim();
+}
+
+function workflowNodeModelKey(node: any) {
+  const config = workflowNodeConfig(node);
+  return String(node?.modelKey || config.modelKey || config.model || "").trim();
+}
+
 function validateWorkflowGraphStructure(graphInput: any) {
   const graph = normalizedWorkflowGraph(graphInput);
   const errors: string[] = [];
@@ -309,6 +319,47 @@ function validateWorkflowGraphStructure(graphInput: any) {
     estimatedPoints: estimateWorkflowPoints(graph),
     toolKeys: [...new Set(executableNodes.map((node: any) => workflowNodeToolKey(node)).filter(Boolean))],
     componentKeys: [...new Set(graph.nodes.map((node: any) => workflowNodeComponentKey(node)).filter(Boolean))]
+  };
+}
+
+function executableWorkflowNodes(graphInput: any): ExecutableWorkflowDraftNode[] {
+  const graph = normalizedWorkflowGraph(graphInput);
+  return graph.nodes
+    .map((node: any, index: number) => ({
+      node,
+      index,
+      nodeId: workflowNodeId(node, index),
+      label: workflowNodeLabel(node, index),
+      componentKey: workflowNodeComponentKey(node),
+      toolKey: workflowNodeToolKey(node),
+      modelKey: workflowNodeModelKey(node)
+    }))
+    .filter((item: ExecutableWorkflowDraftNode) => item.toolKey);
+}
+
+async function workflowAvailabilityResult(graphInput: any) {
+  const result = validateWorkflowGraphStructure(graphInput);
+  const activeToolKeys = result.toolKeys.length
+    ? await ToolModel.find({ toolKey: { $in: result.toolKeys }, enabled: true, deletedAt: null }).distinct("toolKey")
+    : [];
+  const missingToolKeys = result.toolKeys.filter((toolKey) => !activeToolKeys.includes(toolKey));
+  if (missingToolKeys.length) {
+    result.valid = false;
+    result.errors.push(`以下工具未启用或不存在：${missingToolKeys.join("、")}。`);
+  }
+
+  const activeComponentKeys = result.componentKeys.length
+    ? await ComponentDefinitionModel.find({ componentKey: { $in: result.componentKeys }, enabled: { $ne: false }, deletedAt: null }).distinct("componentKey")
+    : [];
+  const missingComponentKeys = result.componentKeys.filter((componentKey) => !activeComponentKeys.includes(componentKey));
+  if (missingComponentKeys.length) {
+    result.warnings.push(`以下组件定义未启用或不存在：${missingComponentKeys.join("、")}。`);
+  }
+
+  return {
+    ...result,
+    missingToolKeys,
+    missingComponentKeys
   };
 }
 
@@ -454,6 +505,16 @@ const workflowGraphSchema = z.object({
   nodes: z.array(z.any()).default([]),
   edges: z.array(z.any()).default([])
 }).passthrough();
+
+type ExecutableWorkflowDraftNode = {
+  node: any;
+  index: number;
+  nodeId: string;
+  label: string;
+  componentKey: string;
+  toolKey: string;
+  modelKey: string;
+};
 
 const workflowDraftSchema = z.object({
   title: z.string().trim().min(1),
@@ -1206,29 +1267,50 @@ userRouter.post("/workflows/:id/validate", requireAuth, asyncHandler(async (req,
   const body = z.object({
     graph: workflowGraphSchema.optional()
   }).parse(req.body || {});
-  const result = validateWorkflowGraphStructure(body.graph || workflow.graph);
+  ok(res, await workflowAvailabilityResult(body.graph || workflow.graph));
+}));
 
-  const activeToolKeys = result.toolKeys.length
-    ? await ToolModel.find({ toolKey: { $in: result.toolKeys }, enabled: true, deletedAt: null }).distinct("toolKey")
+userRouter.post("/workflows/:id/estimate", requireAuth, asyncHandler(async (req, res) => {
+  const workflow = assertFound(
+    await WorkflowModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, deletedAt: null }).lean(),
+    "Workflow 不存在"
+  ) as any;
+  const body = z.object({
+    graph: workflowGraphSchema.optional()
+  }).parse(req.body || {});
+  const graph = normalizedWorkflowGraph(body.graph || workflow.graph);
+  const validation = await workflowAvailabilityResult(graph);
+  const executableNodes = executableWorkflowNodes(graph);
+  const toolRows = executableNodes.length
+    ? await ToolModel.find({ toolKey: { $in: executableNodes.map((node: ExecutableWorkflowDraftNode) => node.toolKey) }, enabled: true, deletedAt: null }).lean()
     : [];
-  const missingToolKeys = result.toolKeys.filter((toolKey) => !activeToolKeys.includes(toolKey));
-  if (missingToolKeys.length) {
-    result.valid = false;
-    result.errors.push(`以下工具未启用或不存在：${missingToolKeys.join("、")}。`);
-  }
-
-  const activeComponentKeys = result.componentKeys.length
-    ? await ComponentDefinitionModel.find({ componentKey: { $in: result.componentKeys }, enabled: { $ne: false }, deletedAt: null }).distinct("componentKey")
-    : [];
-  const missingComponentKeys = result.componentKeys.filter((componentKey) => !activeComponentKeys.includes(componentKey));
-  if (missingComponentKeys.length) {
-    result.warnings.push(`以下组件定义未启用或不存在：${missingComponentKeys.join("、")}。`);
-  }
+  const toolMap = new Map(toolRows.map((tool: any) => [String(tool.toolKey), tool]));
+  const nodeEstimates = executableNodes.map((node: ExecutableWorkflowDraftNode) => {
+    const tool: any = toolMap.get(node.toolKey);
+    const config = workflowNodeConfig(node.node);
+    const fallbackCost = Number(config.costPoints ?? node.node?.costPoints ?? 0);
+    const toolCost = Number(tool?.cost ?? tool?.costPoints ?? fallbackCost);
+    const estimatedPoints = Number.isFinite(toolCost) ? Math.max(0, Math.ceil(toolCost)) : 0;
+    return {
+      nodeId: node.nodeId,
+      label: node.label,
+      componentKey: node.componentKey,
+      toolKey: node.toolKey,
+      toolName: tool?.name || "",
+      modelKey: node.modelKey,
+      outputType: tool?.category || "",
+      estimatedPoints,
+      available: Boolean(tool)
+    };
+  });
+  const estimatedPoints = nodeEstimates.reduce((sum: number, node: { estimatedPoints: number }) => sum + node.estimatedPoints, 0);
 
   ok(res, {
-    ...result,
-    missingToolKeys,
-    missingComponentKeys
+    ...validation,
+    estimatedPoints,
+    minPoints: estimatedPoints,
+    maxPoints: estimatedPoints,
+    nodeEstimates
   });
 }));
 
