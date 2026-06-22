@@ -190,6 +190,12 @@ function assertNoForbiddenRuntimeMarkers(label: string, text: string) {
   }
 }
 
+function assertNoBareProcessGlobal(label: string, text: string) {
+  const bareProcessPattern = /(^|[^\w$.])process(?:\.|\[|\s)/;
+  const match = text.match(bareProcessPattern);
+  assert.ok(!match, `${label} must not contain bare process global references that break browsers.`);
+}
+
 function assertNoPreviewLogin(label: string, text: string) {
   for (const marker of previewLoginMarkers) {
     assert.ok(!text.includes(marker), `${label} must not contain preview login marker ${marker}.`);
@@ -307,12 +313,14 @@ async function verifyStaticSites() {
 
   const app = await fetchSiteBundle("https://app.seefactory.xyz");
   assert.ok(app.combined.includes(apiBase), "App H5 bundle must embed production API base.");
+  assertNoBareProcessGlobal("App H5 bundle", app.combined);
   assertNoForbiddenRuntimeMarkers("App H5 bundle", app.combined);
 
   const tma = await fetchSiteBundle("https://tma.seefactory.xyz");
   assert.ok(tma.combined.includes(apiBase), "TMA bundle must embed production API base.");
   assert.ok(tma.combined.includes("seeFactoryTgLaunchParams"), "TMA bundle must preserve Telegram launch parameter bridge.");
   assert.ok(tma.combined.includes("#/pages/index/index?tgLaunch="), "TMA bundle must preserve launch redirect route.");
+  assertNoBareProcessGlobal("TMA bundle", tma.combined);
   assertNoForbiddenRuntimeMarkers("TMA bundle", tma.combined);
 
   const dashboard = await fetchSiteBundle("https://seefactory.xyz");
@@ -322,6 +330,7 @@ async function verifyStaticSites() {
   assert.ok(dashboard.combined.includes(".model-row.header{display:none}"), "Dashboard deployed CSS must hide model table header on mobile.");
   assert.ok(!dashboard.combined.includes("min-width:620px"), "Dashboard deployed CSS must not regress to fixed-width mobile model rows.");
   assertNoPreviewLogin("Dashboard bundle", dashboard.combined);
+  assertNoBareProcessGlobal("Dashboard bundle", dashboard.combined);
   assertNoForbiddenRuntimeMarkers("Dashboard bundle", dashboard.combined);
 
   return {
@@ -344,6 +353,7 @@ console.log(JSON.stringify({
     "public AppConfig exposes seeFactory brand",
     "public tools, models, workflow cases and gallery works are non-empty",
     "Admin/App/TMA/Dashboard static sites return production assets",
+    "browser static bundles exclude bare process global references",
     "static bundles exclude local/origin API markers",
     "TMA production bundle keeps Telegram launch bridge",
     "Dashboard production bundle excludes preview login bypass",
