@@ -47,7 +47,7 @@ import {
   toWorkflowRunNodePayload,
   toWorkflowRunPayload
 } from "../services/workflow.service.js";
-import { settleExpiredWorkflowCreatorIncomes } from "../services/workflow-income.service.js";
+import { getWorkflowCreatorIncomeSummary, settleExpiredWorkflowCreatorIncomes } from "../services/workflow-income.service.js";
 import { getWorkflowPublishPolicy, type WorkflowPublishPolicy } from "../services/workflow-policy.service.js";
 import { adjustCredits } from "../services/credit.service.js";
 import { allowedProvidersForRuntime, applyPlatformPaymentCallback, createCryptoOrder, createPaymentOrder, createPlatformPaymentOrder, createTelegramStarsOrder, handleTelegramStarsUpdate, syncCryptoPaymentStatus } from "../services/payment.service.js";
@@ -2419,6 +2419,11 @@ userRouter.get("/workflow-purchases", requireAuth, asyncHandler(async (req, res)
     caseMap.get(String(purchase.caseContentId)),
     { versionChecked: true }
   )), page, pageSize, total);
+}));
+
+userRouter.get("/workflow-creator-income/summary", requireAuth, asyncHandler(async (req, res) => {
+  await settleExpiredWorkflowCreatorIncomes({ creatorUserId: req.auth!.objectId, limit: 100 });
+  ok(res, await getWorkflowCreatorIncomeSummary(req.auth!.objectId));
 }));
 
 userRouter.get("/workflow-creator-income", requireAuth, asyncHandler(async (req, res) => {

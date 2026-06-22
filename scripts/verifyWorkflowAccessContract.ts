@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const backendRoot = resolve(scriptDir, "..");
 const routesSource = readFileSync(resolve(backendRoot, "src/routes/user.routes.ts"), "utf8");
+const workflowIncomeServiceSource = readFileSync(resolve(backendRoot, "src/services/workflow-income.service.ts"), "utf8");
 
 function assertIncludes(pattern: string, message: string) {
   if (!routesSource.includes(pattern)) {
@@ -69,6 +70,7 @@ const purchasePayloadSource = sliceBetween("function toWorkflowPurchasePayload",
 const workflowCaseDetailRoute = sliceBetween("userRouter.get(\"/workflow-cases/:id\"", "userRouter.get(\"/workflow-cases/:id/purchase-status\"");
 const workflowPurchaseStatusRoute = sliceBetween("userRouter.get(\"/workflow-cases/:id/purchase-status\"", "userRouter.get(\"/workflows\"");
 const workflowPurchasesRoute = sliceBetween("userRouter.get(\"/workflow-purchases\"", "userRouter.get(\"/workflow-creator-income\"");
+const workflowCreatorIncomeSummaryRoute = sliceBetween("userRouter.get(\"/workflow-creator-income/summary\"", "userRouter.get(\"/workflow-creator-income\"");
 const workflowCaseCloneRoute = sliceBetween("userRouter.post(\"/workflow-cases/:id/clone\"", "userRouter.get(\"/workflow-cases/:id/export\"");
 const workflowCaseExportRoute = sliceBetween("userRouter.get(\"/workflow-cases/:id/export\"", "userRouter.post(\"/workflow-cases/:id/delete\"");
 const workflowPublishRoute = sliceBetween("userRouter.post(\"/workflows/:id/publish-case\"", "userRouter.get(\"/workflows/:id/export\"");
@@ -95,10 +97,44 @@ for (const [label, source] of [
   ["CaseContent payload", casePayloadSource],
   ["WorkflowPurchase payload", purchasePayloadSource],
   ["workflow purchase status route", workflowPurchaseStatusRoute],
-  ["workflow purchases route", workflowPurchasesRoute]
+  ["workflow purchases route", workflowPurchasesRoute],
+  ["workflow creator income summary route", workflowCreatorIncomeSummaryRoute]
 ] as const) {
   for (const forbidden of ["apiKey", "configEncrypted", "providerConfig", "internalCost", "upstreamRequestTemplate"]) {
     assertNotIncludes(source, forbidden, `${label} must not expose sensitive provider field ${forbidden}.`);
+  }
+}
+
+for (const pattern of [
+  "getWorkflowCreatorIncomeSummary(req.auth!.objectId)",
+  "settleExpiredWorkflowCreatorIncomes({ creatorUserId: req.auth!.objectId, limit: 100 })"
+]) {
+  if (!workflowCreatorIncomeSummaryRoute.includes(pattern)) {
+    throw new Error(`Workflow creator income summary route must include ${pattern}.`);
+  }
+}
+
+for (const forbidden of ["run.input", "run.params", "node.output", "uploadedAsset", "inputAsset"]) {
+  assertNotIncludes(workflowCreatorIncomeSummaryRoute, forbidden, `Workflow creator summary route must not expose ${forbidden}.`);
+}
+
+for (const pattern of [
+  "export async function getWorkflowCreatorIncomeSummary",
+  "WorkflowPurchaseModel.distinct(\"buyerUserId\"",
+  "WorkflowRunModel.distinct(\"userId\"",
+  "templateCreatorUserId: creatorUserId",
+  "uniqueBuyerCount",
+  "uniqueRunnerCount",
+  "totalPurchaseCount",
+  "totalRunCount",
+  "privacy",
+  "runnerInput",
+  "uploadedAssets",
+  "nodeOutputs",
+  "privateWorks"
+]) {
+  if (!workflowIncomeServiceSource.includes(pattern)) {
+    throw new Error(`Workflow creator summary service must include ${pattern}.`);
   }
 }
 
