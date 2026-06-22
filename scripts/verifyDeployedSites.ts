@@ -4,6 +4,7 @@ const apiBase = "https://api.seefactory.xyz/api/v1";
 const defaultAttempts = 2;
 const defaultFetchTimeoutMs = 12000;
 const assetFetchTimeoutMs = 8000;
+const largeSiteAssetFetchTimeoutMs = 25000;
 const apiTaskTimeoutMs = 60000;
 const staticSiteTaskTimeoutMs = 150000;
 const defaultSiteAssetBudgetMs = 60000;
@@ -126,16 +127,23 @@ function assetUrlsFromText(text: string, origin: string) {
   return [...urls];
 }
 
-function siteAssetBudgetFor(origin: string) {
+function isLargeStaticSite(origin: string) {
   return origin.includes("app.seefactory.xyz") || origin.includes("tma.seefactory.xyz")
-    ? largeSiteAssetBudgetMs
-    : defaultSiteAssetBudgetMs;
+}
+
+function siteAssetBudgetFor(origin: string) {
+  return isLargeStaticSite(origin) ? largeSiteAssetBudgetMs : defaultSiteAssetBudgetMs;
+}
+
+function siteAssetFetchTimeoutFor(origin: string) {
+  return isLargeStaticSite(origin) ? largeSiteAssetFetchTimeoutMs : assetFetchTimeoutMs;
 }
 
 async function fetchSiteBundle(origin: string): Promise<SiteBundle> {
   const startedAt = Date.now();
   const siteAssetBudgetMs = siteAssetBudgetFor(origin);
-  const { text: html } = await fetchText(`${origin}/`, { timeoutMs: assetFetchTimeoutMs });
+  const siteAssetTimeoutMs = siteAssetFetchTimeoutFor(origin);
+  const { text: html } = await fetchText(`${origin}/`, { timeoutMs: siteAssetTimeoutMs });
   const pending = assetUrls(html, origin);
   const visited = new Set<string>();
   const fetchedAssets: SiteBundle["assets"] = [];
@@ -146,7 +154,7 @@ async function fetchSiteBundle(origin: string): Promise<SiteBundle> {
     visited.add(url);
     let text: string;
     try {
-      ({ text } = await fetchText(url, { attempts: 2, timeoutMs: assetFetchTimeoutMs }));
+      ({ text } = await fetchText(url, { attempts: 2, timeoutMs: siteAssetTimeoutMs }));
     } catch (error) {
       throw new Error(`Failed while fetching ${origin} asset ${url}: ${errorMessage(error)}`);
     }

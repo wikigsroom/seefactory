@@ -129,9 +129,13 @@ for (const pattern of [
   "deployed-site smoke uses bounded request, asset and task timeouts",
   "withTaskTimeout",
   "assetFetchTimeoutMs",
+  "largeSiteAssetFetchTimeoutMs",
   "largeSiteAssetBudgetMs",
+  "isLargeStaticSite",
   "siteAssetBudgetFor",
+  "siteAssetFetchTimeoutFor",
   "siteAssetBudgetMs",
+  "siteAssetTimeoutMs",
   "Failed while fetching"
 ]) {
   assertIncludes(deployedSitesVerifierSource, pattern, `Deployed-site smoke verifier must keep checking ${pattern}.`);
