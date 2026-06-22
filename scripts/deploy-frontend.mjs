@@ -30,6 +30,13 @@ const targets = {
       "localhost:10087",
       "43.165.167.179:31087"
     ],
+    forbiddenDistMarkers: [
+      "telegram-web-app.js",
+      "telegram.org/js",
+      "seeFactoryTgLaunchParams",
+      "__SEEFACTORY_TG_LAUNCH_PARAMS__",
+      "#/pages/index/index?tgLaunch="
+    ],
     requiredRemoteMarkers: []
   },
   tma: {
@@ -99,6 +106,22 @@ function verifyDist(target, distDir) {
   }
   for (const marker of target.forbiddenIndexMarkers) {
     assert.ok(!index.includes(marker), `${target.domain} dist/index.html must not include ${marker}.`);
+  }
+  const textFiles = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (/\.(?:html|js|css|json)$/i.test(entry.name)) {
+        textFiles.push(fullPath);
+      }
+    }
+  };
+  walk(distDir);
+  const joined = textFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
+  for (const marker of target.forbiddenDistMarkers || []) {
+    assert.ok(!joined.includes(marker), `${target.domain} production dist must not include ${marker}.`);
   }
 }
 

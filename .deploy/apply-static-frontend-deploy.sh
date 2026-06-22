@@ -39,8 +39,8 @@ if grep -R -E "127\\.0\\.0\\.1|localhost|43\\.165\\.167\\.179|10087/api/v1|31087
 fi
 
 if [ "$DOMAIN" = "app.seefactory.xyz" ]; then
-  if grep -R "seeFactoryTgLaunchParams\\|__SEEFACTORY_TG_LAUNCH_PARAMS__\\|tgLaunch=" "$SITE/index.html" >/dev/null; then
-    echo "TMA launch marker found in app H5 index." >&2
+  if grep -R -E "telegram-web-app\\.js|telegram\\.org/js|seeFactoryTgLaunchParams|__SEEFACTORY_TG_LAUNCH_PARAMS__|tgLaunch=" "$SITE" >/dev/null; then
+    echo "Telegram Mini App runtime marker found in app H5 deployment." >&2
     exit 1
   fi
 fi
