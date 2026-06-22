@@ -11,7 +11,7 @@ import paramiko
 
 
 def load_host(config_path: Path, host_alias: str) -> dict:
-    data = json.loads(config_path.read_text(encoding="utf-8"))
+    data = json.loads(config_path.read_text(encoding="utf-8-sig"))
     hosts = data.get("hosts") or {}
     if host_alias not in hosts:
         raise SystemExit(f"Host alias not found in local config: {host_alias}")
