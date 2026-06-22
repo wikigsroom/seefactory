@@ -25,6 +25,8 @@ const previewLoginMarkers = [
 const telegramMiniAppMarkers = [
   "telegram-web-app.js",
   "telegram.org/js",
+  "telegram-web",
+  "-app.js?62",
   "seeFactoryTgLaunchParams",
   "__SEEFACTORY_TG_LAUNCH_PARAMS__",
   "#/pages/index/index?tgLaunch="
