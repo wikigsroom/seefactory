@@ -49,6 +49,7 @@ import {
 } from "../services/workflow.service.js";
 import { getWorkflowCreatorIncomeSummary, settleExpiredWorkflowCreatorIncomes } from "../services/workflow-income.service.js";
 import { getWorkflowPublishPolicy, type WorkflowPublishPolicy } from "../services/workflow-policy.service.js";
+import { syncPromptCaseContent, syncWorkCaseContent } from "../services/case-content.service.js";
 import { adjustCredits } from "../services/credit.service.js";
 import { allowedProvidersForRuntime, applyPlatformPaymentCallback, createCryptoOrder, createPaymentOrder, createPlatformPaymentOrder, createTelegramStarsOrder, handleTelegramStarsUpdate, syncCryptoPaymentStatus } from "../services/payment.service.js";
 import {
@@ -753,6 +754,8 @@ function toCaseContentPayload(caseContent: any, options: { includeGraph?: boolea
     disabledReason: access.disabledReason,
     hasReplacementModel: access.hasReplacementModel,
     replacementAvailable: access.replacementAvailable,
+    prompt: caseContent.prompt || "",
+    params: caseContent.params || {},
     costPoints: caseContent.costPoints ?? 0,
     featured: Boolean(caseContent.featured),
     sort: caseContent.sort ?? 0,
@@ -1590,7 +1593,12 @@ userRouter.get("/prompt-cases/:id", asyncHandler(async (req, res) => {
 }));
 
 userRouter.post("/prompt-cases/:id/copy", optionalAuth, asyncHandler(async (req, res) => {
-  await PromptCaseModel.updateOne({ _id: req.params.id, public: true, deletedAt: null }, { $inc: { useCount: 1 } });
+  const promptCase = await PromptCaseModel.findOneAndUpdate(
+    { _id: req.params.id, public: true, deletedAt: null },
+    { $inc: { useCount: 1 } },
+    { new: true }
+  );
+  if (promptCase) await syncPromptCaseContent(promptCase);
   ok(res, { copied: true });
 }));
 
@@ -1599,7 +1607,8 @@ userRouter.post("/prompt-cases/:id/use", requireAuth, asyncHandler(async (req, r
     await PromptCaseModel.findOne({ _id: req.params.id, public: true, deletedAt: null }).lean(),
     "案例不存在或已下架"
   ) as any;
-  await PromptCaseModel.updateOne({ _id: promptCase._id }, { $inc: { useCount: 1 } });
+  const updatedPromptCase = await PromptCaseModel.findByIdAndUpdate(promptCase._id, { $inc: { useCount: 1 } }, { new: true });
+  if (updatedPromptCase) await syncPromptCaseContent(updatedPromptCase);
   ok(res, { toolKey: promptCase.toolKey, prompt: promptCase.prompt, params: promptCase.params });
 }));
 
@@ -1615,7 +1624,7 @@ userRouter.get("/case-contents", optionalAuth, asyncHandler(async (req, res) => 
   if (req.query.category) query.category = req.query.category;
   if (req.query.keyword) {
     const keyword = regexKeyword(String(req.query.keyword));
-    query.$or = [{ title: keyword }, { summary: keyword }, { tags: keyword }];
+    query.$or = [{ title: keyword }, { summary: keyword }, { tags: keyword }, { prompt: keyword }];
   }
   const [rows, total] = await Promise.all([
     CaseContentModel.find(query).sort({ featured: -1, sort: -1, runCount: -1, purchaseCount: -1, createdAt: -1 }).skip(skip).limit(pageSize).lean(),
@@ -2786,6 +2795,7 @@ userRouter.post("/works/:id/publish-gallery", requireAuth, asyncHandler(async (r
   work.galleryTitle = work.galleryTitle || work.title;
   work.gallerySummary = work.gallerySummary || work.prompt.slice(0, 120);
   await work.save();
+  await syncWorkCaseContent(work);
   ok(res, toPublicWorkPayload(work));
 }));
 
@@ -2794,6 +2804,7 @@ userRouter.post("/works/:id/unpublish-gallery", requireAuth, asyncHandler(async 
   work.galleryVisible = false;
   work.galleryStatus = "private";
   await work.save();
+  await syncWorkCaseContent(work);
   ok(res, toPublicWorkPayload(work));
 }));
 

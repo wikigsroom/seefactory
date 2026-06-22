@@ -508,6 +508,7 @@ const caseContentSchema = withBase(
     cloneCount: { type: Number, default: 0 },
     favoriteCount: { type: Number, default: 0 }
   }).index({ caseType: 1, visibility: 1, public: 1, featured: -1, sort: -1, createdAt: -1 })
+    .index({ caseType: 1, sourceId: 1 }, { unique: true, sparse: true })
     .index({ title: "text", tags: "text", summary: "text", prompt: "text" })
 );
 

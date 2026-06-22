@@ -51,6 +51,11 @@ import {
 import { loginAdmin, refreshAuthSession, revokeAuthSession } from "../services/auth.service.js";
 import { settleDueAgentCommissions } from "../services/agent.service.js";
 import { importSeed, previewSeed } from "../services/seed.service.js";
+import {
+  syncCaseContentSourceState,
+  syncPromptCaseContent,
+  syncWorkCaseContent
+} from "../services/case-content.service.js";
 import { writeAudit } from "../services/audit.service.js";
 import { adjustCredits } from "../services/credit.service.js";
 import { retryGenerationTask, rollbackTask } from "../services/generation.service.js";
@@ -1681,8 +1686,8 @@ async function updateWorkflowCaseGovernance(req: any, action: "feature" | "unfea
   assertObjectId(req.params.id, "统一案例 ID 不合法");
   const body = workflowCaseGovernanceBodySchema.parse(req.body || {});
   const caseContent = assertFound(
-    await CaseContentModel.findOne({ _id: req.params.id, caseType: "workflow", deletedAt: null }),
-    "Workflow 案例不存在"
+    await CaseContentModel.findOne({ _id: req.params.id, deletedAt: null }),
+    "统一案例不存在"
   ) as any;
   const before = caseContent.toObject();
   if (action === "feature") {
@@ -1702,7 +1707,7 @@ async function updateWorkflowCaseGovernance(req: any, action: "feature" | "unfea
     caseContent.visibility = "disabled";
     caseContent.listingStatus = "disabled";
     caseContent.public = false;
-    caseContent.disabledReason = body.disabledReason || caseContent.disabledReason || "管理员禁用该 Workflow 案例";
+    caseContent.disabledReason = body.disabledReason || caseContent.disabledReason || "管理员禁用该统一案例";
   }
   await caseContent.save();
 
@@ -1719,6 +1724,7 @@ async function updateWorkflowCaseGovernance(req: any, action: "feature" | "unfea
       }
     );
   }
+  await syncCaseContentSourceState(caseContent);
 
   await writeAudit(req, `workflow_case_${action}`, "case-contents", req.params.id, sanitizeAdminResource("case-contents", caseContent), before);
   return caseContent;
@@ -1993,24 +1999,28 @@ adminRouter.post("/generation-tasks/:id/cancel", requireAdmin, asyncHandler(asyn
 
 adminRouter.post("/gallery-works/:id/feature", requireAdmin, asyncHandler(async (req, res) => {
   const work = assertFound(await WorkModel.findByIdAndUpdate(req.params.id, { galleryFeatured: true }, { new: true }), "作品不存在");
+  await syncWorkCaseContent(work);
   await writeAudit(req, "feature", "gallery-works", req.params.id, work);
   ok(res, work);
 }));
 
 adminRouter.post("/gallery-works/:id/unfeature", requireAdmin, asyncHandler(async (req, res) => {
   const work = assertFound(await WorkModel.findByIdAndUpdate(req.params.id, { galleryFeatured: false }, { new: true }), "作品不存在");
+  await syncWorkCaseContent(work);
   await writeAudit(req, "unfeature", "gallery-works", req.params.id, work);
   ok(res, work);
 }));
 
 adminRouter.post("/gallery-works/:id/hide", requireAdmin, asyncHandler(async (req, res) => {
   const work = assertFound(await WorkModel.findByIdAndUpdate(req.params.id, { galleryStatus: "hidden", galleryVisible: false }, { new: true }), "作品不存在");
+  await syncWorkCaseContent(work);
   await writeAudit(req, "hide", "gallery-works", req.params.id, work);
   ok(res, work);
 }));
 
 adminRouter.post("/gallery-works/:id/restore", requireAdmin, asyncHandler(async (req, res) => {
   const work = assertFound(await WorkModel.findByIdAndUpdate(req.params.id, { galleryStatus: "published", galleryVisible: true }, { new: true }), "作品不存在");
+  await syncWorkCaseContent(work);
   await writeAudit(req, "restore", "gallery-works", req.params.id, work);
   ok(res, work);
 }));
@@ -3226,6 +3236,12 @@ adminRouter.post("/:resource", requireAdmin, asyncHandler(async (req, res) => {
   if (resource === "crypto-acquiring-settings") {
     await reconcileAfterCryptoAcquiringChange(doc);
   }
+  if (resource === "prompt-cases") {
+    await syncPromptCaseContent(doc);
+  }
+  if (resource === "case-contents") {
+    await syncCaseContentSourceState(doc);
+  }
   await writeAudit(req, "create", resource, doc._id.toString(), doc);
   created(res, sanitizeAdminResource(resource, doc));
 }));
@@ -3277,6 +3293,18 @@ adminRouter.post("/:resource/batch-delete", requireAdmin, asyncHandler(async (re
     { _id: { $in: ids }, deletedAt: null },
     { $set: softDeleteUpdateForResource(resource, req.auth!.objectId) }
   );
+  if (resource === "prompt-cases") {
+    const docs = await PromptCaseModel.find({ _id: { $in: ids } });
+    for (const doc of docs) {
+      await syncPromptCaseContent(doc);
+    }
+  }
+  if (resource === "case-contents") {
+    const docs = await CaseContentModel.find({ _id: { $in: ids } });
+    for (const doc of docs) {
+      await syncCaseContentSourceState(doc);
+    }
+  }
   const payload = {
     ids,
     matchedCount: result.matchedCount,
@@ -3315,6 +3343,18 @@ adminRouter.post("/:resource/batch-restore", requireAdmin, asyncHandler(async (r
   );
   if (resource === "crypto-acquiring-settings") {
     await reconcileSingleActiveCryptoAcquiringSetting(ids[0]);
+  }
+  if (resource === "prompt-cases") {
+    const docs = await PromptCaseModel.find({ _id: { $in: ids } });
+    for (const doc of docs) {
+      await syncPromptCaseContent(doc);
+    }
+  }
+  if (resource === "case-contents") {
+    const docs = await CaseContentModel.find({ _id: { $in: ids } });
+    for (const doc of docs) {
+      await syncCaseContentSourceState(doc);
+    }
   }
   const payload = {
     ids,
@@ -3363,6 +3403,12 @@ adminRouter.patch("/:resource/:id", requireAdmin, asyncHandler(async (req, res) 
   if (resource === "crypto-acquiring-settings") {
     await reconcileAfterCryptoAcquiringChange(doc);
   }
+  if (resource === "prompt-cases") {
+    await syncPromptCaseContent(doc);
+  }
+  if (resource === "case-contents") {
+    await syncCaseContentSourceState(doc);
+  }
   await writeAudit(req, "update", resource, req.params.id, doc, before);
   ok(res, sanitizeAdminResource(resource, doc));
 }));
@@ -3383,6 +3429,12 @@ adminRouter.delete("/:resource/:id", requireAdmin, asyncHandler(async (req, res)
     await model.findByIdAndUpdate(req.params.id, softDeleteUpdateForResource(resource, req.auth!.objectId), { new: true }),
     "数据不存在"
   );
+  if (resource === "prompt-cases") {
+    await syncPromptCaseContent(doc);
+  }
+  if (resource === "case-contents") {
+    await syncCaseContentSourceState(doc);
+  }
   await writeAudit(req, "delete", resource, req.params.id, doc);
   ok(res, sanitizeAdminResource(resource, doc));
 }));
@@ -3393,6 +3445,12 @@ adminRouter.post("/:resource/:id/restore", requireAdmin, asyncHandler(async (req
   const doc = assertFound(await model.findByIdAndUpdate(req.params.id, restoreUpdateForResource(resource), { new: true }), "数据不存在");
   if (resource === "crypto-acquiring-settings") {
     await reconcileAfterCryptoAcquiringChange(doc);
+  }
+  if (resource === "prompt-cases") {
+    await syncPromptCaseContent(doc);
+  }
+  if (resource === "case-contents") {
+    await syncCaseContentSourceState(doc);
   }
   await writeAudit(req, "restore", resource, req.params.id, doc);
   ok(res, sanitizeAdminResource(resource, doc));

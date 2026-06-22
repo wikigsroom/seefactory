@@ -14,6 +14,7 @@ import {
   WorkflowModel,
   WorkflowVersionModel
 } from "../models/index.js";
+import { syncPromptCaseContent } from "./case-content.service.js";
 
 export const initialConfigs = [
   ["brand.name", "seeFactory"],
@@ -812,6 +813,8 @@ export async function previewSeed() {
     rechargeSettingMatches,
     cryptoRoutes,
     cryptoRouteMatches,
+    promptCaseContents,
+    promptCaseContentMatches,
     workflowCases,
     workflowCaseMatches,
     agreements,
@@ -835,6 +838,8 @@ export async function previewSeed() {
     RechargeSettingModel.countDocuments({ key: { $in: rechargeSettingKeys } }),
     CryptoAcquiringSettingModel.countDocuments(),
     CryptoAcquiringSettingModel.countDocuments({ key: { $in: cryptoRouteKeys } }),
+    CaseContentModel.countDocuments({ caseType: "prompt" }),
+    CaseContentModel.countDocuments({ caseType: "prompt", title: { $in: caseTitles } }),
     CaseContentModel.countDocuments({ caseType: "workflow" }),
     CaseContentModel.countDocuments({ caseType: "workflow", title: { $in: workflowCaseTitles } }),
     AgreementModel.countDocuments(),
@@ -850,6 +855,7 @@ export async function previewSeed() {
     creditRules: seedDiff(creditRules, initialCreditRules.length, creditRuleMatches),
     rechargeSettings: seedDiff(rechargeSettings, initialRechargeSettings.length, rechargeSettingMatches),
     cryptoRoutes: seedDiff(cryptoRoutes, initialCryptoAcquiringSettings.length, cryptoRouteMatches),
+    promptCaseContents: seedDiff(promptCaseContents, initialPromptCases.length, promptCaseContentMatches),
     workflowCases: seedDiff(workflowCases, initialWorkflowCaseSeeds.length, workflowCaseMatches),
     agreements: seedDiff(agreements, agreementSeeds.length, agreementMatches)
   };
@@ -866,7 +872,12 @@ export async function importSeed(contentMarkdown = "# seeFactory 协议文本\n\
     await ToolModel.updateOne({ toolKey: tool.toolKey }, { $setOnInsert: tool }, { upsert: true });
   }
   for (const promptCase of initialPromptCases) {
-    await PromptCaseModel.updateOne({ title: promptCase.title }, { $setOnInsert: promptCase }, { upsert: true });
+    const savedPromptCase = await PromptCaseModel.findOneAndUpdate(
+      { title: promptCase.title },
+      { $setOnInsert: promptCase },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    await syncPromptCaseContent(savedPromptCase);
   }
   for (const provider of initialPaymentProviders) {
     await PaymentProviderConfigModel.updateOne({ key: provider.key }, { $setOnInsert: provider }, { upsert: true });
