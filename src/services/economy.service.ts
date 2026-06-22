@@ -5,7 +5,7 @@ export const ECONOMY_RATE_VERSION = "20260622-fixed-v1";
 export const ECONOMY_ROUNDING_MODE = "floor";
 
 export const ECONOMY_POINT_RATES = {
-  CNY: 1,
+  CNY: 7,
   USD: 7,
   USDT: 7,
   USDC: 7,
@@ -48,7 +48,7 @@ export function telegramStarsForPoints(points: number) {
 }
 
 export function cnyCentsForPoints(points: number) {
-  return Math.ceil(Number(points || 0) * 100);
+  return Math.ceil(decimal(points).div(ECONOMY_POINT_RATES.CNY).mul(100).toNumber());
 }
 
 export function usdAmountForPoints(points: number) {
