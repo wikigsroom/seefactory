@@ -123,6 +123,8 @@ type WorkflowPolicyConfigKey =
   | "workflow.maxConcurrentRunsPerUser"
   | "workflow.runTimeoutMinutes"
   | "workflow.nodeRetryMax"
+  | "workflow.publishMaxPerDay"
+  | "workflow.publishMaxTotal"
   | "workflow.publishLimitPolicyRef";
 
 type WorkflowPolicyField = {
@@ -517,6 +519,26 @@ const WORKFLOW_POLICY_FIELDS: WorkflowPolicyField[] = [
     step: 1
   },
   {
+    key: "workflow.publishMaxPerDay",
+    label: "每日发布上限",
+    placeholder: "0",
+    help: "单个用户 24 小时内最多发布的 workflow 案例数量，0 表示不限制。",
+    group: "运行控制",
+    inputType: "number",
+    min: 0,
+    step: 1
+  },
+  {
+    key: "workflow.publishMaxTotal",
+    label: "总发布上限",
+    placeholder: "0",
+    help: "单个用户累计最多发布的 workflow 案例数量，0 表示不限制。",
+    group: "运行控制",
+    inputType: "number",
+    min: 0,
+    step: 1
+  },
+  {
     key: "workflow.publishLimitPolicyRef",
     label: "发布频率策略 Key",
     placeholder: "default-workflow-publish-limit",
@@ -541,6 +563,8 @@ const EMPTY_WORKFLOW_POLICY_DRAFT: WorkflowPolicyDraft = {
   "workflow.maxConcurrentRunsPerUser": "5",
   "workflow.runTimeoutMinutes": "60",
   "workflow.nodeRetryMax": "1",
+  "workflow.publishMaxPerDay": "0",
+  "workflow.publishMaxTotal": "0",
   "workflow.publishLimitPolicyRef": "default-workflow-publish-limit"
 };
 
@@ -1436,6 +1460,10 @@ export function AppConfigPage() {
               <WorkflowPolicyPreviewItem
                 label="运行控制"
                 value={`${workflowPolicyPreview["workflow.maxConcurrentRunsPerUser"]} 并发 · ${workflowPolicyPreview["workflow.runTimeoutMinutes"]} 分钟 · 重试 ${workflowPolicyPreview["workflow.nodeRetryMax"]} 次`}
+              />
+              <WorkflowPolicyPreviewItem
+                label="发布数量限制"
+                value={`每日 ${workflowPolicyPreview["workflow.publishMaxPerDay"] || 0} · 总计 ${workflowPolicyPreview["workflow.publishMaxTotal"] || 0}，0 表示不限制`}
               />
               <WorkflowPolicyPreviewItem label="发布频率策略" value={String(workflowPolicyPreview["workflow.publishLimitPolicyRef"])} />
             </div>
