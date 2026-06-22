@@ -166,6 +166,10 @@ const modalityOptions: FieldOption[] = [
 ];
 
 const componentCategoryOptions: FieldOption[] = [
+  { label: "图像", value: "image" },
+  { label: "视频", value: "video" },
+  { label: "音频", value: "audio" },
+  { label: "通用", value: "utility" },
   { label: "输入", value: "input" },
   { label: "输出", value: "output" },
   { label: "控制", value: "control" },
@@ -425,9 +429,18 @@ const resourceFields: Record<string, FieldConfig[]> = {
   components: [
     { key: "componentKey", label: "组件 Key" },
     { key: "label", label: "名称" },
+    { key: "displayName", label: "展示名称" },
     { key: "category", label: "分类", type: "select", options: componentCategoryOptions },
     { key: "description", label: "说明", type: "textarea" },
     { key: "modelKey", label: "绑定模型", type: "select", source: "models" },
+    { key: "enabled", label: "启用", type: "boolean" },
+    { key: "supportedPlatforms", label: "支持运行端", type: "multi-select", options: clientRuntimeOptions },
+    { key: "allowedInLinear", label: "允许小程序线性链", type: "boolean" },
+    { key: "allowedPublishModes", label: "允许发布模式", type: "multi-select", options: workflowLicenseOptions },
+    { key: "ratioResolutionMap", label: "比例分辨率映射 JSON", type: "json", placeholder: "{\"1:1\":[\"512x512\",\"1024x1024\"]}" },
+    { key: "videoQualityOptions", label: "视频精度选项", type: "array", placeholder: "480P,720P,1080P" },
+    { key: "timeoutSeconds", label: "超时时间（秒）", type: "number" },
+    { key: "retryPolicy", label: "重试策略 JSON", type: "json", placeholder: "{\"maxRetries\":1}" },
     { key: "inputSchema", label: "输入 Schema", type: "json" },
     { key: "outputSchema", label: "输出 Schema", type: "json" },
     { key: "uiSchema", label: "UI Schema", type: "json" }
