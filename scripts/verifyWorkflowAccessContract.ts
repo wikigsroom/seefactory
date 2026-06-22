@@ -38,6 +38,10 @@ for (const pattern of [
   "disabledReason: access.disabledReason",
   "replacementAvailable: access.replacementAvailable",
   "trialRemaining: Math.max(0",
+  "public: caseContent.public !== false",
+  "deletedByAuthorAt: caseContent.deletedByAuthorAt",
+  "userRouter.get(\"/workflow-cases/mine\"",
+  "creatorUserId: req.auth!.objectId",
   "userRouter.get(\"/workflow-purchases\"",
   "userRouter.get(\"/workflow-cases/:id/purchase-status\"",
   "{ versionChecked: true }"

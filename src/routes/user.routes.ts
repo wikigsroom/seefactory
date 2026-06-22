@@ -663,6 +663,9 @@ function toCaseContentPayload(caseContent: any, options: { includeGraph?: boolea
     purchased: access.purchased,
     graph: canExposeGraph && version ? normalizedWorkflowGraph(version.graph) : undefined,
     runForm: version?.runForm || {},
+    public: caseContent.public !== false,
+    listingStatus: caseContent.listingStatus || access.visibility,
+    deletedByAuthorAt: caseContent.deletedByAuthorAt,
     createdAt: caseContent.createdAt,
     updatedAt: caseContent.updatedAt
   };
@@ -1567,6 +1570,34 @@ userRouter.get("/workflow-cases", optionalAuth, asyncHandler(async (req, res) =>
   }
   const [rows, total] = await Promise.all([
     CaseContentModel.find(query).sort({ featured: -1, sort: -1, runCount: -1, purchaseCount: -1, createdAt: -1 }).skip(skip).limit(pageSize).lean(),
+    CaseContentModel.countDocuments(query)
+  ]);
+  const workflowVersionIds = rows.map((row: any) => row.workflowVersionId).filter(Boolean);
+  const versions = workflowVersionIds.length
+    ? await WorkflowVersionModel.find({ _id: { $in: workflowVersionIds } }).lean()
+    : [];
+  const versionMap = new Map(versions.map((version: any) => [String(version._id), version]));
+  paged(res, rows.map((row: any) => toCaseContentPayload(
+    row,
+    { version: versionMap.get(String(row.workflowVersionId)) || null }
+  )), page, pageSize, total);
+}));
+
+userRouter.get("/workflow-cases/mine", requireAuth, asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  const query: Record<string, unknown> = {
+    caseType: "workflow",
+    creatorUserId: req.auth!.objectId,
+    deletedAt: null
+  };
+  if (req.query.licenseMode) query.licenseMode = req.query.licenseMode;
+  if (req.query.visibility) query.visibility = req.query.visibility;
+  if (req.query.keyword) {
+    const keyword = regexKeyword(String(req.query.keyword));
+    query.$or = [{ title: keyword }, { summary: keyword }, { tags: keyword }];
+  }
+  const [rows, total] = await Promise.all([
+    CaseContentModel.find(query).sort({ createdAt: -1 }).skip(skip).limit(pageSize).lean(),
     CaseContentModel.countDocuments(query)
   ]);
   const workflowVersionIds = rows.map((row: any) => row.workflowVersionId).filter(Boolean);
