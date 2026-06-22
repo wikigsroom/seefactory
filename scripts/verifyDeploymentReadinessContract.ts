@@ -125,7 +125,12 @@ for (const pattern of [
   "public gallery downloadable work returns expiring HTTPS download URL",
   "Dashboard production bundle excludes preview login bypass",
   "Dashboard production CSS keeps mobile model rows as card layout",
-  "forbiddenRuntimeMarkers"
+  "forbiddenRuntimeMarkers",
+  "deployed-site smoke uses bounded request, asset and task timeouts",
+  "withTaskTimeout",
+  "assetFetchTimeoutMs",
+  "siteAssetBudgetMs",
+  "Failed while fetching"
 ]) {
   assertIncludes(deployedSitesVerifierSource, pattern, `Deployed-site smoke verifier must keep checking ${pattern}.`);
 }

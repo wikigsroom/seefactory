@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 
 const apiBase = "https://api.seefactory.xyz/api/v1";
+const defaultAttempts = 2;
+const defaultFetchTimeoutMs = 12000;
+const assetFetchTimeoutMs = 8000;
+const apiTaskTimeoutMs = 60000;
+const staticSiteTaskTimeoutMs = 90000;
+const siteAssetBudgetMs = 45000;
 const forbiddenRuntimeMarkers: RegExp[] = [
   /127\.0\.0\.1/,
   /localhost(?::|\/)/,
@@ -49,14 +55,16 @@ function withTimeout(ms = 15000) {
 }
 
 function errorMessage(error: unknown) {
+  if (error && typeof error === "object" && "name" in error && error.name === "AbortError") return "request timed out";
   return error instanceof Error ? error.message : String(error);
 }
 
 async function fetchText(url: string, options: FetchTextOptions = {}) {
-  const attempts = options.attempts || 3;
+  const attempts = options.attempts || defaultAttempts;
+  const timeoutMs = options.timeoutMs || defaultFetchTimeoutMs;
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const { controller, timer } = withTimeout(options.timeoutMs || 20000);
+    const { controller, timer } = withTimeout(timeoutMs);
     try {
       const response = await fetch(url, {
         signal: controller.signal,
@@ -76,7 +84,7 @@ async function fetchText(url: string, options: FetchTextOptions = {}) {
       clearTimeout(timer);
     }
   }
-  throw new Error(`Failed to fetch ${url} after ${attempts} attempts: ${errorMessage(lastError)}`);
+  throw new Error(`Failed to fetch ${url} after ${attempts} attempts within ${timeoutMs}ms each: ${errorMessage(lastError)}`);
 }
 
 async function fetchJson(url: string) {
@@ -118,15 +126,22 @@ function assetUrlsFromText(text: string, origin: string) {
 }
 
 async function fetchSiteBundle(origin: string): Promise<SiteBundle> {
-  const { text: html } = await fetchText(`${origin}/`);
+  const startedAt = Date.now();
+  const { text: html } = await fetchText(`${origin}/`, { timeoutMs: assetFetchTimeoutMs });
   const pending = assetUrls(html, origin);
   const visited = new Set<string>();
   const fetchedAssets: SiteBundle["assets"] = [];
   for (let index = 0; index < pending.length; index += 1) {
+    assert.ok(Date.now() - startedAt <= siteAssetBudgetMs, `${origin} asset fetch exceeded ${siteAssetBudgetMs}ms budget.`);
     const url = pending[index];
     if (!url || visited.has(url)) continue;
     visited.add(url);
-    const { text } = await fetchText(url);
+    let text: string;
+    try {
+      ({ text } = await fetchText(url, { attempts: 2, timeoutMs: assetFetchTimeoutMs }));
+    } catch (error) {
+      throw new Error(`Failed while fetching ${origin} asset ${url}: ${errorMessage(error)}`);
+    }
     fetchedAssets.push({ url, text });
     for (const nextUrl of assetUrlsFromText(text, origin)) {
       if (!visited.has(nextUrl) && !pending.includes(nextUrl)) pending.push(nextUrl);
@@ -139,6 +154,18 @@ async function fetchSiteBundle(origin: string): Promise<SiteBundle> {
     assets: fetchedAssets,
     combined: [html, ...fetchedAssets.map((asset) => asset.text)].join("\n")
   };
+}
+
+async function withTaskTimeout<T>(label: string, promise: Promise<T>, timeoutMs: number) {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms.`)), timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function assertNoForbiddenRuntimeMarkers(label: string, text: string) {
@@ -268,10 +295,14 @@ async function verifyStaticSites() {
   };
 }
 
-const [apiResult, siteAssets] = await Promise.all([verifyPublicApi(), verifyStaticSites()]);
+const [apiResult, siteAssets] = await Promise.all([
+  withTaskTimeout("Public API deployed smoke", verifyPublicApi(), apiTaskTimeoutMs),
+  withTaskTimeout("Static site deployed smoke", verifyStaticSites(), staticSiteTaskTimeoutMs)
+]);
 
 console.log(JSON.stringify({
   checked: [
+    "deployed-site smoke uses bounded request, asset and task timeouts",
     "API health endpoint is reachable",
     "public AppConfig exposes seeFactory brand",
     "public tools, models, workflow cases and gallery works are non-empty",
