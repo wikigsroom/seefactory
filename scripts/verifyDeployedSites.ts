@@ -22,6 +22,13 @@ const previewLoginMarkers = [
   "previewLogin",
   "本地预览登录"
 ];
+const telegramMiniAppMarkers = [
+  "telegram-web-app.js",
+  "telegram.org/js",
+  "seeFactoryTgLaunchParams",
+  "__SEEFACTORY_TG_LAUNCH_PARAMS__",
+  "#/pages/index/index?tgLaunch="
+];
 
 type FetchTextOptions = {
   attempts?: number;
@@ -202,6 +209,12 @@ function assertNoPreviewLogin(label: string, text: string) {
   }
 }
 
+function assertNoTelegramMiniAppRuntime(label: string, text: string) {
+  for (const marker of telegramMiniAppMarkers) {
+    assert.ok(!text.includes(marker), `${label} must not contain Telegram Mini App runtime marker ${marker}.`);
+  }
+}
+
 function assertDashboardSeoShell(html: string) {
   for (const pattern of [
     "seeFactory Studio",
@@ -315,6 +328,7 @@ async function verifyStaticSites() {
   assert.ok(app.combined.includes(apiBase), "App H5 bundle must embed production API base.");
   assertNoBareProcessGlobal("App H5 bundle", app.combined);
   assertNoForbiddenRuntimeMarkers("App H5 bundle", app.combined);
+  assertNoTelegramMiniAppRuntime("App H5 bundle", app.combined);
 
   const tma = await fetchSiteBundle("https://tma.seefactory.xyz");
   assert.ok(tma.combined.includes(apiBase), "TMA bundle must embed production API base.");
@@ -355,6 +369,7 @@ console.log(JSON.stringify({
     "Admin/App/TMA/Dashboard static sites return production assets",
     "browser static bundles exclude bare process global references",
     "static bundles exclude local/origin API markers",
+    "App H5 production bundle excludes Telegram Mini App SDK and launch markers",
     "TMA production bundle keeps Telegram launch bridge",
     "Dashboard production bundle excludes preview login bypass",
     "Dashboard production HTML exposes public website SEO and share metadata",
