@@ -434,6 +434,33 @@ assertIncludesAll(appConfigSource, "app config feature switch panel", [
   "后台服务端也会同步拦截"
 ]);
 
+assertIncludesAll(appConfigSource, "app config workflow publish policy panel", [
+  "WORKFLOW_POLICY_FIELDS",
+  "WORKFLOW_POLICY_CONFIG_KEYS",
+  "EMPTY_WORKFLOW_POLICY_DRAFT",
+  "workflow.priceMinPoints",
+  "workflow.priceMaxPoints",
+  "workflow.trialLimitMaxPerUser",
+  "workflow.commissionRate",
+  "workflow.maxGraphNodes",
+  "workflow.maxGraphModelNodes",
+  "workflow.maxLinearSteps",
+  "workflow.maxLinearModelNodes",
+  "workflow.maxConcurrentRunsPerUser",
+  "workflow.runTimeoutMinutes",
+  "workflow.nodeRetryMax",
+  "workflow.publishLimitPolicyRef",
+  "rowsToWorkflowPolicyDraft",
+  "normalizeWorkflowPolicyDraft",
+  "workflowPolicyQuery",
+  "saveWorkflowPolicyConfig",
+  "/app-configs?page=1&pageSize=80&keyword=workflow.",
+  "Workflow 发布策略",
+  "保存策略",
+  "策略生效预览",
+  "WorkflowPolicyPreviewItem"
+]);
+
 assertIncludesAll(appConfigSource, "app config customer service panel", [
   "CUSTOMER_CONFIG_FIELDS",
   "customer.wechat",
@@ -538,6 +565,7 @@ console.log(JSON.stringify({
     "bootstrap config preview/import",
     "app config brand home panel",
     "app config feature switch panel",
+    "app config workflow publish policy panel",
     "app config customer service panel",
     "app config faq panel",
     "app config legal operator panel",

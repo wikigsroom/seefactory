@@ -111,6 +111,34 @@ type LegalConfigField = {
 
 type LegalDraft = Record<LegalConfigKey, string>;
 
+type WorkflowPolicyConfigKey =
+  | "workflow.priceMinPoints"
+  | "workflow.priceMaxPoints"
+  | "workflow.trialLimitMaxPerUser"
+  | "workflow.commissionRate"
+  | "workflow.maxGraphNodes"
+  | "workflow.maxGraphModelNodes"
+  | "workflow.maxLinearSteps"
+  | "workflow.maxLinearModelNodes"
+  | "workflow.maxConcurrentRunsPerUser"
+  | "workflow.runTimeoutMinutes"
+  | "workflow.nodeRetryMax"
+  | "workflow.publishLimitPolicyRef";
+
+type WorkflowPolicyField = {
+  key: WorkflowPolicyConfigKey;
+  label: string;
+  placeholder: string;
+  help: string;
+  group: "商业化" | "复杂度" | "运行控制";
+  inputType?: "number" | "text";
+  min?: number;
+  max?: number;
+  step?: number;
+};
+
+type WorkflowPolicyDraft = Record<WorkflowPolicyConfigKey, string>;
+
 const previewLabels: Record<string, string> = {
   configs: "应用配置",
   categories: "工具分类",
@@ -376,6 +404,146 @@ const EMPTY_LEGAL_DRAFT: LegalDraft = {
   "legal.jurisdiction": "中华人民共和国法律"
 };
 
+const WORKFLOW_POLICY_FIELDS: WorkflowPolicyField[] = [
+  {
+    key: "workflow.priceMinPoints",
+    label: "模板最低售价",
+    placeholder: "7",
+    help: "闭源付费 workflow 发布时允许的最低模板售价，单位为点数。",
+    group: "商业化",
+    inputType: "number",
+    min: 0,
+    step: 1
+  },
+  {
+    key: "workflow.priceMaxPoints",
+    label: "模板最高售价",
+    placeholder: "7000",
+    help: "闭源付费 workflow 发布时允许的最高模板售价，必须不小于最低售价。",
+    group: "商业化",
+    inputType: "number",
+    min: 1,
+    step: 1
+  },
+  {
+    key: "workflow.trialLimitMaxPerUser",
+    label: "试运行次数上限",
+    placeholder: "20",
+    help: "作者可配置每用户试运行次数，但不能超过这里设置的上限。",
+    group: "商业化",
+    inputType: "number",
+    min: 0,
+    step: 1
+  },
+  {
+    key: "workflow.commissionRate",
+    label: "平台抽佣比例",
+    placeholder: "0.15",
+    help: "模板购买成功后固化到发布版本的抽佣比例，0.15 表示 15%。",
+    group: "商业化",
+    inputType: "number",
+    min: 0,
+    max: 1,
+    step: 0.01
+  },
+  {
+    key: "workflow.maxGraphNodes",
+    label: "PC 画布节点上限",
+    placeholder: "20",
+    help: "PC Dashboard 专业画布发布时允许的最大总节点数。",
+    group: "复杂度",
+    inputType: "number",
+    min: 1,
+    step: 1
+  },
+  {
+    key: "workflow.maxGraphModelNodes",
+    label: "PC 模型节点上限",
+    placeholder: "5",
+    help: "PC Dashboard 专业画布内允许的 AI 模型节点数量上限。",
+    group: "复杂度",
+    inputType: "number",
+    min: 1,
+    step: 1
+  },
+  {
+    key: "workflow.maxLinearSteps",
+    label: "小程序线性步数上限",
+    placeholder: "8",
+    help: "小程序线性拼积木模式允许的最大步骤数。",
+    group: "复杂度",
+    inputType: "number",
+    min: 1,
+    step: 1
+  },
+  {
+    key: "workflow.maxLinearModelNodes",
+    label: "小程序模型节点上限",
+    placeholder: "5",
+    help: "小程序线性链里允许的 AI 模型节点数量上限。",
+    group: "复杂度",
+    inputType: "number",
+    min: 1,
+    step: 1
+  },
+  {
+    key: "workflow.maxConcurrentRunsPerUser",
+    label: "单用户并发运行",
+    placeholder: "5",
+    help: "单个用户同时运行 workflow 的最大数量。",
+    group: "运行控制",
+    inputType: "number",
+    min: 1,
+    step: 1
+  },
+  {
+    key: "workflow.runTimeoutMinutes",
+    label: "单次运行超时",
+    placeholder: "60",
+    help: "单个 workflow run 的最长运行分钟数，超过后应失败或取消并释放未消耗冻结点数。",
+    group: "运行控制",
+    inputType: "number",
+    min: 1,
+    step: 1
+  },
+  {
+    key: "workflow.nodeRetryMax",
+    label: "节点失败重试",
+    placeholder: "1",
+    help: "单个节点失败后的默认重试次数上限。",
+    group: "运行控制",
+    inputType: "number",
+    min: 0,
+    step: 1
+  },
+  {
+    key: "workflow.publishLimitPolicyRef",
+    label: "发布频率策略 Key",
+    placeholder: "default-workflow-publish-limit",
+    help: "用于后端引用发布数量与发布频率限制策略，保留为稳定英文 Key。",
+    group: "运行控制",
+    inputType: "text"
+  }
+];
+
+const WORKFLOW_POLICY_CONFIG_KEYS = WORKFLOW_POLICY_FIELDS.map((field) => field.key);
+const WORKFLOW_POLICY_FIELD_BY_KEY = new Map(WORKFLOW_POLICY_FIELDS.map((field) => [field.key, field]));
+
+const EMPTY_WORKFLOW_POLICY_DRAFT: WorkflowPolicyDraft = {
+  "workflow.priceMinPoints": "7",
+  "workflow.priceMaxPoints": "7000",
+  "workflow.trialLimitMaxPerUser": "20",
+  "workflow.commissionRate": "0.15",
+  "workflow.maxGraphNodes": "20",
+  "workflow.maxGraphModelNodes": "5",
+  "workflow.maxLinearSteps": "8",
+  "workflow.maxLinearModelNodes": "5",
+  "workflow.maxConcurrentRunsPerUser": "5",
+  "workflow.runTimeoutMinutes": "60",
+  "workflow.nodeRetryMax": "1",
+  "workflow.publishLimitPolicyRef": "default-workflow-publish-limit"
+};
+
 const disabledValues = new Set(["false", "0", "off", "disabled", "no"]);
 
 function rowId(row?: AppConfigRow) {
@@ -506,6 +674,52 @@ function rowsToLegalDraft(rows: AppConfigRow[] = []) {
   }, { ...EMPTY_LEGAL_DRAFT });
 }
 
+function rowsToWorkflowPolicyDraft(rows: AppConfigRow[] = []) {
+  const rowsByKey = new Map(rows.map((row) => [row.key, row]));
+  return WORKFLOW_POLICY_CONFIG_KEYS.reduce<WorkflowPolicyDraft>((draft, key) => {
+    draft[key] = valueToText(rowsByKey.get(key)?.value) || EMPTY_WORKFLOW_POLICY_DRAFT[key];
+    return draft;
+  }, { ...EMPTY_WORKFLOW_POLICY_DRAFT });
+}
+
+function normalizeWorkflowPolicyValue(key: WorkflowPolicyConfigKey, value: string) {
+  if (key === "workflow.publishLimitPolicyRef") {
+    return value.trim() || EMPTY_WORKFLOW_POLICY_DRAFT[key];
+  }
+
+  const field = WORKFLOW_POLICY_FIELD_BY_KEY.get(key);
+  const fallback = Number(EMPTY_WORKFLOW_POLICY_DRAFT[key]);
+  const parsed = Number(value);
+  const min = field?.min ?? 0;
+  const max = field?.max ?? Number.POSITIVE_INFINITY;
+  const normalized = Number.isFinite(parsed) ? parsed : fallback;
+  const clamped = Math.min(Math.max(normalized, min), max);
+
+  if (key === "workflow.commissionRate") return Number(clamped.toFixed(4));
+  return Math.floor(clamped);
+}
+
+function normalizeWorkflowPolicyDraft(draft: WorkflowPolicyDraft) {
+  const normalized = WORKFLOW_POLICY_CONFIG_KEYS.reduce<Record<WorkflowPolicyConfigKey, string | number>>((payload, key) => {
+    payload[key] = normalizeWorkflowPolicyValue(key, draft[key]);
+    return payload;
+  }, {} as Record<WorkflowPolicyConfigKey, string | number>);
+
+  const minPrice = Number(normalized["workflow.priceMinPoints"]);
+  const maxPrice = Number(normalized["workflow.priceMaxPoints"]);
+  if (maxPrice < minPrice) normalized["workflow.priceMaxPoints"] = minPrice;
+
+  const maxGraphNodes = Number(normalized["workflow.maxGraphNodes"]);
+  const maxGraphModelNodes = Number(normalized["workflow.maxGraphModelNodes"]);
+  if (maxGraphModelNodes > maxGraphNodes) normalized["workflow.maxGraphModelNodes"] = maxGraphNodes;
+
+  const maxLinearSteps = Number(normalized["workflow.maxLinearSteps"]);
+  const maxLinearModelNodes = Number(normalized["workflow.maxLinearModelNodes"]);
+  if (maxLinearModelNodes > maxLinearSteps) normalized["workflow.maxLinearModelNodes"] = maxLinearSteps;
+
+  return normalized;
+}
+
 async function saveAppConfigValue(row: AppConfigRow | undefined, key: string, value: unknown) {
   const id = rowId(row);
   const payload = JSON.stringify({ key, value, enabled: true });
@@ -533,10 +747,12 @@ export function AppConfigPage() {
   const [previewing, setPreviewing] = useState(false);
   const [savingBrandHome, setSavingBrandHome] = useState(false);
   const [savingFeatureKey, setSavingFeatureKey] = useState("");
+  const [savingWorkflowPolicy, setSavingWorkflowPolicy] = useState(false);
   const [savingCustomer, setSavingCustomer] = useState(false);
   const [savingFaq, setSavingFaq] = useState(false);
   const [savingLegal, setSavingLegal] = useState(false);
   const [brandHomeDraft, setBrandHomeDraft] = useState<BrandHomeDraft>(EMPTY_BRAND_HOME_DRAFT);
+  const [workflowPolicyDraft, setWorkflowPolicyDraft] = useState<WorkflowPolicyDraft>(EMPTY_WORKFLOW_POLICY_DRAFT);
   const [customerDraft, setCustomerDraft] = useState<CustomerDraft>(EMPTY_CUSTOMER_DRAFT);
   const [faqDraft, setFaqDraft] = useState<FaqDraft>(() => DEFAULT_FAQ_DRAFT.map((item) => ({ ...item })));
   const [legalDraft, setLegalDraft] = useState<LegalDraft>(EMPTY_LEGAL_DRAFT);
@@ -565,6 +781,11 @@ export function AppConfigPage() {
     queryFn: () => apiRequest<Paged<AppConfigRow>>("/app-configs?page=1&pageSize=50&keyword=feature.")
   });
 
+  const workflowPolicyQuery = useQuery({
+    queryKey: ["app-config-workflow-policy"],
+    queryFn: () => apiRequest<Paged<AppConfigRow>>("/app-configs?page=1&pageSize=80&keyword=workflow.")
+  });
+
   const customerQuery = useQuery({
     queryKey: ["app-config-customer-service"],
     queryFn: () => apiRequest<Paged<AppConfigRow>>("/app-configs?page=1&pageSize=50&keyword=customer.")
@@ -589,6 +810,11 @@ export function AppConfigPage() {
     const rows = featureQuery.data?.list || [];
     return new Map(rows.map((row) => [row.key, row]));
   }, [featureQuery.data]);
+
+  const workflowPolicyRowsByKey = useMemo(() => {
+    const rows = workflowPolicyQuery.data?.list || [];
+    return new Map(rows.map((row) => [row.key, row]));
+  }, [workflowPolicyQuery.data]);
 
   const customerRowsByKey = useMemo(() => {
     const rows = customerQuery.data?.list || [];
@@ -616,6 +842,12 @@ export function AppConfigPage() {
       setCustomerDraft(rowsToCustomerDraft(customerQuery.data.list));
     }
   }, [customerQuery.data]);
+
+  useEffect(() => {
+    if (workflowPolicyQuery.data) {
+      setWorkflowPolicyDraft(rowsToWorkflowPolicyDraft(workflowPolicyQuery.data.list));
+    }
+  }, [workflowPolicyQuery.data]);
 
   useEffect(() => {
     if (faqQuery.data) {
@@ -684,6 +916,44 @@ export function AppConfigPage() {
       });
     } finally {
       setSavingFeatureKey("");
+    }
+  };
+
+  const updateWorkflowPolicyDraft = (key: WorkflowPolicyConfigKey, value: string) => {
+    setWorkflowPolicyDraft((current) => ({ ...current, [key]: value }));
+  };
+
+  const saveWorkflowPolicyConfig = async () => {
+    const normalized = normalizeWorkflowPolicyDraft(workflowPolicyDraft);
+    setSavingWorkflowPolicy(true);
+    try {
+      await Promise.all(
+        WORKFLOW_POLICY_CONFIG_KEYS.map((key) =>
+          saveAppConfigValue(workflowPolicyRowsByKey.get(key), key, normalized[key])
+        )
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["app-config-workflow-policy"] }),
+        queryClient.invalidateQueries({ queryKey: ["resource"] })
+      ]);
+      setWorkflowPolicyDraft(rowsToWorkflowPolicyDraft(WORKFLOW_POLICY_CONFIG_KEYS.map((key) => ({
+        key,
+        value: normalized[key],
+        enabled: true
+      }))));
+      notify({
+        title: "Workflow 发布策略已保存",
+        description: "售价、抽佣、试运行、复杂度、并发、超时和重试限制已同步到 AppConfig。",
+        variant: "success"
+      });
+    } catch (error) {
+      notify({
+        title: "Workflow 发布策略保存失败",
+        description: error instanceof Error ? error.message : "请稍后再试",
+        variant: "danger"
+      });
+    } finally {
+      setSavingWorkflowPolicy(false);
     }
   };
 
@@ -851,6 +1121,10 @@ export function AppConfigPage() {
       setImporting(false);
     }
   };
+
+  const workflowPolicyPreview = normalizeWorkflowPolicyDraft(workflowPolicyDraft);
+  const workflowCommissionPercent = `${Math.round(Number(workflowPolicyPreview["workflow.commissionRate"]) * 100)}%`;
+  const workflowPriceRange = `${workflowPolicyPreview["workflow.priceMinPoints"]} - ${workflowPolicyPreview["workflow.priceMaxPoints"]} 点`;
 
   return (
     <>
@@ -1063,6 +1337,113 @@ export function AppConfigPage() {
               </div>
             );
           })}
+        </div>
+      </section>
+
+      <section className="mb-4 rounded-lg border border-admin-line bg-admin-panel/85 p-4 shadow-glow sm:p-5">
+        <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
+          <div className="min-w-0">
+            <div className="mb-2 inline-flex items-center gap-2 rounded-md border border-admin-warm/30 bg-admin-warm/10 px-2 py-1 text-xs font-medium text-admin-warm">
+              <SlidersHorizontal size={13} />
+              Workflow 策略
+            </div>
+            <h2 className="text-xl font-semibold text-admin-text">Workflow 发布策略</h2>
+            <p className="mt-1 max-w-3xl text-sm text-admin-muted">
+              这里维护闭源模板售价、平台抽佣、试运行次数、PC 画布复杂度、小程序线性链复杂度以及运行并发超时限制。保存后会写入 AppConfig 的 workflow.* key。
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={workflowPolicyQuery.isFetching || savingWorkflowPolicy}
+              onClick={() => void workflowPolicyQuery.refetch()}
+            >
+              <RefreshCw size={14} className={workflowPolicyQuery.isFetching ? "animate-spin" : ""} />
+              刷新策略
+            </Button>
+            <Button size="sm" disabled={workflowPolicyQuery.isLoading || savingWorkflowPolicy} onClick={() => void saveWorkflowPolicyConfig()}>
+              {savingWorkflowPolicy ? <Loader2 className="animate-spin" size={14} /> : <Save size={14} />}
+              {savingWorkflowPolicy ? "保存中" : "保存策略"}
+            </Button>
+          </div>
+        </div>
+
+        {workflowPolicyQuery.isError ? (
+          <div className="mt-4 rounded-md border border-admin-rose/40 bg-admin-rose/10 px-3 py-2 text-sm text-admin-rose">
+            Workflow 发布策略加载失败：{workflowPolicyQuery.error instanceof Error ? workflowPolicyQuery.error.message : "请稍后再试"}
+          </div>
+        ) : null}
+
+        <div className="mt-4 grid gap-4 xl:grid-cols-[1.35fr_0.65fr]">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {WORKFLOW_POLICY_FIELDS.map((field) => (
+              <label key={field.key} className={field.key === "workflow.publishLimitPolicyRef" ? "sm:col-span-2 xl:col-span-3" : ""}>
+                <span className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-admin-text">{field.label}</span>
+                  <span className="rounded-md border border-admin-line bg-white/5 px-2 py-0.5 text-[11px] text-admin-muted">{field.group}</span>
+                </span>
+                <Input
+                  className="mt-2"
+                  disabled={workflowPolicyQuery.isLoading || savingWorkflowPolicy}
+                  value={workflowPolicyDraft[field.key]}
+                  placeholder={field.placeholder}
+                  type={field.inputType || "number"}
+                  min={field.min}
+                  max={field.max}
+                  step={field.step}
+                  onChange={(event) => updateWorkflowPolicyDraft(field.key, event.target.value)}
+                />
+                {field.key === "workflow.commissionRate" ? (
+                  <input
+                    className="mt-3 h-2 w-full accent-admin-warm"
+                    disabled={workflowPolicyQuery.isLoading || savingWorkflowPolicy}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    type="range"
+                    value={String(workflowPolicyDraft[field.key] || field.placeholder)}
+                    onChange={(event) => updateWorkflowPolicyDraft(field.key, event.target.value)}
+                    aria-label={field.label}
+                  />
+                ) : null}
+                <span className="mt-1 block text-xs leading-5 text-admin-muted">{field.help}</span>
+              </label>
+            ))}
+          </div>
+
+          <div className="rounded-lg border border-admin-line bg-black/20 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-semibold text-admin-text">策略生效预览</div>
+                <div className="mt-1 text-xs text-admin-muted">保存后由后端发布、购买和运行校验读取。</div>
+              </div>
+              {workflowPolicyQuery.isFetching ? <Loader2 className="animate-spin text-admin-muted" size={17} /> : <ShieldCheck size={17} className="text-admin-warm" />}
+            </div>
+
+            <div className="mt-4 grid gap-2">
+              <WorkflowPolicyPreviewItem label="模板售价范围" value={workflowPriceRange} />
+              <WorkflowPolicyPreviewItem label="平台抽佣" value={workflowCommissionPercent} />
+              <WorkflowPolicyPreviewItem label="试运行次数上限" value={`${workflowPolicyPreview["workflow.trialLimitMaxPerUser"]} 次 / 用户`} />
+              <WorkflowPolicyPreviewItem
+                label="PC 画布复杂度"
+                value={`${workflowPolicyPreview["workflow.maxGraphNodes"]} 节点 · ${workflowPolicyPreview["workflow.maxGraphModelNodes"]} 模型节点`}
+              />
+              <WorkflowPolicyPreviewItem
+                label="小程序线性链"
+                value={`${workflowPolicyPreview["workflow.maxLinearSteps"]} 步 · ${workflowPolicyPreview["workflow.maxLinearModelNodes"]} 模型节点`}
+              />
+              <WorkflowPolicyPreviewItem
+                label="运行控制"
+                value={`${workflowPolicyPreview["workflow.maxConcurrentRunsPerUser"]} 并发 · ${workflowPolicyPreview["workflow.runTimeoutMinutes"]} 分钟 · 重试 ${workflowPolicyPreview["workflow.nodeRetryMax"]} 次`}
+              />
+              <WorkflowPolicyPreviewItem label="发布频率策略" value={String(workflowPolicyPreview["workflow.publishLimitPolicyRef"])} />
+            </div>
+
+            <div className="mt-4 rounded-md border border-admin-line bg-white/5 p-3 text-xs leading-5 text-admin-muted">
+              若输入值越界，保存时会自动归一化：最高售价不低于最低售价，模型节点数不超过总节点数，抽佣比例限制在 0 到 1。
+            </div>
+          </div>
         </div>
       </section>
 
@@ -1449,6 +1830,15 @@ function ContactPreview({ icon, label, value, muted = false }: { icon: ReactNode
 }
 
 function LegalPreviewItem({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-md border border-admin-line bg-white/[0.03] p-3">
+      <div className="text-xs text-admin-muted">{label}</div>
+      <div className="mt-2 break-words text-sm font-medium leading-6 text-admin-text">{value}</div>
+    </div>
+  );
+}
+
+function WorkflowPolicyPreviewItem({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-md border border-admin-line bg-white/[0.03] p-3">
       <div className="text-xs text-admin-muted">{label}</div>
