@@ -2652,7 +2652,7 @@ userRouter.get("/works/share/:ticket", optionalAuth, asyncHandler(async (req, re
   ok(res, toPublicGalleryWorkPayload(work));
 }));
 
-userRouter.get("/works/:id/download-url", optionalAuth, asyncHandler(async (req, res) => {
+userRouter.get("/works/:id/download-url", requireAuth, asyncHandler(async (req, res) => {
   const query: Record<string, unknown> = { _id: req.params.id, deletedAt: null };
   const work = assertFound(await WorkModel.findOne(query), "作品不存在");
   const isOwner = req.auth?.userId === work.userId.toString();

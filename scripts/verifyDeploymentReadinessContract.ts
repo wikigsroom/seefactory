@@ -130,7 +130,7 @@ for (const pattern of [
   "TMA bundle",
   "verifyPublicGalleryDownload",
   "public gallery detail exposes prompt, params and preview media",
-  "public gallery downloadable work returns expiring HTTPS download URL",
+  "public gallery download URL rejects anonymous requests",
   "assertDashboardSeoShell",
   "assertDashboardSpaRoutes",
   "/dashboard/workflow-purchases",

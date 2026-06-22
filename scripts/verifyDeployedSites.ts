@@ -103,6 +103,23 @@ async function fetchJson(url: string) {
   return JSON.parse(text) as unknown;
 }
 
+async function fetchStatus(url: string, options: FetchTextOptions = {}) {
+  const { controller, timer } = withTimeout(options.timeoutMs || defaultFetchTimeoutMs);
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        "user-agent": "seeFactory-deployed-smoke/1.0",
+        ...(options.headers || {})
+      }
+    });
+    const text = await response.text();
+    return { response, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function assetUrls(html: string, origin: string) {
   const urls = new Set<string>();
   const pattern = /\b(?:src|href)=["']([^"']+)["']/g;
@@ -280,18 +297,20 @@ async function verifyPublicGalleryDownload(firstWork: PublicWork) {
   const downloadEnabled = detail.downloadEnabled !== false;
   if (!downloadEnabled) {
     return {
-      checkedDownloadUrl: false,
+      checkedUnauthenticatedDownloadGuard: false,
       downloadEnabled,
       workId: detail.id
     };
   }
 
   const downloadPath = `/works/${firstWork.id}/download-url`;
-  const download = dataFromEnvelope<{ expiresAt?: unknown; url?: unknown }>(await fetchJson(`${apiBase}${downloadPath}`), downloadPath);
-  assert.ok(typeof download.url === "string" && download.url.startsWith("https://"), `${downloadPath} must return an HTTPS download URL.`);
-  assert.ok(typeof download.expiresAt === "string" && !Number.isNaN(Date.parse(download.expiresAt)), `${downloadPath} must return expiresAt.`);
+  const { response, text } = await fetchStatus(`${apiBase}${downloadPath}`);
+  assert.ok(
+    response.status === 401 || response.status === 403,
+    `${downloadPath} must reject anonymous download requests, got ${response.status}: ${text.slice(0, 200)}`
+  );
   return {
-    checkedDownloadUrl: true,
+    checkedUnauthenticatedDownloadGuard: true,
     downloadEnabled,
     workId: detail.id
   };
@@ -394,7 +413,7 @@ console.log(JSON.stringify({
     "Dashboard production HTML exposes public website SEO and share metadata",
     "Dashboard production CSS keeps mobile model rows as card layout",
     "public gallery detail exposes prompt, params and preview media",
-    "public gallery downloadable work returns expiring HTTPS download URL"
+    "public gallery download URL rejects anonymous requests"
   ],
   apiCounts: apiResult.counts,
   galleryDownload: apiResult.galleryDownload,

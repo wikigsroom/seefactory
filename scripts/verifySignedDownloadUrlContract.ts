@@ -14,6 +14,10 @@ function assertIncludes(source: string, pattern: string, message: string) {
   assert.ok(source.includes(pattern), message);
 }
 
+function assertNotIncludes(source: string, pattern: string, message: string) {
+  assert.ok(!source.includes(pattern), message);
+}
+
 process.env.NODE_ENV = "development";
 process.env.ALIYUN_OSS_REGION = "oss-cn-hangzhou";
 process.env.ALIYUN_OSS_BUCKET = "seefactory-download-contract";
@@ -64,6 +68,7 @@ for (const pattern of [
 
 const userRoutesSource = readSource("src/routes/user.routes.ts");
 for (const pattern of [
+  "userRouter.get(\"/works/:id/download-url\", requireAuth",
   "AssetModel.findOne({",
   "resultAssetIds",
   "select(\"url ossKey\")",
@@ -72,6 +77,11 @@ for (const pattern of [
 ]) {
   assertIncludes(userRoutesSource, pattern, `Work download route must resolve download URL from result asset OSS key: ${pattern}`);
 }
+assertNotIncludes(
+  userRoutesSource,
+  "userRouter.get(\"/works/:id/download-url\", optionalAuth",
+  "Work download URL route must require login; public browsing must not imply public download."
+);
 
 const openApiSource = readFileSync(resolve(backendRoot, "..", "docs/api/openapi.yaml"), "utf8");
 for (const pattern of [
@@ -88,6 +98,11 @@ assertIncludes(
   "#/components/schemas/DownloadUrlResponse",
   "/works/{id}/download-url must use DownloadUrlResponse, not only a generic DataResponse."
 );
+assertNotIncludes(
+  downloadPathBlock,
+  "security: []",
+  "/works/{id}/download-url must inherit bearerAuth and must not be documented as public."
+);
 
 console.log(JSON.stringify({
   checked: [
@@ -98,6 +113,7 @@ console.log(JSON.stringify({
     "known public URL to OSS key derivation",
     "work download route resultAssetIds lookup",
     "work download route passes asset ossKey",
+    "work download route requires authenticated user",
     "OpenAPI signed download response schema"
   ]
 }, null, 2));
