@@ -120,6 +120,9 @@ for (const pattern of [
   "public tools",
   "workflow marketplace cases",
   "seeFactoryTgLaunchParams",
+  "verifyPublicGalleryDownload",
+  "public gallery detail exposes prompt, params and preview media",
+  "public gallery downloadable work returns expiring HTTPS download URL",
   "Dashboard production bundle excludes preview login bypass",
   "Dashboard production CSS keeps mobile model rows as card layout",
   "forbiddenRuntimeMarkers"

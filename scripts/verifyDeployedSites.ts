@@ -32,6 +32,16 @@ type ApiEnvelope = {
   success?: unknown;
 };
 
+type PublicWork = {
+  coverUrl?: unknown;
+  downloadEnabled?: unknown;
+  id?: unknown;
+  params?: unknown;
+  prompt?: unknown;
+  resultUrls?: unknown;
+  title?: unknown;
+};
+
 function withTimeout(ms = 15000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
@@ -154,6 +164,48 @@ function listFromEnvelope(payload: unknown, path: string) {
   throw new Error(`${path} must return a list payload.`);
 }
 
+function dataFromEnvelope<T>(payload: unknown, path: string) {
+  const envelope = payload as ApiEnvelope;
+  assert.equal(envelope.success, true, `${path} must return success=true.`);
+  assert.ok(envelope.data && typeof envelope.data === "object", `${path} must return an object data payload.`);
+  return envelope.data as T;
+}
+
+function assertPublicWorkDetail(work: PublicWork, path: string) {
+  assert.ok(typeof work.id === "string" && work.id.length > 0, `${path} must expose work id.`);
+  assert.ok(typeof work.title === "string" && work.title.length > 0, `${path} must expose visible title.`);
+  assert.ok(typeof work.prompt === "string" && work.prompt.trim().length > 0, `${path} must expose full prompt.`);
+  assert.ok(work.params && typeof work.params === "object", `${path} must expose parameter snapshot.`);
+  assert.ok(Array.isArray(work.resultUrls), `${path} must expose resultUrls array.`);
+  assert.ok(work.resultUrls.length > 0 || typeof work.coverUrl === "string", `${path} must expose preview media.`);
+}
+
+async function verifyPublicGalleryDownload(firstWork: PublicWork) {
+  assert.ok(typeof firstWork.id === "string" && firstWork.id.length > 0, "Public gallery list must expose work id.");
+  const detailPath = `/gallery/works/${firstWork.id}`;
+  const detail = dataFromEnvelope<PublicWork>(await fetchJson(`${apiBase}${detailPath}`), detailPath);
+  assertPublicWorkDetail(detail, detailPath);
+
+  const downloadEnabled = detail.downloadEnabled !== false;
+  if (!downloadEnabled) {
+    return {
+      checkedDownloadUrl: false,
+      downloadEnabled,
+      workId: detail.id
+    };
+  }
+
+  const downloadPath = `/works/${firstWork.id}/download-url`;
+  const download = dataFromEnvelope<{ expiresAt?: unknown; url?: unknown }>(await fetchJson(`${apiBase}${downloadPath}`), downloadPath);
+  assert.ok(typeof download.url === "string" && download.url.startsWith("https://"), `${downloadPath} must return an HTTPS download URL.`);
+  assert.ok(typeof download.expiresAt === "string" && !Number.isNaN(Date.parse(download.expiresAt)), `${downloadPath} must return expiresAt.`);
+  return {
+    checkedDownloadUrl: true,
+    downloadEnabled,
+    workId: detail.id
+  };
+}
+
 async function verifyPublicApi() {
   const health = (await fetchJson(`${apiBase}/health`)) as ApiEnvelope;
   assert.equal(health.success, true, "API health must return success=true.");
@@ -170,13 +222,19 @@ async function verifyPublicApi() {
     ["/gallery/works?pageSize=12", "public gallery works"]
   ];
   const counts: Record<string, number> = {};
+  let firstGalleryWork: PublicWork | null = null;
   for (const [path, label] of publicLists) {
     const payload = await fetchJson(`${apiBase}${path}`);
     const list = listFromEnvelope(payload, path);
     assert.ok(list.length > 0, `${label} must not be empty on the current deployment.`);
     counts[path] = list.length;
+    if (path.startsWith("/gallery/works")) {
+      firstGalleryWork = list[0] as PublicWork;
+    }
   }
-  return counts;
+  assert.ok(firstGalleryWork, "Public gallery works must include at least one item.");
+  const galleryDownload = await verifyPublicGalleryDownload(firstGalleryWork);
+  return { counts, galleryDownload };
 }
 
 async function verifyStaticSites() {
@@ -210,7 +268,7 @@ async function verifyStaticSites() {
   };
 }
 
-const [apiCounts, siteAssets] = await Promise.all([verifyPublicApi(), verifyStaticSites()]);
+const [apiResult, siteAssets] = await Promise.all([verifyPublicApi(), verifyStaticSites()]);
 
 console.log(JSON.stringify({
   checked: [
@@ -221,8 +279,11 @@ console.log(JSON.stringify({
     "static bundles exclude local/origin API markers",
     "TMA production bundle keeps Telegram launch bridge",
     "Dashboard production bundle excludes preview login bypass",
-    "Dashboard production CSS keeps mobile model rows as card layout"
+    "Dashboard production CSS keeps mobile model rows as card layout",
+    "public gallery detail exposes prompt, params and preview media",
+    "public gallery downloadable work returns expiring HTTPS download URL"
   ],
-  apiCounts,
+  apiCounts: apiResult.counts,
+  galleryDownload: apiResult.galleryDownload,
   siteAssets
 }, null, 2));
