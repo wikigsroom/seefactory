@@ -1588,7 +1588,7 @@ const economyResources = new Set([
 ]);
 
 const economyRateCards = [
-  { label: "人民币支付", value: "1 CNY = 1 点" },
+  { label: "人民币支付", value: "1 CNY = 7 点" },
   { label: "USD 支付", value: "1 USD = 7 点" },
   { label: "USDT/USDC 支付", value: "1 USDT/USDC = 7 点" },
   { label: "Telegram Stars", value: "10 Stars = 1 点" }
