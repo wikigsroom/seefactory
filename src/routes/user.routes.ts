@@ -13,9 +13,11 @@ import {
   AgreementModel,
   AppConfigModel,
   AssetModel,
+  CaseContentModel,
   CreditTransactionModel,
   CryptoPaymentModel,
   GenerationTaskModel,
+  ModelCapabilityModel,
   PaymentOrderModel,
   PaymentProviderConfigModel,
   PromptCaseModel,
@@ -25,12 +27,27 @@ import {
   UserModel,
   WalletTransactionModel,
   WalletWithdrawalModel,
-  WorkModel
+  WorkModel,
+  WorkflowCreatorIncomeModel,
+  WorkflowManifestModel,
+  WorkflowModel,
+  WorkflowPurchaseModel,
+  WorkflowRunModel,
+  WorkflowVersionModel
 } from "../models/index.js";
 import { loginByProvider, refreshAuthSession, requireUser, revokeAuthSession } from "../services/auth.service.js";
 import { assertAppFeatureEnabled, isAppFeatureEnabled } from "../services/app-config.service.js";
 import { createXAuthorizeUrl, verifyPlatformLogin, type PlatformProvider } from "../services/platform-auth.service.js";
 import { createGenerationTask, quoteGenerationCost, retryGenerationTask, rollbackTask } from "../services/generation.service.js";
+import {
+  startWorkflowCaseRun,
+  syncActiveWorkflowRuns,
+  syncWorkflowRunStatus,
+  toWorkflowRunNodePayload,
+  toWorkflowRunPayload
+} from "../services/workflow.service.js";
+import { settleExpiredWorkflowCreatorIncomes } from "../services/workflow-income.service.js";
+import { adjustCredits } from "../services/credit.service.js";
 import { allowedProvidersForRuntime, applyPlatformPaymentCallback, createCryptoOrder, createPaymentOrder, createPlatformPaymentOrder, createTelegramStarsOrder, handleTelegramStarsUpdate, syncCryptoPaymentStatus } from "../services/payment.service.js";
 import {
   createCryptoWalletOrder,
@@ -173,6 +190,207 @@ function toPublicPromptCasePayload(promptCase: any) {
     updatedAt: promptCase.updatedAt
   };
 }
+
+function normalizedWorkflowGraph(graph: any) {
+  return graph && typeof graph === "object"
+    ? {
+        schemaVersion: graph.schemaVersion || "seeFactory.workflow.v1",
+        nodes: Array.isArray(graph.nodes) ? graph.nodes : [],
+        edges: Array.isArray(graph.edges) ? graph.edges : []
+      }
+    : { schemaVersion: "seeFactory.workflow.v1", nodes: [], edges: [] };
+}
+
+function workflowNodeCount(graph: any) {
+  return normalizedWorkflowGraph(graph).nodes.length;
+}
+
+function estimateWorkflowPoints(graph: any) {
+  const nodes = normalizedWorkflowGraph(graph).nodes;
+  return nodes.reduce((sum: number, node: any) => {
+    const cost = Number(node?.config?.costPoints ?? node?.costPoints ?? 0);
+    return sum + (Number.isFinite(cost) ? Math.max(0, Math.ceil(cost)) : 0);
+  }, 0);
+}
+
+function toWorkflowPayload(workflow: any) {
+  return {
+    id: String(workflow._id || workflow.id),
+    title: workflow.title,
+    description: workflow.description || "",
+    coverUrl: workflow.coverUrl || "",
+    graph: normalizedWorkflowGraph(workflow.graph),
+    editorMode: workflow.editorMode || "graph",
+    status: workflow.status || "draft",
+    latestVersionId: workflow.latestVersionId ? String(workflow.latestVersionId) : undefined,
+    lineageSourceWorkflowVersionId: workflow.lineageSourceWorkflowVersionId ? String(workflow.lineageSourceWorkflowVersionId) : undefined,
+    isImportedFromSeeflow: Boolean(workflow.isImportedFromSeeflow),
+    createdAt: workflow.createdAt,
+    updatedAt: workflow.updatedAt
+  };
+}
+
+function toWorkflowVersionPayload(version: any, options: { includeGraph?: boolean } = {}) {
+  const includeGraph = Boolean(options.includeGraph);
+  return {
+    id: String(version._id || version.id),
+    workflowId: version.workflowId ? String(version.workflowId) : undefined,
+    creatorUserId: version.userId ? String(version.userId) : undefined,
+    version: version.version ?? 1,
+    title: version.title,
+    summary: version.summary || "",
+    coverUrl: version.coverUrl || "",
+    tags: version.tags || [],
+    category: version.category || "",
+    graph: includeGraph ? normalizedWorkflowGraph(version.graph) : undefined,
+    runForm: version.runForm || {},
+    licenseMode: version.licenseMode || "open_free",
+    pricePoints: version.pricePoints ?? 0,
+    allowClone: Boolean(version.allowClone),
+    allowExport: Boolean(version.allowExport),
+    purchaseRequired: Boolean(version.purchaseRequired),
+    editorMode: version.editorMode || "graph",
+    visibility: version.visibility || "listed",
+    versionStatus: version.versionStatus || "active",
+    disabledReason: version.disabledReason || "",
+    replacementAvailable: Boolean(version.replacementAvailable),
+    lineageSourceWorkflowVersionId: version.lineageSourceWorkflowVersionId ? String(version.lineageSourceWorkflowVersionId) : undefined,
+    isImportedFromSeeflow: Boolean(version.isImportedFromSeeflow),
+    trialEnabled: Boolean(version.trialEnabled),
+    trialLimitPerUser: version.trialLimitPerUser ?? 0,
+    createdAt: version.createdAt,
+    updatedAt: version.updatedAt
+  };
+}
+
+function toCaseContentPayload(caseContent: any, options: { includeGraph?: boolean; version?: any; purchase?: any; trialUsed?: number } = {}) {
+  const includeGraph = Boolean(options.includeGraph);
+  const version = options.version;
+  const canExposeGraph = includeGraph && caseContent.licenseMode === "open_free";
+  return {
+    id: String(caseContent._id || caseContent.id),
+    caseType: caseContent.caseType,
+    title: caseContent.title,
+    coverUrl: caseContent.coverUrl || "",
+    summary: caseContent.summary || "",
+    tags: caseContent.tags || [],
+    category: caseContent.category || "",
+    sourceId: caseContent.sourceId ? String(caseContent.sourceId) : undefined,
+    sourceVersionId: caseContent.sourceVersionId ? String(caseContent.sourceVersionId) : undefined,
+    toolKey: caseContent.toolKey || "",
+    workflowVersionId: caseContent.workflowVersionId ? String(caseContent.workflowVersionId) : undefined,
+    creatorUserId: caseContent.creatorUserId ? String(caseContent.creatorUserId) : undefined,
+    licenseMode: caseContent.licenseMode || "open_free",
+    pricePoints: caseContent.pricePoints ?? 0,
+    purchaseRequired: Boolean(caseContent.purchaseRequired),
+    allowClone: Boolean(caseContent.allowClone),
+    allowExport: Boolean(caseContent.allowExport),
+    trialEnabled: Boolean(caseContent.trialEnabled),
+    trialLimitPerUser: caseContent.trialLimitPerUser ?? 0,
+    trialUsed: options.trialUsed ?? 0,
+    trialRemaining: Math.max(0, Number(caseContent.trialLimitPerUser || 0) - Number(options.trialUsed || 0)),
+    visibility: caseContent.visibility || caseContent.listingStatus || "listed",
+    disabledReason: caseContent.disabledReason || "",
+    replacementAvailable: Boolean(caseContent.replacementAvailable),
+    costPoints: caseContent.costPoints ?? 0,
+    featured: Boolean(caseContent.featured),
+    sort: caseContent.sort ?? 0,
+    purchaseCount: caseContent.purchaseCount ?? 0,
+    runCount: caseContent.runCount ?? 0,
+    trialRunCount: caseContent.trialRunCount ?? 0,
+    cloneCount: caseContent.cloneCount ?? 0,
+    favoriteCount: caseContent.favoriteCount ?? 0,
+    purchased: Boolean(options.purchase),
+    runnable: caseContent.visibility !== "disabled" && caseContent.listingStatus !== "disabled",
+    graph: canExposeGraph && version ? normalizedWorkflowGraph(version.graph) : undefined,
+    runForm: version?.runForm || {},
+    createdAt: caseContent.createdAt,
+    updatedAt: caseContent.updatedAt
+  };
+}
+
+function toWorkflowPurchasePayload(purchase: any, version?: any, caseContent?: any) {
+  return {
+    id: String(purchase._id || purchase.id),
+    workflowVersionId: String(purchase.workflowVersionId),
+    caseContentId: String(purchase.caseContentId),
+    creatorUserId: String(purchase.creatorUserId),
+    pricePoints: purchase.pricePoints ?? 0,
+    platformFeePoints: purchase.platformFeePoints ?? 0,
+    creatorIncomePoints: purchase.creatorIncomePoints ?? 0,
+    status: purchase.status || "active",
+    purchasedAt: purchase.purchasedAt,
+    runnable: Boolean(purchase.runnable),
+    disabledReason: purchase.disabledReason || "",
+    replacementAvailable: Boolean(purchase.replacementAvailable),
+    case: caseContent ? toCaseContentPayload(caseContent, { version, purchase }) : undefined,
+    version: version ? toWorkflowVersionPayload(version, { includeGraph: false }) : undefined,
+    createdAt: purchase.createdAt,
+    updatedAt: purchase.updatedAt
+  };
+}
+
+function toPublicModelCapabilityPayload(model: any) {
+  const schema = model.schema && typeof model.schema === "object" ? model.schema : {};
+  return {
+    id: String(model._id || model.id),
+    modelKey: model.modelKey,
+    name: model.name,
+    modality: model.modality,
+    nodeType: model.nodeType,
+    capabilityKey: model.capabilityKey,
+    inputModalities: model.inputModalities || [],
+    outputModalities: model.outputModalities || [],
+    pricePoints: model.pricePoints ?? model.priceCents ?? 0,
+    latencyMs: model.latencyMs ?? 1000,
+    status: model.status,
+    publicSchema: schema.publicSchema || schema.parameters || {},
+    createdAt: model.createdAt,
+    updatedAt: model.updatedAt
+  };
+}
+
+const workflowGraphSchema = z.object({
+  schemaVersion: z.string().default("seeFactory.workflow.v1"),
+  nodes: z.array(z.any()).default([]),
+  edges: z.array(z.any()).default([])
+}).passthrough();
+
+const workflowDraftSchema = z.object({
+  title: z.string().trim().min(1),
+  description: z.string().trim().optional().default(""),
+  coverUrl: z.string().trim().optional().default(""),
+  graph: workflowGraphSchema.default({ schemaVersion: "seeFactory.workflow.v1", nodes: [], edges: [] }),
+  editorMode: z.enum(["graph", "linear"]).optional().default("graph"),
+  lineageSourceWorkflowVersionId: z.string().optional(),
+  isImportedFromSeeflow: z.boolean().optional()
+});
+
+const workflowDraftPatchSchema = workflowDraftSchema.partial();
+
+const workflowPublishSchema = z.object({
+  title: z.string().trim().min(1).optional(),
+  summary: z.string().trim().optional().default(""),
+  coverUrl: z.string().trim().optional().default(""),
+  tags: z.array(z.string().trim()).optional().default([]),
+  category: z.string().trim().optional().default(""),
+  licenseMode: z.enum(["open_free", "closed_paid"]).default("open_free"),
+  pricePoints: z.coerce.number().int().min(0).optional().default(0),
+  runForm: z.record(z.any()).optional().default({}),
+  trialEnabled: z.boolean().optional().default(false),
+  trialLimitPerUser: z.coerce.number().int().min(0).max(20).optional().default(0),
+  publishAgreementAccepted: z.boolean().optional().default(false)
+});
+
+const workflowRunSchema = z.object({
+  input: z.record(z.any()).optional().default({}),
+  params: z.record(z.any()).optional().default({})
+});
+
+const workflowImportSchema = z.object({
+  manifest: z.record(z.any()),
+  title: z.string().trim().optional()
+});
 
 function stringifyObjectIds(ids: any[] | undefined) {
   return Array.isArray(ids) ? ids.map((id) => String(id)).filter(Boolean) : [];
@@ -419,6 +637,13 @@ function toPublicWorkPayload(work: any) {
     galleryPublishedAt: work.galleryPublishedAt,
     galleryFeatured: Boolean(work.galleryFeatured),
     gallerySort: work.gallerySort ?? 0,
+    sourceWorkflowVersionId: work.sourceWorkflowVersionId ? String(work.sourceWorkflowVersionId) : undefined,
+    sourceCaseContentId: work.sourceCaseContentId ? String(work.sourceCaseContentId) : undefined,
+    templateCreatorUserId: work.templateCreatorUserId ? String(work.templateCreatorUserId) : undefined,
+    generatedByWorkflowRunId: work.generatedByWorkflowRunId ? String(work.generatedByWorkflowRunId) : undefined,
+    isTrialOutput: Boolean(work.isTrialOutput),
+    lockedUntilPurchase: Boolean(work.lockedUntilPurchase),
+    isIntermediateOutput: Boolean(work.isIntermediateOutput),
     viewCount: work.viewCount ?? 0,
     likeCount: work.likeCount ?? 0,
     createdAt: work.createdAt,
@@ -483,6 +708,7 @@ function publicLogin(provider: PlatformProvider) {
         codeVerifier: z.string().optional(),
         redirectUri: z.string().optional(),
         state: z.string().optional(),
+        telegramAuth: z.record(z.unknown()).optional(),
         inviteCode: z.string().optional(),
         startParam: z.string().optional(),
         scene: z.string().optional(),
@@ -509,6 +735,7 @@ userRouter.post("/auth/alipay-miniapp-login", authRateLimit, publicLogin("alipay
 userRouter.post("/auth/douyin-miniapp-login", authRateLimit, publicLogin("douyin-miniapp"));
 userRouter.post("/auth/qq-miniapp-login", authRateLimit, publicLogin("qq-miniapp"));
 userRouter.post("/auth/h5/google-login", authRateLimit, publicLogin("h5-google"));
+userRouter.post("/auth/h5/telegram-login", authRateLimit, publicLogin("h5-telegram"));
 userRouter.get("/auth/h5/x/authorize-url", authRateLimit, asyncHandler(async (req, res) => {
   const query = z.object({
     codeChallenge: z.string(),
@@ -628,6 +855,19 @@ userRouter.get("/tools/:toolKey", asyncHandler(async (req, res) => {
   ok(res, toPublicToolPayload(tool));
 }));
 
+userRouter.get("/models", asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  const query: Record<string, unknown> = { status: "online", deletedAt: null };
+  if (req.query.modality) query.modality = req.query.modality;
+  if (req.query.capabilityKey) query.capabilityKey = req.query.capabilityKey;
+  if (req.query.nodeType) query.nodeType = req.query.nodeType;
+  const [list, total] = await Promise.all([
+    ModelCapabilityModel.find(query).sort({ modality: 1, pricePoints: 1, updatedAt: -1 }).skip(skip).limit(pageSize).lean(),
+    ModelCapabilityModel.countDocuments(query)
+  ]);
+  paged(res, list.map(toPublicModelCapabilityPayload), page, pageSize, total);
+}));
+
 userRouter.get("/prompt-cases", asyncHandler(async (req, res) => {
   const { page, pageSize, skip } = getPagination(req);
   const keyword = regexKeyword(req.query.keyword);
@@ -666,6 +906,643 @@ userRouter.post("/prompt-cases/:id/use", requireAuth, asyncHandler(async (req, r
   ) as any;
   await PromptCaseModel.updateOne({ _id: promptCase._id }, { $inc: { useCount: 1 } });
   ok(res, { toolKey: promptCase.toolKey, prompt: promptCase.prompt, params: promptCase.params });
+}));
+
+userRouter.get("/case-contents", optionalAuth, asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  const query: Record<string, unknown> = {
+    public: true,
+    visibility: "listed",
+    deletedAt: null,
+    deletedByAuthorAt: { $exists: false }
+  };
+  if (req.query.caseType) query.caseType = req.query.caseType;
+  if (req.query.category) query.category = req.query.category;
+  if (req.query.keyword) {
+    const keyword = regexKeyword(String(req.query.keyword));
+    query.$or = [{ title: keyword }, { summary: keyword }, { tags: keyword }];
+  }
+  const [rows, total] = await Promise.all([
+    CaseContentModel.find(query).sort({ featured: -1, sort: -1, runCount: -1, purchaseCount: -1, createdAt: -1 }).skip(skip).limit(pageSize).lean(),
+    CaseContentModel.countDocuments(query)
+  ]);
+  paged(res, rows.map((row) => toCaseContentPayload(row)), page, pageSize, total);
+}));
+
+userRouter.get("/case-contents/:id", optionalAuth, asyncHandler(async (req, res) => {
+  const caseContent = assertFound(
+    await CaseContentModel.findOne({ _id: req.params.id, public: true, visibility: "listed", deletedAt: null, deletedByAuthorAt: { $exists: false } }).lean(),
+    "案例不存在或已下架"
+  ) as any;
+  const version = caseContent.workflowVersionId
+    ? await WorkflowVersionModel.findById(caseContent.workflowVersionId).lean()
+    : null;
+  const purchase = req.auth && caseContent.workflowVersionId
+    ? await WorkflowPurchaseModel.findOne({ workflowVersionId: caseContent.workflowVersionId, buyerUserId: req.auth.objectId, deletedAt: null }).lean()
+    : null;
+  const trialUsed = req.auth
+    ? await WorkflowRunModel.countDocuments({ caseContentId: caseContent._id, userId: req.auth.objectId, isTrial: true, deletedAt: null })
+    : 0;
+  ok(res, toCaseContentPayload(caseContent, {
+    includeGraph: caseContent.licenseMode === "open_free",
+    version,
+    purchase,
+    trialUsed
+  }));
+}));
+
+userRouter.get("/workflow-cases", optionalAuth, asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  const query: Record<string, unknown> = {
+    caseType: "workflow",
+    public: true,
+    visibility: "listed",
+    deletedAt: null,
+    deletedByAuthorAt: { $exists: false }
+  };
+  if (req.query.licenseMode) query.licenseMode = req.query.licenseMode;
+  if (req.query.category) query.category = req.query.category;
+  if (req.query.keyword) {
+    const keyword = regexKeyword(String(req.query.keyword));
+    query.$or = [{ title: keyword }, { summary: keyword }, { tags: keyword }];
+  }
+  const [rows, total] = await Promise.all([
+    CaseContentModel.find(query).sort({ featured: -1, sort: -1, runCount: -1, purchaseCount: -1, createdAt: -1 }).skip(skip).limit(pageSize).lean(),
+    CaseContentModel.countDocuments(query)
+  ]);
+  paged(res, rows.map((row) => toCaseContentPayload(row)), page, pageSize, total);
+}));
+
+userRouter.get("/workflow-cases/:id", optionalAuth, asyncHandler(async (req, res) => {
+  const caseContent = assertFound(
+    await CaseContentModel.findOne({ _id: req.params.id, caseType: "workflow", public: true, visibility: "listed", deletedAt: null, deletedByAuthorAt: { $exists: false } }).lean(),
+    "Workflow 案例不存在或已下架"
+  ) as any;
+  const version = assertFound(
+    await WorkflowVersionModel.findById(caseContent.workflowVersionId).lean(),
+    "Workflow 版本不存在"
+  ) as any;
+  const purchase = req.auth
+    ? await WorkflowPurchaseModel.findOne({ workflowVersionId: version._id, buyerUserId: req.auth.objectId, deletedAt: null }).lean()
+    : null;
+  const trialUsed = req.auth
+    ? await WorkflowRunModel.countDocuments({ workflowVersionId: version._id, userId: req.auth.objectId, isTrial: true, deletedAt: null })
+    : 0;
+  ok(res, toCaseContentPayload(caseContent, {
+    includeGraph: caseContent.licenseMode === "open_free",
+    version,
+    purchase,
+    trialUsed
+  }));
+}));
+
+userRouter.get("/workflow-cases/:id/purchase-status", requireAuth, asyncHandler(async (req, res) => {
+  const caseContent = assertFound(
+    await CaseContentModel.findOne({ _id: req.params.id, caseType: "workflow", deletedAt: null }).lean(),
+    "Workflow 案例不存在"
+  ) as any;
+  const purchase = await WorkflowPurchaseModel.findOne({
+    workflowVersionId: caseContent.workflowVersionId,
+    buyerUserId: req.auth!.objectId,
+    deletedAt: null
+  }).lean() as any;
+  const trialUsed = await WorkflowRunModel.countDocuments({
+    workflowVersionId: caseContent.workflowVersionId,
+    userId: req.auth!.objectId,
+    isTrial: true,
+    deletedAt: null
+  });
+  const visibility = caseContent.visibility || caseContent.listingStatus || "listed";
+  const isListed = visibility === "listed" && caseContent.public !== false && !caseContent.deletedByAuthorAt;
+  const isDisabled = visibility === "disabled";
+  const purchased = Boolean(purchase);
+  const requiresPurchase = caseContent.licenseMode === "closed_paid";
+  ok(res, {
+    purchased,
+    runnable: !isDisabled && (requiresPurchase ? purchased : isListed),
+    disabled: isDisabled,
+    disabledReason: caseContent.disabledReason || purchase?.disabledReason || "",
+    replacementAvailable: Boolean(caseContent.replacementAvailable || purchase?.replacementAvailable),
+    trialEnabled: Boolean(caseContent.trialEnabled),
+    trialLimitPerUser: caseContent.trialLimitPerUser ?? 0,
+    trialUsed,
+    trialRemaining: Math.max(0, Number(caseContent.trialLimitPerUser || 0) - trialUsed)
+  });
+}));
+
+userRouter.get("/workflows", requireAuth, asyncHandler(async (req, res) => {
+  const rows = await WorkflowModel.find({ userId: req.auth!.objectId, deletedAt: null }).sort({ updatedAt: -1 }).lean();
+  ok(res, rows.map(toWorkflowPayload));
+}));
+
+userRouter.post("/workflows", requireAuth, asyncHandler(async (req, res) => {
+  const body = workflowDraftSchema.parse(req.body);
+  const workflow = await WorkflowModel.create({
+    userId: req.auth!.objectId,
+    title: body.title,
+    description: body.description,
+    coverUrl: body.coverUrl,
+    graph: normalizedWorkflowGraph(body.graph),
+    editorMode: body.editorMode,
+    lineageSourceWorkflowVersionId: body.lineageSourceWorkflowVersionId && Types.ObjectId.isValid(body.lineageSourceWorkflowVersionId)
+      ? new Types.ObjectId(body.lineageSourceWorkflowVersionId)
+      : undefined,
+    isImportedFromSeeflow: Boolean(body.isImportedFromSeeflow)
+  });
+  created(res, toWorkflowPayload(workflow));
+}));
+
+userRouter.get("/workflows/:id", requireAuth, asyncHandler(async (req, res) => {
+  const workflow = assertFound(
+    await WorkflowModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, deletedAt: null }).lean(),
+    "Workflow 不存在"
+  );
+  ok(res, toWorkflowPayload(workflow));
+}));
+
+userRouter.put("/workflows/:id/draft", requireAuth, asyncHandler(async (req, res) => {
+  const workflow = assertFound(
+    await WorkflowModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, deletedAt: null }),
+    "Workflow 不存在"
+  ) as any;
+  if (workflow.status === "published") {
+    throw new ApiError(409, "WORKFLOW_VERSION_IMMUTABLE", "已发布 workflow 不允许直接更新，请一键克隆后再修改。");
+  }
+  const body = workflowDraftPatchSchema.parse(req.body);
+  if (body.title !== undefined) workflow.title = body.title;
+  if (body.description !== undefined) workflow.description = body.description;
+  if (body.coverUrl !== undefined) workflow.coverUrl = body.coverUrl;
+  if (body.graph !== undefined) workflow.graph = normalizedWorkflowGraph(body.graph);
+  if (body.editorMode !== undefined) workflow.editorMode = body.editorMode;
+  await workflow.save();
+  ok(res, toWorkflowPayload(workflow));
+}));
+
+userRouter.post("/workflows/:id/clone", requireAuth, asyncHandler(async (req, res) => {
+  const workflow = assertFound(
+    await WorkflowModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, deletedAt: null }).lean(),
+    "Workflow 不存在"
+  ) as any;
+  const cloned = await WorkflowModel.create({
+    userId: req.auth!.objectId,
+    title: `${workflow.title} 副本`,
+    description: workflow.description || "",
+    coverUrl: workflow.coverUrl || "",
+    graph: normalizedWorkflowGraph(workflow.graph),
+    editorMode: workflow.editorMode || "graph",
+    lineageSourceWorkflowVersionId: workflow.latestVersionId,
+    isImportedFromSeeflow: false
+  });
+  created(res, toWorkflowPayload(cloned));
+}));
+
+userRouter.post("/workflows/:id/publish-case", requireAuth, asyncHandler(async (req, res) => {
+  const workflow = assertFound(
+    await WorkflowModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, deletedAt: null }),
+    "Workflow 不存在"
+  ) as any;
+  if (workflow.status === "published") {
+    throw new ApiError(409, "WORKFLOW_ALREADY_PUBLISHED", "已发布 workflow 不允许更新，请克隆为新草稿后再发布。");
+  }
+  const body = workflowPublishSchema.parse(req.body);
+  if (!body.publishAgreementAccepted) {
+    throw new ApiError(422, "WORKFLOW_PUBLISH_AGREEMENT_REQUIRED", "发布前请确认你拥有素材、提示词和案例展示内容的使用权。");
+  }
+  const graph = normalizedWorkflowGraph(workflow.graph);
+  if (!workflowNodeCount(graph)) {
+    throw new ApiError(422, "WORKFLOW_GRAPH_EMPTY", "Workflow 至少需要一个节点。");
+  }
+  const licenseMode = body.licenseMode;
+  const pricePoints = licenseMode === "closed_paid" ? Math.max(1, body.pricePoints) : 0;
+  const version = await WorkflowVersionModel.create({
+    workflowId: workflow._id,
+    userId: req.auth!.objectId,
+    version: 1,
+    title: body.title || workflow.title,
+    summary: body.summary || workflow.description || "",
+    coverUrl: body.coverUrl || workflow.coverUrl || "",
+    tags: body.tags,
+    category: body.category,
+    graph,
+    runForm: body.runForm,
+    licenseMode,
+    pricePoints,
+    allowClone: licenseMode === "open_free",
+    allowExport: licenseMode === "open_free",
+    purchaseRequired: licenseMode === "closed_paid",
+    editorMode: workflow.editorMode || "graph",
+    lineageSourceWorkflowVersionId: workflow.lineageSourceWorkflowVersionId,
+    isImportedFromSeeflow: Boolean(workflow.isImportedFromSeeflow),
+    trialEnabled: licenseMode === "closed_paid" && body.trialEnabled,
+    trialLimitPerUser: licenseMode === "closed_paid" ? body.trialLimitPerUser : 0,
+    priceLockedAt: new Date(),
+    publishAgreementAcceptedAt: new Date()
+  });
+  const caseContent = await CaseContentModel.create({
+    caseType: "workflow",
+    title: version.title,
+    coverUrl: version.coverUrl,
+    summary: version.summary,
+    tags: version.tags,
+    category: version.category,
+    sourceId: workflow._id,
+    sourceVersionId: version._id,
+    workflowVersionId: version._id,
+    creatorUserId: req.auth!.objectId,
+    licenseMode,
+    pricePoints,
+    purchaseRequired: licenseMode === "closed_paid",
+    allowClone: licenseMode === "open_free",
+    allowExport: licenseMode === "open_free",
+    commissionRate: version.commissionRate,
+    lineageSourceWorkflowVersionId: version.lineageSourceWorkflowVersionId,
+    isImportedFromSeeflow: version.isImportedFromSeeflow,
+    trialEnabled: version.trialEnabled,
+    trialLimitPerUser: version.trialLimitPerUser,
+    costPoints: estimateWorkflowPoints(graph),
+    public: true
+  });
+  workflow.status = "published";
+  workflow.latestVersionId = version._id;
+  await workflow.save();
+  created(res, {
+    workflow: toWorkflowPayload(workflow),
+    version: toWorkflowVersionPayload(version, { includeGraph: licenseMode === "open_free" }),
+    case: toCaseContentPayload(caseContent, { includeGraph: licenseMode === "open_free", version })
+  });
+}));
+
+userRouter.get("/workflows/:id/export", requireAuth, asyncHandler(async (req, res) => {
+  const workflow = assertFound(
+    await WorkflowModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, deletedAt: null }).lean(),
+    "Workflow 不存在"
+  ) as any;
+  const manifest = {
+    format: "seefactory.workflow",
+    schemaVersion: "seeFactory.workflow.v1",
+    exportedAt: new Date().toISOString(),
+    workflow: {
+      title: workflow.title,
+      description: workflow.description,
+      editorMode: workflow.editorMode
+    },
+    graph: normalizedWorkflowGraph(workflow.graph),
+    assets: []
+  };
+  await WorkflowManifestModel.create({
+    userId: req.auth!.objectId,
+    workflowId: workflow._id,
+    direction: "export",
+    manifest
+  });
+  ok(res, manifest);
+}));
+
+userRouter.post("/workflows/import", requireAuth, asyncHandler(async (req, res) => {
+  const body = workflowImportSchema.parse(req.body);
+  const manifest: any = body.manifest;
+  const graph = normalizedWorkflowGraph(manifest.graph);
+  const workflow = await WorkflowModel.create({
+    userId: req.auth!.objectId,
+    title: body.title || manifest.workflow?.title || "导入的 Workflow",
+    description: manifest.workflow?.description || "",
+    graph,
+    editorMode: manifest.workflow?.editorMode === "linear" ? "linear" : "graph",
+    isImportedFromSeeflow: true
+  });
+  await WorkflowManifestModel.create({
+    userId: req.auth!.objectId,
+    workflowId: workflow._id,
+    direction: "import",
+    manifest
+  });
+  created(res, toWorkflowPayload(workflow));
+}));
+
+userRouter.post("/workflow-cases/:id/clone", requireAuth, asyncHandler(async (req, res) => {
+  const caseContent = assertFound(
+    await CaseContentModel.findOne({ _id: req.params.id, caseType: "workflow", licenseMode: "open_free", deletedAt: null }).lean(),
+    "仅开源免费 workflow 可克隆"
+  ) as any;
+  const version = assertFound(
+    await WorkflowVersionModel.findById(caseContent.workflowVersionId).lean(),
+    "Workflow 版本不存在"
+  ) as any;
+  const workflow = await WorkflowModel.create({
+    userId: req.auth!.objectId,
+    title: `${caseContent.title} 改造版`,
+    description: caseContent.summary || "",
+    coverUrl: caseContent.coverUrl || "",
+    graph: normalizedWorkflowGraph(version.graph),
+    editorMode: version.editorMode || "graph",
+    lineageSourceWorkflowVersionId: version._id,
+    isImportedFromSeeflow: false
+  });
+  await CaseContentModel.updateOne({ _id: caseContent._id }, { $inc: { cloneCount: 1 } });
+  created(res, toWorkflowPayload(workflow));
+}));
+
+userRouter.get("/workflow-cases/:id/export", requireAuth, asyncHandler(async (req, res) => {
+  const caseContent = assertFound(
+    await CaseContentModel.findOne({ _id: req.params.id, caseType: "workflow", licenseMode: "open_free", deletedAt: null }).lean(),
+    "仅开源免费 workflow 可导出"
+  ) as any;
+  const version = assertFound(
+    await WorkflowVersionModel.findById(caseContent.workflowVersionId).lean(),
+    "Workflow 版本不存在"
+  ) as any;
+  const manifest = {
+    format: "seefactory.workflow",
+    schemaVersion: "seeFactory.workflow.v1",
+    exportedAt: new Date().toISOString(),
+    workflow: {
+      title: caseContent.title,
+      description: caseContent.summary,
+      editorMode: version.editorMode
+    },
+    graph: normalizedWorkflowGraph(version.graph),
+    assets: []
+  };
+  await WorkflowManifestModel.create({
+    userId: req.auth!.objectId,
+    workflowVersionId: version._id,
+    direction: "export",
+    manifest
+  });
+  ok(res, manifest);
+}));
+
+userRouter.post("/workflow-cases/:id/delete", requireAuth, asyncHandler(async (req, res) => {
+  const caseContent = assertFound(
+    await CaseContentModel.findOne({ _id: req.params.id, caseType: "workflow", creatorUserId: req.auth!.objectId, deletedAt: null }),
+    "Workflow 案例不存在"
+  ) as any;
+  caseContent.visibility = "hidden";
+  caseContent.listingStatus = "hidden";
+  caseContent.public = false;
+  caseContent.deletedByAuthorAt = new Date();
+  await caseContent.save();
+  await WorkflowVersionModel.updateOne({ _id: caseContent.workflowVersionId }, { visibility: "hidden", deletedByAuthorAt: caseContent.deletedByAuthorAt });
+  ok(res, toCaseContentPayload(caseContent));
+}));
+
+userRouter.post("/workflow-cases/:id/hide", requireAuth, asyncHandler(async (req, res) => {
+  const caseContent = assertFound(
+    await CaseContentModel.findOne({ _id: req.params.id, caseType: "workflow", creatorUserId: req.auth!.objectId, deletedAt: null }),
+    "Workflow 案例不存在"
+  ) as any;
+  caseContent.visibility = "hidden";
+  caseContent.listingStatus = "hidden";
+  caseContent.public = false;
+  await caseContent.save();
+  await WorkflowVersionModel.updateOne({ _id: caseContent.workflowVersionId }, { visibility: "hidden" });
+  ok(res, toCaseContentPayload(caseContent));
+}));
+
+userRouter.post("/workflow-cases/:id/purchase", requireAuth, asyncHandler(async (req, res) => {
+  const caseContent = assertFound(
+    await CaseContentModel.findOne({ _id: req.params.id, caseType: "workflow", licenseMode: "closed_paid", deletedAt: null }),
+    "闭源付费 workflow 不存在"
+  ) as any;
+  if ((caseContent.visibility || caseContent.listingStatus) === "disabled") {
+    throw new ApiError(409, "WORKFLOW_CASE_DISABLED", caseContent.disabledReason || "该 workflow 暂不可购买");
+  }
+  const purchaseVisibility = caseContent.visibility || caseContent.listingStatus || "listed";
+  if (purchaseVisibility !== "listed" || caseContent.public === false || caseContent.deletedByAuthorAt) {
+    throw new ApiError(403, "WORKFLOW_PURCHASE_UNAVAILABLE", "该 workflow 已停止公开购买");
+  }
+  const existing = await WorkflowPurchaseModel.findOne({
+    workflowVersionId: caseContent.workflowVersionId,
+    buyerUserId: req.auth!.objectId,
+    deletedAt: null
+  });
+  if (existing) {
+    ok(res, toWorkflowPurchasePayload(existing, undefined, caseContent));
+    return;
+  }
+  const pricePoints = Math.max(0, Number(caseContent.pricePoints || 0));
+  if (pricePoints > 0) {
+    await adjustCredits({
+      userId: req.auth!.objectId,
+      type: "consume",
+      amount: -pricePoints,
+      reason: "workflow_purchase",
+      idempotencyKey: `workflow_purchase:${caseContent.workflowVersionId}:${req.auth!.userId}`
+    });
+  }
+  const platformFeePoints = Math.floor(pricePoints * Number(caseContent.commissionRate ?? 0.15));
+  const creatorIncomePoints = Math.max(0, pricePoints - platformFeePoints);
+  const purchase = await WorkflowPurchaseModel.create({
+    workflowVersionId: caseContent.workflowVersionId,
+    caseContentId: caseContent._id,
+    buyerUserId: req.auth!.objectId,
+    creatorUserId: caseContent.creatorUserId,
+    pricePoints,
+    platformFeePoints,
+    creatorIncomePoints,
+    runnable: true,
+    replacementAvailable: Boolean(caseContent.replacementAvailable)
+  });
+  const frozenUntil = new Date(Date.now() + 72 * 60 * 60 * 1000);
+  await WorkflowCreatorIncomeModel.create({
+    creatorUserId: caseContent.creatorUserId,
+    sourceId: purchase._id,
+    grossPoints: pricePoints,
+    platformFeePoints,
+    incomePoints: creatorIncomePoints,
+    availablePoints: 0,
+    status: "frozen",
+    frozenUntil
+  });
+  await CaseContentModel.updateOne({ _id: caseContent._id }, { $inc: { purchaseCount: 1 } });
+  await WorkModel.updateMany(
+    {
+      userId: req.auth!.objectId,
+      sourceCaseContentId: caseContent._id,
+      isTrialOutput: true,
+      lockedUntilPurchase: true
+    },
+    { lockedUntilPurchase: false }
+  );
+  created(res, toWorkflowPurchasePayload(purchase, undefined, caseContent));
+}));
+
+userRouter.post("/workflow-cases/:id/trial-run", requireAuth, generationRateLimit, asyncHandler(async (req, res) => {
+  const body = workflowRunSchema.parse(req.body || {});
+  const caseContent = assertFound(
+    await CaseContentModel.findOne({ _id: req.params.id, caseType: "workflow", licenseMode: "closed_paid", deletedAt: null }).lean(),
+    "闭源付费 workflow 不存在"
+  ) as any;
+  const visibility = caseContent.visibility || caseContent.listingStatus || "listed";
+  if (visibility !== "listed" || caseContent.public === false || caseContent.deletedByAuthorAt) {
+    throw new ApiError(403, "WORKFLOW_TRIAL_UNAVAILABLE", "该 workflow 暂不开放购买前试运行。");
+  }
+  if (!caseContent.trialEnabled) {
+    throw new ApiError(403, "WORKFLOW_TRIAL_DISABLED", "作者未开启购买前试运行。");
+  }
+  const purchased = await WorkflowPurchaseModel.exists({
+    workflowVersionId: caseContent.workflowVersionId,
+    buyerUserId: req.auth!.objectId,
+    deletedAt: null
+  });
+  if (purchased) {
+    throw new ApiError(409, "WORKFLOW_ALREADY_PURCHASED", "你已购买该 workflow，请直接运行正式任务。");
+  }
+  const trialUsed = await WorkflowRunModel.countDocuments({
+    caseContentId: caseContent._id,
+    userId: req.auth!.objectId,
+    isTrial: true,
+    deletedAt: null
+  });
+  if (trialUsed >= Number(caseContent.trialLimitPerUser || 0)) {
+    throw new ApiError(403, "WORKFLOW_TRIAL_LIMIT_REACHED", "该 workflow 的试运行次数已用完。");
+  }
+  const version = assertFound(
+    await WorkflowVersionModel.findById(caseContent.workflowVersionId).lean(),
+    "Workflow 版本不存在"
+  ) as any;
+  const user = await requireUser(req.auth!.objectId);
+  const result = await startWorkflowCaseRun({
+    user: user as any,
+    caseContent,
+    version,
+    input: body,
+    isTrial: true
+  });
+  await CaseContentModel.updateOne({ _id: caseContent._id }, { $inc: { trialRunCount: 1 } });
+  created(res, {
+    run: toWorkflowRunPayload(result.run),
+    nodes: result.nodes.map(toWorkflowRunNodePayload)
+  });
+}));
+
+userRouter.post("/workflow-cases/:id/run", requireAuth, generationRateLimit, asyncHandler(async (req, res) => {
+  const body = workflowRunSchema.parse(req.body || {});
+  const caseContent = assertFound(
+    await CaseContentModel.findOne({ _id: req.params.id, caseType: "workflow", deletedAt: null }).lean(),
+    "Workflow 案例不存在"
+  ) as any;
+  const visibility = caseContent.visibility || caseContent.listingStatus || "listed";
+  if (visibility === "disabled") {
+    throw new ApiError(409, "WORKFLOW_CASE_DISABLED", caseContent.disabledReason || "该 workflow 暂不可运行");
+  }
+  if (caseContent.licenseMode === "closed_paid") {
+    const purchase = await WorkflowPurchaseModel.exists({
+      workflowVersionId: caseContent.workflowVersionId,
+      buyerUserId: req.auth!.objectId,
+      deletedAt: null
+    });
+    if (!purchase) {
+      throw new ApiError(402, "WORKFLOW_PURCHASE_REQUIRED", "请先购买该 workflow 模板后再运行。", {
+        action: "purchase_workflow"
+      });
+    }
+  } else if (visibility !== "listed" || caseContent.public === false || caseContent.deletedByAuthorAt) {
+    throw new ApiError(403, "WORKFLOW_CASE_UNAVAILABLE", "该 workflow 暂不可运行");
+  }
+  const version = assertFound(
+    await WorkflowVersionModel.findById(caseContent.workflowVersionId).lean(),
+    "Workflow 版本不存在"
+  ) as any;
+  const user = await requireUser(req.auth!.objectId);
+  const result = await startWorkflowCaseRun({
+    user: user as any,
+    caseContent,
+    version,
+    input: body,
+    isTrial: false
+  });
+  await CaseContentModel.updateOne({ _id: caseContent._id }, { $inc: { runCount: 1 } });
+  created(res, {
+    run: toWorkflowRunPayload(result.run),
+    nodes: result.nodes.map(toWorkflowRunNodePayload)
+  });
+}));
+
+userRouter.get("/workflow-purchases", requireAuth, asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  const [purchases, total] = await Promise.all([
+    WorkflowPurchaseModel.find({ buyerUserId: req.auth!.objectId, deletedAt: null }).sort({ purchasedAt: -1 }).skip(skip).limit(pageSize).lean(),
+    WorkflowPurchaseModel.countDocuments({ buyerUserId: req.auth!.objectId, deletedAt: null })
+  ]);
+  const versionIds = purchases.map((purchase: any) => purchase.workflowVersionId).filter(Boolean);
+  const caseIds = purchases.map((purchase: any) => purchase.caseContentId).filter(Boolean);
+  const [versions, cases] = await Promise.all([
+    WorkflowVersionModel.find({ _id: { $in: versionIds } }).lean(),
+    CaseContentModel.find({ _id: { $in: caseIds } }).lean()
+  ]);
+  const versionMap = new Map(versions.map((version: any) => [String(version._id), version]));
+  const caseMap = new Map(cases.map((caseContent: any) => [String(caseContent._id), caseContent]));
+  paged(res, purchases.map((purchase: any) => toWorkflowPurchasePayload(
+    purchase,
+    versionMap.get(String(purchase.workflowVersionId)),
+    caseMap.get(String(purchase.caseContentId))
+  )), page, pageSize, total);
+}));
+
+userRouter.get("/workflow-creator-income", requireAuth, asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  await settleExpiredWorkflowCreatorIncomes({ creatorUserId: req.auth!.objectId, limit: 100 });
+  const query = { creatorUserId: req.auth!.objectId, deletedAt: null };
+  const [rows, total] = await Promise.all([
+    WorkflowCreatorIncomeModel.find(query).sort({ createdAt: -1 }).skip(skip).limit(pageSize).lean(),
+    WorkflowCreatorIncomeModel.countDocuments(query)
+  ]);
+  paged(res, rows.map((row: any) => ({
+    id: String(row._id),
+    sourceType: row.sourceType,
+    sourceId: String(row.sourceId),
+    grossPoints: row.grossPoints ?? 0,
+    platformFeePoints: row.platformFeePoints ?? 0,
+    incomePoints: row.incomePoints ?? 0,
+    availablePoints: row.availablePoints ?? 0,
+    usedPoints: row.usedPoints ?? 0,
+    status: row.status,
+    frozenUntil: row.frozenUntil,
+    settledAt: row.settledAt,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt
+  })), page, pageSize, total);
+}));
+
+userRouter.get("/workflow-runs", requireAuth, asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  await syncActiveWorkflowRuns({ userId: req.auth!.objectId, limit: 30 });
+  const query: Record<string, unknown> = { userId: req.auth!.objectId, deletedAt: null };
+  if (req.query.status) query.status = req.query.status;
+  if (req.query.caseContentId && Types.ObjectId.isValid(String(req.query.caseContentId))) {
+    query.caseContentId = new Types.ObjectId(String(req.query.caseContentId));
+  }
+  if (req.query.workflowVersionId && Types.ObjectId.isValid(String(req.query.workflowVersionId))) {
+    query.workflowVersionId = new Types.ObjectId(String(req.query.workflowVersionId));
+  }
+  if (req.query.isTrial !== undefined) {
+    query.isTrial = req.query.isTrial === "true";
+  }
+  const [rows, total] = await Promise.all([
+    WorkflowRunModel.find(query).sort({ createdAt: -1 }).skip(skip).limit(pageSize).lean(),
+    WorkflowRunModel.countDocuments(query)
+  ]);
+  paged(res, rows.map(toWorkflowRunPayload), page, pageSize, total);
+}));
+
+userRouter.get("/workflow-runs/:id", requireAuth, asyncHandler(async (req, res) => {
+  if (!Types.ObjectId.isValid(req.params.id)) {
+    throw new ApiError(400, "WORKFLOW_RUN_ID_INVALID", "Workflow 运行记录 ID 不合法");
+  }
+  const result = await syncWorkflowRunStatus(new Types.ObjectId(req.params.id), req.auth!.objectId);
+  ok(res, {
+    run: toWorkflowRunPayload(result.run),
+    nodes: result.nodes.map(toWorkflowRunNodePayload)
+  });
+}));
+
+userRouter.get("/workflow-runs/:id/nodes", requireAuth, asyncHandler(async (req, res) => {
+  if (!Types.ObjectId.isValid(req.params.id)) {
+    throw new ApiError(400, "WORKFLOW_RUN_ID_INVALID", "Workflow 运行记录 ID 不合法");
+  }
+  const result = await syncWorkflowRunStatus(new Types.ObjectId(req.params.id), req.auth!.objectId);
+  ok(res, result.nodes.map(toWorkflowRunNodePayload));
 }));
 
 userRouter.post("/assets/upload-token", requireAuth, uploadRateLimit, (req, res) => {
@@ -810,6 +1687,9 @@ userRouter.post("/works/:id/share-ticket", requireAuth, asyncHandler(async (req,
     await WorkModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, status: "success", deletedAt: null }),
     "仅成功作品可分享"
   );
+  if (work.lockedUntilPurchase) {
+    throw new ApiError(403, "WORK_LOCKED_UNTIL_WORKFLOW_PURCHASE", "试运行作品购买模板后才可分享");
+  }
   work.shareTicket ||= nanoid(24);
   await work.save();
   ok(res, { shareTicket: work.shareTicket, shareUrl: `/share/${work.shareTicket}` });
@@ -821,6 +1701,9 @@ userRouter.get("/works/share/:ticket", optionalAuth, asyncHandler(async (req, re
     await WorkModel.findOne({ shareTicket: ticket, status: "success", deletedAt: null }).populate("userId", "nickname avatarUrl"),
     "分享作品不存在或已失效"
   ) as any;
+  if (work.lockedUntilPurchase) {
+    throw new ApiError(403, "WORK_LOCKED_UNTIL_WORKFLOW_PURCHASE", "试运行作品购买模板后才可分享");
+  }
   if (shouldIncrementPublicWorkView(req, work._id.toString(), "share")) {
     await WorkModel.updateOne({ _id: work._id }, { $inc: { viewCount: 1 } });
     work.viewCount = Number(work.viewCount || 0) + 1;
@@ -836,6 +1719,9 @@ userRouter.get("/works/:id/download-url", optionalAuth, asyncHandler(async (req,
   const isPublic = galleryEnabled && work.galleryVisible && work.galleryStatus === "published" && work.downloadEnabled;
   const shareTicket = typeof req.query.shareTicket === "string" ? req.query.shareTicket : "";
   const isShared = Boolean(shareTicket && work.shareTicket && shareTicket === work.shareTicket && work.downloadEnabled !== false);
+  if (work.lockedUntilPurchase) {
+    throw new ApiError(403, "WORK_LOCKED_UNTIL_WORKFLOW_PURCHASE", "试运行作品购买模板后才可下载");
+  }
   if (!isOwner && !isPublic && !isShared) {
     throw new ApiError(403, "DOWNLOAD_FORBIDDEN", "该作品暂不支持下载");
   }
@@ -856,6 +1742,9 @@ userRouter.get("/works/:id/download-url", optionalAuth, asyncHandler(async (req,
 userRouter.post("/works/:id/publish-gallery", requireAuth, asyncHandler(async (req, res) => {
   await assertAppFeatureEnabled("gallery");
   const work = assertFound(await WorkModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, status: "success" }), "仅成功作品可发布到广场");
+  if (work.lockedUntilPurchase) {
+    throw new ApiError(403, "WORK_LOCKED_UNTIL_WORKFLOW_PURCHASE", "试运行作品购买模板后才可发布");
+  }
   work.galleryVisible = true;
   work.galleryStatus = "published";
   work.galleryPublishedAt = new Date();
@@ -876,7 +1765,7 @@ userRouter.post("/works/:id/unpublish-gallery", requireAuth, asyncHandler(async 
 userRouter.get("/gallery/works", optionalAuth, asyncHandler(async (req, res) => {
   await assertAppFeatureEnabled("gallery");
   const { page, pageSize, skip } = getPagination(req);
-  const query: Record<string, unknown> = { galleryVisible: true, galleryStatus: "published", status: "success", deletedAt: null };
+  const query: Record<string, unknown> = { galleryVisible: true, galleryStatus: "published", status: "success", lockedUntilPurchase: { $ne: true }, deletedAt: null };
   if (req.query.toolKey) query.toolKey = req.query.toolKey;
   if (req.query.featured) query.galleryFeatured = req.query.featured === "true";
   const [works, total] = await Promise.all([
@@ -890,7 +1779,7 @@ userRouter.get("/gallery/works", optionalAuth, asyncHandler(async (req, res) => 
 userRouter.get("/gallery/works/:id", optionalAuth, asyncHandler(async (req, res) => {
   await assertAppFeatureEnabled("gallery");
   const work = assertFound(
-    await WorkModel.findOne({ _id: req.params.id, galleryVisible: true, galleryStatus: "published", deletedAt: null })
+    await WorkModel.findOne({ _id: req.params.id, galleryVisible: true, galleryStatus: "published", lockedUntilPurchase: { $ne: true }, deletedAt: null })
       .populate("userId", "nickname avatarUrl"),
     "公开作品不存在"
   ) as any;
@@ -906,7 +1795,14 @@ userRouter.get("/credits/balance", requireAuth, asyncHandler(async (req, res) =>
     requireUser(req.auth!.objectId),
     getCreditPolicy()
   ]);
-  ok(res, { balance: user.creditBalance, pointRate: creditPolicy.pointRate });
+  const balance = Number(user.creditBalance || 0);
+  const frozen = Math.max(0, Number((user as any).creditFrozenBalance || 0));
+  ok(res, {
+    balance,
+    frozenBalance: frozen,
+    availableBalance: Math.max(0, balance - frozen),
+    pointRate: creditPolicy.pointRate
+  });
 }));
 
 userRouter.get("/credits/transactions", requireAuth, asyncHandler(async (req, res) => {

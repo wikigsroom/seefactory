@@ -14,14 +14,15 @@ import {
   AssetModel,
   AuthIdentityModel,
   AuditLogModel,
+  CaseContentModel,
+  ComponentDefinitionModel,
   CreditTransactionModel,
+  CreditRuleModel,
   CryptoAcquiringSettingModel,
   CryptoPaymentModel,
   ExportTaskModel,
   GenerationProviderConfigModel,
   GenerationTaskModel,
-  ComponentDefinitionModel,
-  CreditRuleModel,
   ModelCapabilityModel,
   PaymentOrderModel,
   PaymentProviderConfigModel,
@@ -38,7 +39,14 @@ import {
   WalletTransactionModel,
   WalletWithdrawalAddressModel,
   WalletWithdrawalModel,
-  WorkModel
+  WorkModel,
+  WorkflowCreatorIncomeModel,
+  WorkflowManifestModel,
+  WorkflowModel,
+  WorkflowPurchaseModel,
+  WorkflowRunModel,
+  WorkflowRunNodeModel,
+  WorkflowVersionModel
 } from "../models/index.js";
 import { loginAdmin, refreshAuthSession, revokeAuthSession } from "../services/auth.service.js";
 import { settleDueAgentCommissions } from "../services/agent.service.js";
@@ -89,6 +97,14 @@ const resources: Record<string, AnyModel> = {
   works: WorkModel,
   "gallery-works": WorkModel,
   "generation-tasks": GenerationTaskModel,
+  workflows: WorkflowModel,
+  "workflow-versions": WorkflowVersionModel,
+  "workflow-runs": WorkflowRunModel,
+  "workflow-run-nodes": WorkflowRunNodeModel,
+  "workflow-manifests": WorkflowManifestModel,
+  "case-contents": CaseContentModel,
+  "workflow-purchases": WorkflowPurchaseModel,
+  "workflow-creator-income": WorkflowCreatorIncomeModel,
   "credit-transactions": CreditTransactionModel,
   "credit-rules": CreditRuleModel,
   "recharge-settings": RechargeSettingModel,
@@ -141,7 +157,15 @@ function buildQueryFromParams(params: Record<string, unknown>, resource: string)
   if (params.includeDeleted !== "true") {
     query.deletedAt = null;
   }
-  if (params.status) query.status = params.status;
+  if (params.status) {
+    if (resource === "workflow-versions") {
+      query.versionStatus = params.status;
+    } else if (resource === "case-contents") {
+      query.visibility = params.status;
+    } else {
+      query.status = params.status;
+    }
+  }
   if (params.enabled) query.enabled = params.enabled === "true";
   if (params.provider) query.provider = params.provider;
   if (params.providerKey) query.providerKey = params.providerKey;
@@ -149,6 +173,9 @@ function buildQueryFromParams(params: Record<string, unknown>, resource: string)
   if (params.modality) query.modality = params.modality;
   if (params.type) query.type = params.type;
   if (params.toolKey) query.toolKey = params.toolKey;
+  if (params.caseType) query.caseType = params.caseType;
+  if (params.licenseMode) query.licenseMode = params.licenseMode;
+  if (params.visibility) query.visibility = params.visibility;
   if (params.userId && mongoose.Types.ObjectId.isValid(String(params.userId))) {
     query.userId = new mongoose.Types.ObjectId(String(params.userId));
   }
@@ -234,6 +261,63 @@ function buildQueryFromParams(params: Record<string, unknown>, resource: string)
           { upstreamJobId: keyword },
           { status: keyword },
           { errorMessage: keyword }
+        ];
+      } else if (resource === "workflows") {
+        query.$or = [
+          { title: keyword },
+          { description: keyword },
+          { editorMode: keyword },
+          { status: keyword }
+        ];
+      } else if (resource === "workflow-versions") {
+        query.$or = [
+          { title: keyword },
+          { summary: keyword },
+          { category: keyword },
+          { tags: keyword },
+          { licenseMode: keyword },
+          { visibility: keyword },
+          { versionStatus: keyword },
+          { disabledReason: keyword }
+        ];
+      } else if (resource === "case-contents") {
+        query.$or = [
+          { title: keyword },
+          { summary: keyword },
+          { category: keyword },
+          { tags: keyword },
+          { licenseMode: keyword },
+          { visibility: keyword },
+          { listingStatus: keyword },
+          { disabledReason: keyword }
+        ];
+      } else if (resource === "workflow-purchases") {
+        query.$or = [
+          { status: keyword },
+          { disabledReason: keyword }
+        ];
+      } else if (resource === "workflow-creator-income") {
+        query.$or = [
+          { sourceType: keyword },
+          { status: keyword }
+        ];
+      } else if (resource === "workflow-runs") {
+        query.$or = [
+          { status: keyword },
+          { failureReason: keyword }
+        ];
+      } else if (resource === "workflow-run-nodes") {
+        query.$or = [
+          { nodeId: keyword },
+          { componentKey: keyword },
+          { label: keyword },
+          { status: keyword },
+          { errorMessage: keyword }
+        ];
+      } else if (resource === "workflow-manifests") {
+        query.$or = [
+          { direction: keyword },
+          { sourceFilename: keyword }
         ];
       } else {
         query.$or = [{ name: keyword }, { title: keyword }, { key: keyword }, { toolKey: keyword }];
@@ -1356,7 +1440,12 @@ const genericBulkBlockedResources = new Set([
   "payment/telegram-stars-orders",
   "crypto-payments",
   "wallet-withdrawals",
-  "gallery-works"
+  "gallery-works",
+  "workflow-purchases",
+  "workflow-creator-income",
+  "workflow-runs",
+  "workflow-run-nodes",
+  "workflow-manifests"
 ]);
 
 const genericCreateBlockedResources = new Set([
@@ -1380,7 +1469,12 @@ const genericUpdateBlockedResources = new Set([
   "wallet-withdrawals",
   "assets",
   "works",
-  "commission-records"
+  "commission-records",
+  "workflow-purchases",
+  "workflow-creator-income",
+  "workflow-runs",
+  "workflow-run-nodes",
+  "workflow-manifests"
 ]);
 
 const genericDeleteRestoreBlockedResources = new Set([

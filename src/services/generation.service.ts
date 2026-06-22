@@ -733,6 +733,7 @@ export async function createGenerationTask(options: {
   inputAssetIds?: Types.ObjectId[];
   inputAssets?: Record<string, Types.ObjectId[]>;
   retryFromTaskId?: Types.ObjectId;
+  creditMode?: "immediate" | "external";
 }) {
   const {
     tool,
@@ -770,15 +771,17 @@ export async function createGenerationTask(options: {
       }
 
       const taskId = new Types.ObjectId();
-      const consume = await adjustCredits({
-        userId: options.user._id,
-        type: "consume",
-        amount: -costPoints,
-        reason: "generation_task",
-        relatedId: taskId,
-        idempotencyKey: `generation_consume:${taskId.toString()}`,
-        session
-      });
+      const consume = options.creditMode === "external"
+        ? null
+        : await adjustCredits({
+          userId: options.user._id,
+          type: "consume",
+          amount: -costPoints,
+          reason: "generation_task",
+          relatedId: taskId,
+          idempotencyKey: `generation_consume:${taskId.toString()}`,
+          session
+        });
 
       const taskRows = await GenerationTaskModel.create([{
         _id: taskId,
@@ -794,7 +797,7 @@ export async function createGenerationTask(options: {
         inputAssets: validated.inputAssets,
         status: "queued",
         costPoints,
-        consumedTransactionId: consume._id,
+        consumedTransactionId: consume?._id,
         retryFromTaskId: options.retryFromTaskId,
         modelKey: modelMeta.modelKey,
         capabilityKey: modelMeta.capabilityKey,
@@ -907,7 +910,7 @@ export async function claimNextGenerationTask() {
 
 export async function rollbackTask(taskId: Types.ObjectId, reason: string) {
   const task = assertFound(await GenerationTaskModel.findById(taskId), "生成任务不存在");
-  if (task.rollbackTransactionId || !task.costPoints) {
+  if (task.rollbackTransactionId || !task.consumedTransactionId || !task.costPoints) {
     return task;
   }
   const policy = await getCreditPolicy();

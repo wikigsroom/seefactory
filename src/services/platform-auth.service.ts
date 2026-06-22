@@ -6,6 +6,7 @@ import { ApiError } from "../utils/apiError.js";
 
 export type PlatformProvider =
   | "telegram-tma"
+  | "h5-telegram"
   | "wechat-miniapp"
   | "alipay-miniapp"
   | "douyin-miniapp"
@@ -25,6 +26,7 @@ export type PlatformLoginPayload = {
   codeVerifier?: string;
   redirectUri?: string;
   state?: string;
+  telegramAuth?: Record<string, unknown>;
 };
 
 export type VerifiedPlatformIdentity = {
@@ -125,6 +127,42 @@ function verifyTelegramInitData(payload: PlatformLoginPayload): VerifiedPlatform
     appId: payload.appId || "telegram",
     nickname,
     avatarUrl: user.photo_url
+  };
+}
+
+function verifyTelegramLoginWidget(payload: PlatformLoginPayload): VerifiedPlatformIdentity {
+  const raw = payload.telegramAuth || payload as Record<string, unknown>;
+  const botToken = requireConfig(env.TELEGRAM_BOT_TOKEN, "TELEGRAM_BOT_TOKEN");
+  const receivedHash = String(raw.hash || "");
+  if (!receivedHash) {
+    throw new ApiError(401, "TELEGRAM_LOGIN_WIDGET_INVALID", "Telegram Login Widget 缺少签名");
+  }
+  const entries = Object.entries(raw)
+    .filter(([key, value]) => key !== "hash" && value !== undefined && value !== null && value !== "")
+    .map(([key, value]) => [key, String(value)] as const)
+    .sort(([a], [b]) => a.localeCompare(b));
+  const dataCheckString = entries.map(([key, value]) => `${key}=${value}`).join("\n");
+  const secretKey = crypto.createHash("sha256").update(botToken).digest();
+  const expectedHash = crypto.createHmac("sha256", secretKey).update(dataCheckString).digest("hex");
+  const expected = Buffer.from(expectedHash, "hex");
+  const received = Buffer.from(receivedHash, "hex");
+  if (expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) {
+    throw new ApiError(401, "TELEGRAM_LOGIN_WIDGET_INVALID", "Telegram Login Widget 签名校验失败");
+  }
+  const authDate = Number(raw.auth_date || 0);
+  if (!authDate || Date.now() / 1000 - authDate > env.TELEGRAM_AUTH_MAX_AGE_SECONDS) {
+    throw new ApiError(401, "TELEGRAM_LOGIN_WIDGET_EXPIRED", "Telegram Web 登录凭证已过期，请重新授权");
+  }
+  if (!raw.id) {
+    throw new ApiError(401, "TELEGRAM_LOGIN_WIDGET_USER_MISSING", "Telegram Web 登录凭证缺少用户 ID");
+  }
+  const nickname = [raw.first_name, raw.last_name].filter(Boolean).join(" ") || String(raw.username || "");
+  return {
+    provider: "h5-telegram",
+    providerUserId: String(raw.id),
+    appId: payload.appId || "telegram",
+    nickname,
+    avatarUrl: raw.photo_url ? String(raw.photo_url) : undefined
   };
 }
 
@@ -434,6 +472,7 @@ export async function verifyPlatformLogin(provider: PlatformProvider, payload: P
   if (fallback) return fallback;
 
   if (provider === "telegram-tma") return verifyTelegramInitData(payload);
+  if (provider === "h5-telegram") return verifyTelegramLoginWidget(payload);
   if (provider === "wechat-miniapp") return verifyWechat(payload);
   if (provider === "alipay-miniapp") return verifyAlipay(payload);
   if (provider === "douyin-miniapp") return verifyDouyin(payload);

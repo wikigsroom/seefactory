@@ -5,6 +5,8 @@ import {
   processGenerationTask,
   requeueStaleGenerationTasks
 } from "../services/generation.service.js";
+import { settleExpiredWorkflowCreatorIncomes } from "../services/workflow-income.service.js";
+import { syncActiveWorkflowRuns } from "../services/workflow.service.js";
 
 type StopWorker = () => void;
 
@@ -37,6 +39,8 @@ export function startGenerationWorker(): StopWorker {
           }
         }
       }
+      await syncActiveWorkflowRuns({ limit: batchSize * 4 });
+      await settleExpiredWorkflowCreatorIncomes({ limit: batchSize * 4 });
     } catch (error) {
       console.error("Generation worker tick failed", error);
     } finally {

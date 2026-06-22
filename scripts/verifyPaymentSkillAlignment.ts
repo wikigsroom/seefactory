@@ -232,6 +232,7 @@ assertIncludes(adminRoutesSource, 'adminRouter.get("/wallet-withdrawals"', "Admi
 assertIncludes(adminRoutesSource, 'adminRouter.patch("/wallet-withdrawals/:id"', "Admin APIs must keep a closed withdrawal review route for legacy clients.");
 assertIncludes(adminRoutesSource, "throwWalletWithdrawalClosed()", "Admin withdrawal review route must return the closed-withdrawal guard.");
 assertNotIncludes(adminRoutesSource, "adminUpdateWalletWithdrawal", "Admin routes must not invoke withdrawal approval, rejection or payout logic.");
+assertNotIncludes(adminRoutesSource, "payoutRef.trim()", "Closed withdrawal route must not trim or persist payout references.");
 
 assertIncludes(walletServiceSource, "session.withTransaction", "Legacy crypto wallet settlement must use Mongo transactions.");
 assertIncludes(walletServiceSource, "refType: \"crypto_payment\"", "Legacy crypto wallet records must remain linkable by historical transaction reference.");

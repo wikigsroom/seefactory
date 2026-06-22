@@ -36,6 +36,7 @@ const userSchema = withBase(
     status: { type: String, enum: ["active", "disabled", "deleted"], default: "active", index: true },
     passwordHash: { type: String },
     creditBalance: { type: Number, default: 0 },
+    creditFrozenBalance: { type: Number, default: 0 },
     agreementVersion: { type: String },
     primaryIdentityId: { type: objectId, ref: "AuthIdentity" },
     lastLoginAt: { type: Date },
@@ -391,6 +392,13 @@ const workSchema = withBase(
     galleryPublishedAt: { type: Date },
     galleryFeatured: { type: Boolean, default: false, index: true },
     gallerySort: { type: Number, default: 0 },
+    sourceWorkflowVersionId: { type: objectId, ref: "WorkflowVersion", index: true },
+    sourceCaseContentId: { type: objectId, ref: "CaseContent", index: true },
+    templateCreatorUserId: { type: objectId, ref: "User", index: true },
+    generatedByWorkflowRunId: { type: objectId, ref: "WorkflowRun", index: true },
+    isTrialOutput: { type: Boolean, default: false, index: true },
+    lockedUntilPurchase: { type: Boolean, default: false, index: true },
+    isIntermediateOutput: { type: Boolean, default: false, index: true },
     viewCount: { type: Number, default: 0 },
     likeCount: { type: Number, default: 0 }
   }).index({ userId: 1, deletedAt: 1, createdAt: -1 })
@@ -399,12 +407,202 @@ const workSchema = withBase(
     .index({ galleryVisible: 1, galleryStatus: 1, galleryFeatured: -1, gallerySort: -1, galleryPublishedAt: -1 })
 );
 
+const workflowSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    title: { type: String, required: true },
+    description: { type: String, default: "" },
+    coverUrl: { type: String, default: "" },
+    graph: { type: Schema.Types.Mixed, default: { schemaVersion: "seeFactory.workflow.v1", nodes: [], edges: [] } },
+    editorMode: { type: String, enum: ["graph", "linear"], default: "graph", index: true },
+    status: { type: String, enum: ["draft", "published", "archived"], default: "draft", index: true },
+    latestVersionId: { type: objectId, ref: "WorkflowVersion" },
+    lineageSourceWorkflowVersionId: { type: objectId, ref: "WorkflowVersion" },
+    isImportedFromSeeflow: { type: Boolean, default: false, index: true }
+  }).index({ userId: 1, status: 1, updatedAt: -1 })
+);
+
+const workflowVersionSchema = withBase(
+  new Schema({
+    workflowId: { type: objectId, ref: "Workflow", required: true, index: true },
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    version: { type: Number, default: 1 },
+    title: { type: String, required: true },
+    summary: { type: String, default: "" },
+    coverUrl: { type: String, default: "" },
+    tags: [{ type: String }],
+    category: { type: String, default: "", index: true },
+    graph: { type: Schema.Types.Mixed, default: {} },
+    runForm: { type: Schema.Types.Mixed, default: {} },
+    licenseMode: { type: String, enum: ["open_free", "closed_paid"], default: "open_free", index: true },
+    pricePoints: { type: Number, default: 0 },
+    allowClone: { type: Boolean, default: true, index: true },
+    allowExport: { type: Boolean, default: true },
+    purchaseRequired: { type: Boolean, default: false, index: true },
+    commissionRate: { type: Number, default: 0.15 },
+    editorMode: { type: String, enum: ["graph", "linear"], default: "graph", index: true },
+    versionStatus: { type: String, enum: ["active", "hidden", "disabled"], default: "active", index: true },
+    visibility: { type: String, enum: ["listed", "hidden", "disabled"], default: "listed", index: true },
+    deletedByAuthorAt: { type: Date },
+    disabledReason: { type: String, default: "" },
+    replacementPolicy: { type: Schema.Types.Mixed, default: {} },
+    replacementAvailable: { type: Boolean, default: false },
+    lineageSourceWorkflowVersionId: { type: objectId, ref: "WorkflowVersion", index: true },
+    isImportedFromSeeflow: { type: Boolean, default: false, index: true },
+    trialEnabled: { type: Boolean, default: false, index: true },
+    trialLimitPerUser: { type: Number, default: 0 },
+    publishLimitPolicyRef: { type: String, default: "" },
+    priceLockedAt: { type: Date },
+    publishAgreementAcceptedAt: { type: Date }
+  }).index({ workflowId: 1, version: 1 }, { unique: true })
+    .index({ visibility: 1, licenseMode: 1, createdAt: -1 })
+);
+
+const caseContentSchema = withBase(
+  new Schema({
+    caseType: { type: String, enum: ["prompt", "work", "workflow"], required: true, index: true },
+    title: { type: String, required: true },
+    coverUrl: { type: String, default: "" },
+    summary: { type: String, default: "" },
+    tags: [{ type: String }],
+    category: { type: String, default: "", index: true },
+    sourceId: { type: objectId, index: true },
+    sourceVersionId: { type: objectId, index: true },
+    toolKey: { type: String, default: "", index: true },
+    workflowVersionId: { type: objectId, ref: "WorkflowVersion", index: true },
+    creatorUserId: { type: objectId, ref: "User", index: true },
+    licenseMode: { type: String, enum: ["open_free", "closed_paid"], default: "open_free", index: true },
+    pricePoints: { type: Number, default: 0 },
+    purchaseRequired: { type: Boolean, default: false, index: true },
+    allowClone: { type: Boolean, default: true },
+    allowExport: { type: Boolean, default: true },
+    commissionRate: { type: Number, default: 0.15 },
+    lineageSourceWorkflowVersionId: { type: objectId, ref: "WorkflowVersion", index: true },
+    isImportedFromSeeflow: { type: Boolean, default: false, index: true },
+    trialEnabled: { type: Boolean, default: false, index: true },
+    trialLimitPerUser: { type: Number, default: 0 },
+    visibility: { type: String, enum: ["listed", "hidden", "disabled"], default: "listed", index: true },
+    listingStatus: { type: String, enum: ["listed", "hidden", "disabled"], default: "listed", index: true },
+    deletedByAuthorAt: { type: Date },
+    disabledReason: { type: String, default: "" },
+    replacementAvailable: { type: Boolean, default: false },
+    publishLimitPolicyRef: { type: String, default: "" },
+    prompt: { type: String, default: "" },
+    params: { type: Schema.Types.Mixed, default: {} },
+    costPoints: { type: Number, default: 0 },
+    featured: { type: Boolean, default: false, index: true },
+    sort: { type: Number, default: 0 },
+    public: { type: Boolean, default: true, index: true },
+    purchaseCount: { type: Number, default: 0 },
+    runCount: { type: Number, default: 0 },
+    trialRunCount: { type: Number, default: 0 },
+    cloneCount: { type: Number, default: 0 },
+    favoriteCount: { type: Number, default: 0 }
+  }).index({ caseType: 1, visibility: 1, public: 1, featured: -1, sort: -1, createdAt: -1 })
+    .index({ title: "text", tags: "text", summary: "text", prompt: "text" })
+);
+
+const workflowPurchaseSchema = withBase(
+  new Schema({
+    workflowVersionId: { type: objectId, ref: "WorkflowVersion", required: true, index: true },
+    caseContentId: { type: objectId, ref: "CaseContent", required: true, index: true },
+    buyerUserId: { type: objectId, ref: "User", required: true, index: true },
+    creatorUserId: { type: objectId, ref: "User", required: true, index: true },
+    pricePoints: { type: Number, default: 0 },
+    platformFeePoints: { type: Number, default: 0 },
+    creatorIncomePoints: { type: Number, default: 0 },
+    status: { type: String, enum: ["active", "disabled"], default: "active", index: true },
+    purchasedAt: { type: Date, default: Date.now, index: true },
+    runnable: { type: Boolean, default: true, index: true },
+    disabledReason: { type: String, default: "" },
+    replacementAvailable: { type: Boolean, default: false }
+  }).index({ workflowVersionId: 1, buyerUserId: 1 }, { unique: true })
+);
+
+const workflowCreatorIncomeSchema = withBase(
+  new Schema({
+    creatorUserId: { type: objectId, ref: "User", required: true, index: true },
+    sourceType: { type: String, enum: ["workflow_purchase"], default: "workflow_purchase", index: true },
+    sourceId: { type: objectId, required: true, index: true },
+    grossPoints: { type: Number, default: 0 },
+    platformFeePoints: { type: Number, default: 0 },
+    incomePoints: { type: Number, default: 0 },
+    availablePoints: { type: Number, default: 0 },
+    usedPoints: { type: Number, default: 0 },
+    status: { type: String, enum: ["frozen", "available"], default: "frozen", index: true },
+    frozenUntil: { type: Date, index: true },
+    settledAt: { type: Date }
+  }).index({ creatorUserId: 1, status: 1, createdAt: -1 })
+);
+
+const workflowRunSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    workflowId: { type: objectId, ref: "Workflow", index: true },
+    workflowVersionId: { type: objectId, ref: "WorkflowVersion", index: true },
+    caseContentId: { type: objectId, ref: "CaseContent", index: true },
+    templateCreatorUserId: { type: objectId, ref: "User", index: true },
+    status: { type: String, enum: ["queued", "processing", "success", "failed", "canceled"], default: "queued", index: true },
+    isTrial: { type: Boolean, default: false, index: true },
+    input: { type: Schema.Types.Mixed, default: {} },
+    params: { type: Schema.Types.Mixed, default: {} },
+    estimatedPoints: { type: Number, default: 0 },
+    actualPoints: { type: Number, default: 0 },
+    frozenPoints: { type: Number, default: 0 },
+    settledPoints: { type: Number, default: 0 },
+    releasedPoints: { type: Number, default: 0 },
+    freezeTransactionId: { type: objectId, ref: "CreditTransaction" },
+    settleTransactionId: { type: objectId, ref: "CreditTransaction" },
+    releaseTransactionId: { type: objectId, ref: "CreditTransaction" },
+    outputWorkIds: [{ type: objectId, ref: "Work" }],
+    intermediateWorkIds: [{ type: objectId, ref: "Work" }],
+    failureReason: { type: String, default: "" },
+    startedAt: { type: Date },
+    finishedAt: { type: Date }
+  }).index({ userId: 1, createdAt: -1 })
+    .index({ caseContentId: 1, userId: 1, isTrial: 1 })
+);
+
+const workflowRunNodeSchema = withBase(
+  new Schema({
+    workflowRunId: { type: objectId, ref: "WorkflowRun", required: true, index: true },
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    workflowVersionId: { type: objectId, ref: "WorkflowVersion", index: true },
+    generationTaskId: { type: objectId, ref: "GenerationTask", index: true },
+    workId: { type: objectId, ref: "Work", index: true },
+    nodeId: { type: String, required: true },
+    componentKey: { type: String, default: "" },
+    label: { type: String, default: "" },
+    status: { type: String, enum: ["queued", "processing", "success", "failed", "skipped"], default: "queued", index: true },
+    input: { type: Schema.Types.Mixed, default: {} },
+    output: { type: Schema.Types.Mixed, default: {} },
+    costPoints: { type: Number, default: 0 },
+    isTerminalOutput: { type: Boolean, default: false, index: true },
+    isIntermediateOutput: { type: Boolean, default: false, index: true },
+    errorMessage: { type: String, default: "" },
+    startedAt: { type: Date },
+    finishedAt: { type: Date }
+  }).index({ workflowRunId: 1, nodeId: 1 })
+);
+
+const workflowManifestSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    workflowId: { type: objectId, ref: "Workflow", index: true },
+    workflowVersionId: { type: objectId, ref: "WorkflowVersion", index: true },
+    direction: { type: String, enum: ["import", "export"], required: true, index: true },
+    manifest: { type: Schema.Types.Mixed, default: {} },
+    sourceFilename: { type: String, default: "" }
+  }).index({ userId: 1, createdAt: -1 })
+);
+
 const creditTransactionSchema = withBase(
   new Schema({
     userId: { type: objectId, ref: "User", required: true, index: true },
-    type: { type: String, enum: ["grant", "consume", "rollback", "recharge", "adjust", "direct_pay_grant"], required: true },
+    type: { type: String, enum: ["grant", "consume", "rollback", "recharge", "adjust", "direct_pay_grant", "freeze", "settle_freeze", "release_freeze", "workflow_income"], required: true },
     amount: { type: Number, required: true },
     balanceAfter: { type: Number, required: true },
+    frozenAfter: { type: Number, default: 0 },
     reason: { type: String },
     relatedId: { type: objectId },
     operatorId: { type: objectId, ref: "User" },
@@ -694,6 +892,14 @@ export const ProviderJobModel = modelOf("ProviderJob", providerJobSchema);
 export const GenerationTaskModel = modelOf("GenerationTask", generationTaskSchema);
 export const GenerationProviderConfigModel = modelOf("GenerationProviderConfig", providerConfigSchema);
 export const WorkModel = modelOf("Work", workSchema);
+export const WorkflowModel = modelOf("Workflow", workflowSchema);
+export const WorkflowVersionModel = modelOf("WorkflowVersion", workflowVersionSchema);
+export const WorkflowRunModel = modelOf("WorkflowRun", workflowRunSchema);
+export const WorkflowRunNodeModel = modelOf("WorkflowRunNode", workflowRunNodeSchema);
+export const WorkflowManifestModel = modelOf("WorkflowManifest", workflowManifestSchema);
+export const CaseContentModel = modelOf("CaseContent", caseContentSchema);
+export const WorkflowPurchaseModel = modelOf("WorkflowPurchase", workflowPurchaseSchema);
+export const WorkflowCreatorIncomeModel = modelOf("WorkflowCreatorIncome", workflowCreatorIncomeSchema);
 export const CreditTransactionModel = modelOf("CreditTransaction", creditTransactionSchema);
 export const CreditRuleModel = modelOf("CreditRule", simpleConfigSchema);
 export const RechargeSettingModel = modelOf("RechargeSetting", simpleConfigSchema);
