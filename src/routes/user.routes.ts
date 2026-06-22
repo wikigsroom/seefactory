@@ -771,6 +771,190 @@ const workflowRunSchema = z.object({
   params: z.record(z.any()).optional().default({})
 });
 
+type WorkflowRunInputPayload = z.infer<typeof workflowRunSchema>;
+
+function workflowRunFormFields(runForm: unknown) {
+  const fields = runForm && typeof runForm === "object" && Array.isArray((runForm as any).fields)
+    ? (runForm as any).fields
+    : [];
+  return fields.filter((field: any) => field && typeof field === "object" && String(field.key || "").trim());
+}
+
+function workflowRunFieldType(field: any) {
+  const raw = String(field.type || field.component || field.inputType || "").toLowerCase();
+  if (raw === "checkbox") return "boolean";
+  if (raw === "radio") return "select";
+  if (raw === "prompt") return "textarea";
+  return raw || "text";
+}
+
+function workflowRunFieldLabel(field: any) {
+  return String(field.label || field.title || field.name || field.key || "运行参数");
+}
+
+function workflowRunFieldOptions(field: any) {
+  const source = Array.isArray(field.options)
+    ? field.options
+    : Array.isArray(field.enum)
+      ? field.enum
+      : Array.isArray(field.choices)
+        ? field.choices
+        : [];
+  return source.map((item: any) => {
+    if (item && typeof item === "object") return String(item.value ?? item.key ?? item.id ?? item.label ?? "");
+    return String(item ?? "");
+  }).filter(Boolean);
+}
+
+function isWorkflowRunUploadField(field: any) {
+  return ["upload", "multiupload", "asset", "assets", "file", "image", "video", "audio", "media"].includes(workflowRunFieldType(field));
+}
+
+function workflowRunUploadMaxCount(field: any) {
+  const raw = Number(field.maxCount ?? (field.multiple || workflowRunFieldType(field) === "multiupload" || workflowRunFieldType(field) === "assets" ? 6 : 1));
+  return Number.isFinite(raw) ? Math.max(1, Math.min(12, Math.floor(raw))) : 1;
+}
+
+function workflowRunUploadMinCount(field: any) {
+  const raw = Number(field.minCount ?? (field.required ? 1 : 0));
+  return Number.isFinite(raw) ? Math.max(0, Math.min(workflowRunUploadMaxCount(field), Math.floor(raw))) : 0;
+}
+
+function workflowRunAssetSlotKey(field: any) {
+  const key = String(field.key || "").trim();
+  if (field.slotKey) return String(field.slotKey).trim();
+  if (key.startsWith("inputAssets.")) return key.slice("inputAssets.".length);
+  return key;
+}
+
+function workflowRunAssetIds(value: unknown) {
+  const raw = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(/[,，\s]+/)
+      : [];
+  return raw.map((item) => String(item || "").trim()).filter(Boolean);
+}
+
+function workflowRunDefaultValue(field: any) {
+  if (field.defaultValue !== undefined) return field.defaultValue;
+  if (field.default !== undefined) return field.default;
+  return undefined;
+}
+
+function workflowRunRawValue(body: WorkflowRunInputPayload, field: any) {
+  const key = String(field.key || "").trim();
+  const nodeId = String(field.nodeId || field.targetNodeId || field.scopeNodeId || "").trim();
+  const input = body.input || {};
+  const params = body.params || {};
+  if (nodeId) {
+    const scopedInput = input[nodeId] && typeof input[nodeId] === "object" ? input[nodeId] : {};
+    const scopedParams = params[nodeId] && typeof params[nodeId] === "object" ? params[nodeId] : {};
+    return (scopedInput as any)[key] ?? (scopedParams as any)[key] ?? workflowRunDefaultValue(field);
+  }
+  return input[key] ?? params[key] ?? workflowRunDefaultValue(field);
+}
+
+function workflowRunValueIsEmpty(value: unknown) {
+  return value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
+}
+
+function normalizeWorkflowRunValue(field: any, value: unknown) {
+  const type = workflowRunFieldType(field);
+  if (type === "number" || type === "range" || type === "integer") {
+    if (workflowRunValueIsEmpty(value)) return "";
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) {
+      throw new ApiError(422, "WORKFLOW_RUN_FIELD_INVALID", `${workflowRunFieldLabel(field)} 必须是数字。`, {
+        fieldErrors: { [String(field.key)]: "请输入有效数字" },
+        action: "fix_form"
+      });
+    }
+    return type === "integer" ? Math.trunc(parsed) : parsed;
+  }
+  if (type === "boolean") {
+    if (typeof value === "string") return ["true", "1", "yes", "on"].includes(value.toLowerCase());
+    return Boolean(value);
+  }
+  if (Array.isArray(value)) return value.map((item) => String(item || "").trim()).filter(Boolean);
+  return typeof value === "string" ? value.trim() : value;
+}
+
+function assignWorkflowRunValue(target: Record<string, any>, field: any, value: unknown) {
+  const key = String(field.key || "").trim();
+  const nodeId = String(field.nodeId || field.targetNodeId || field.scopeNodeId || "").trim();
+  if (!nodeId) {
+    target[key] = value;
+    return;
+  }
+  target[nodeId] = target[nodeId] && typeof target[nodeId] === "object" ? target[nodeId] : {};
+  target[nodeId][key] = value;
+}
+
+function sanitizeWorkflowRunInputByRunForm(body: WorkflowRunInputPayload, runForm: unknown): WorkflowRunInputPayload {
+  const input: Record<string, any> = {};
+  const params: Record<string, any> = {};
+  const inputAssets: Record<string, string[]> = {};
+  for (const field of workflowRunFormFields(runForm)) {
+    const key = String(field.key || "").trim();
+    const label = workflowRunFieldLabel(field);
+    const rawValue = workflowRunRawValue(body, field);
+    if (isWorkflowRunUploadField(field)) {
+      const ids = workflowRunAssetIds(rawValue);
+      const minCount = workflowRunUploadMinCount(field);
+      const maxCount = workflowRunUploadMaxCount(field);
+      if (ids.length < minCount) {
+        throw new ApiError(422, "WORKFLOW_RUN_FIELD_REQUIRED", `请上传${label}。`, {
+          fieldErrors: { [key]: "请上传素材" },
+          action: "fix_form"
+        });
+      }
+      if (ids.length > maxCount) {
+        throw new ApiError(422, "WORKFLOW_RUN_FIELD_INVALID", `${label}最多上传 ${maxCount} 个素材。`, {
+          fieldErrors: { [key]: `最多上传 ${maxCount} 个素材` },
+          action: "fix_form"
+        });
+      }
+      const invalidId = ids.find((id) => !Types.ObjectId.isValid(id));
+      if (invalidId) {
+        throw new ApiError(422, "WORKFLOW_RUN_FIELD_INVALID", `${label}包含无效素材。`, {
+          fieldErrors: { [key]: "素材 ID 无效" },
+          action: "fix_form"
+        });
+      }
+      if (!ids.length) continue;
+      input[key] = ids;
+      const slotKey = workflowRunAssetSlotKey(field);
+      if (key === "inputAssetIds" || slotKey === "inputAssetIds") {
+        input.inputAssetIds = Array.from(new Set([...(input.inputAssetIds || []), ...ids]));
+      } else {
+        inputAssets[slotKey] = ids;
+      }
+      continue;
+    }
+
+    const value = normalizeWorkflowRunValue(field, rawValue);
+    if (field.required && workflowRunValueIsEmpty(value)) {
+      throw new ApiError(422, "WORKFLOW_RUN_FIELD_REQUIRED", `请填写${label}。`, {
+        fieldErrors: { [key]: "该字段必填" },
+        action: "fix_form"
+      });
+    }
+    if (workflowRunValueIsEmpty(value) && workflowRunFieldType(field) !== "boolean") continue;
+    const options = workflowRunFieldOptions(field);
+    if (options.length && !options.includes(String(value))) {
+      throw new ApiError(422, "WORKFLOW_RUN_FIELD_INVALID", `${label}不在允许选项内。`, {
+        fieldErrors: { [key]: "请选择允许的选项" },
+        action: "fix_form"
+      });
+    }
+    assignWorkflowRunValue(input, field, value);
+    if (key !== "prompt") assignWorkflowRunValue(params, field, value);
+  }
+  if (Object.keys(inputAssets).length) input.inputAssets = inputAssets;
+  return { input, params };
+}
+
 const workflowImportSchema = z.object({
   manifest: z.record(z.any()),
   title: z.string().trim().optional()
@@ -2063,11 +2247,12 @@ userRouter.post("/workflow-cases/:id/trial-run", requireAuth, generationRateLimi
     throw new ApiError(403, "WORKFLOW_TRIAL_UNAVAILABLE", trialAccess.runBlockedReason || "该 workflow 暂不开放购买前试运行。");
   }
   const user = await requireUser(req.auth!.objectId);
+  const runInput = sanitizeWorkflowRunInputByRunForm(body, version.runForm);
   const result = await startWorkflowCaseRun({
     user: user as any,
     caseContent,
     version,
-    input: body,
+    input: runInput,
     isTrial: true
   });
   await CaseContentModel.updateOne({ _id: caseContent._id }, { $inc: { trialRunCount: 1 } });
@@ -2142,11 +2327,12 @@ userRouter.post("/workflow-cases/:id/run", requireAuth, generationRateLimit, asy
     );
   }
   const user = await requireUser(req.auth!.objectId);
+  const runInput = sanitizeWorkflowRunInputByRunForm(body, version.runForm);
   const result = await startWorkflowCaseRun({
     user: user as any,
     caseContent,
     version,
-    input: body,
+    input: runInput,
     isTrial: false
   });
   await CaseContentModel.updateOne({ _id: caseContent._id }, { $inc: { runCount: 1 } });
