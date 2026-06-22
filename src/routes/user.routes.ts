@@ -1314,6 +1314,74 @@ userRouter.post("/workflows/:id/estimate", requireAuth, asyncHandler(async (req,
   });
 }));
 
+userRouter.post("/workflows/:id/run", requireAuth, generationRateLimit, asyncHandler(async (req, res) => {
+  const body = workflowRunSchema.parse(req.body || {});
+  const workflow = assertFound(
+    await WorkflowModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, deletedAt: null }).lean(),
+    "Workflow 不存在"
+  ) as any;
+  const graph = normalizedWorkflowGraph(workflow.graph);
+  const validation = await workflowAvailabilityResult(graph);
+  if (!validation.valid) {
+    throw new ApiError(422, "WORKFLOW_GRAPH_INVALID", validation.errors[0] || "Workflow 校验未通过。", {
+      fieldErrors: { graph: validation.errors.join("；") || "Workflow 校验未通过。" },
+      action: "fix_workflow"
+    });
+  }
+  const snapshotVersion = 100000 + (await WorkflowVersionModel.countDocuments({ workflowId: workflow._id }));
+  const version = await WorkflowVersionModel.create({
+    workflowId: workflow._id,
+    userId: req.auth!.objectId,
+    version: snapshotVersion,
+    title: workflow.title,
+    summary: workflow.description || "",
+    coverUrl: workflow.coverUrl || "",
+    graph,
+    runForm: {},
+    licenseMode: "open_free",
+    pricePoints: 0,
+    allowClone: false,
+    allowExport: false,
+    purchaseRequired: false,
+    editorMode: workflow.editorMode || "graph",
+    visibility: "hidden",
+    versionStatus: "hidden",
+    publishAgreementAcceptedAt: new Date()
+  });
+  const caseContent = await CaseContentModel.create({
+    caseType: "workflow",
+    title: `${workflow.title} 测试运行`,
+    summary: workflow.description || "",
+    coverUrl: workflow.coverUrl || "",
+    sourceId: workflow._id,
+    sourceVersionId: version._id,
+    workflowVersionId: version._id,
+    creatorUserId: req.auth!.objectId,
+    licenseMode: "open_free",
+    pricePoints: 0,
+    purchaseRequired: false,
+    allowClone: false,
+    allowExport: false,
+    visibility: "hidden",
+    listingStatus: "hidden",
+    public: false,
+    costPoints: estimateWorkflowPoints(graph)
+  });
+  const user = await requireUser(req.auth!.objectId);
+  const result = await startWorkflowCaseRun({
+    user: user as any,
+    caseContent: caseContent.toObject ? caseContent.toObject() : caseContent,
+    version: version.toObject ? version.toObject() : version,
+    input: body,
+    isTrial: false
+  });
+  await CaseContentModel.updateOne({ _id: caseContent._id }, { $inc: { runCount: 1 } });
+  created(res, {
+    run: toWorkflowRunPayload(result.run),
+    nodes: result.nodes.map(toWorkflowRunNodePayload)
+  });
+}));
+
 userRouter.post("/workflows/:id/clone", requireAuth, asyncHandler(async (req, res) => {
   const workflow = assertFound(
     await WorkflowModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, deletedAt: null }).lean(),
