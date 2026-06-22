@@ -48,7 +48,7 @@ import {
   toWorkflowRunPayload
 } from "../services/workflow.service.js";
 import { settleExpiredWorkflowCreatorIncomes } from "../services/workflow-income.service.js";
-import { getWorkflowPublishPolicy } from "../services/workflow-policy.service.js";
+import { getWorkflowPublishPolicy, type WorkflowPublishPolicy } from "../services/workflow-policy.service.js";
 import { adjustCredits } from "../services/credit.service.js";
 import { allowedProvidersForRuntime, applyPlatformPaymentCallback, createCryptoOrder, createPaymentOrder, createPlatformPaymentOrder, createTelegramStarsOrder, handleTelegramStarsUpdate, syncCryptoPaymentStatus } from "../services/payment.service.js";
 import {
@@ -236,6 +236,90 @@ function workflowModelNodeCount(graph: any) {
   return normalizedWorkflowGraph(graph).nodes.filter((node: any) => workflowNodeToolKey(node)).length;
 }
 
+function workflowEdgeSource(edge: any) {
+  return String(edge?.source || edge?.from || edge?.sourceNodeId || "").trim();
+}
+
+function workflowEdgeTarget(edge: any) {
+  return String(edge?.target || edge?.to || edge?.targetNodeId || "").trim();
+}
+
+function hasAdvancedLinearNodeConfig(node: any) {
+  const config = workflowNodeConfig(node);
+  const keywordSource = [
+    node?.type,
+    node?.nodeType,
+    node?.componentKey,
+    config.type,
+    config.nodeType,
+    config.componentKey
+  ].map((item) => String(item || "").toLowerCase()).join(" ");
+  if (/\b(condition|branch|switch|router|loop|for|foreach|while|parallel|dag)\b/.test(keywordSource)) return true;
+  return Boolean(
+    config.condition ||
+    config.conditions ||
+    config.branch ||
+    config.branches ||
+    config.loop ||
+    config.loopConfig ||
+    config.parallel ||
+    config.expression
+  );
+}
+
+function validateLinearWorkflowGraphShape(graphInput: any, policy: WorkflowPublishPolicy) {
+  const graph = normalizedWorkflowGraph(graphInput);
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const orderedNodeIds = graph.nodes.map((node: any, index: number) => workflowNodeId(node, index));
+  const nodeCount = orderedNodeIds.length;
+  const modelNodeCount = workflowModelNodeCount(graph);
+
+  if (nodeCount > policy.maxLinearSteps) {
+    errors.push(`小程序线性链最多允许 ${policy.maxLinearSteps} 个节点。`);
+  }
+  if (modelNodeCount > policy.maxLinearModelNodes) {
+    errors.push(`小程序线性链最多允许 ${policy.maxLinearModelNodes} 个 AI 模型节点。`);
+  }
+
+  const expectedEdgeCount = Math.max(0, nodeCount - 1);
+  if (graph.edges.length !== expectedEdgeCount) {
+    errors.push(`小程序线性链必须按节点顺序一对一连接，当前需要 ${expectedEdgeCount} 条顺序连线。`);
+  }
+
+  graph.edges.forEach((edge: any, index: number) => {
+    const expectedSource = orderedNodeIds[index];
+    const expectedTarget = orderedNodeIds[index + 1];
+    const source = workflowEdgeSource(edge);
+    const target = workflowEdgeTarget(edge);
+    if (source !== expectedSource || target !== expectedTarget) {
+      errors.push(`第 ${index + 1} 条连线必须是 ${expectedSource || "-"} -> ${expectedTarget || "-"}。`);
+    }
+  });
+
+  graph.nodes.forEach((node: any, index: number) => {
+    if (hasAdvancedLinearNodeConfig(node)) {
+      errors.push(`第 ${index + 1} 个节点包含分支、循环、条件或并行配置，小程序线性链暂不支持。`);
+    }
+  });
+
+  return { errors, warnings };
+}
+
+async function validateWorkflowDraftShape(graphInput: any, editorMode: string) {
+  const graph = normalizedWorkflowGraph(graphInput);
+  if (editorMode !== "linear" || graph.nodes.length === 0) {
+    return { valid: true, errors: [], warnings: [] };
+  }
+  const policy = await getWorkflowPublishPolicy();
+  const linear = validateLinearWorkflowGraphShape(graph, policy);
+  return {
+    valid: linear.errors.length === 0,
+    errors: linear.errors,
+    warnings: linear.warnings
+  };
+}
+
 function estimateWorkflowPoints(graph: any) {
   const nodes = normalizedWorkflowGraph(graph).nodes;
   return nodes.reduce((sum: number, node: any) => {
@@ -342,8 +426,21 @@ function executableWorkflowNodes(graphInput: any): ExecutableWorkflowDraftNode[]
     .filter((item: ExecutableWorkflowDraftNode) => item.toolKey);
 }
 
-async function workflowAvailabilityResult(graphInput: any) {
+async function workflowAvailabilityResult(
+  graphInput: any,
+  options: { editorMode?: "graph" | "linear"; policy?: WorkflowPublishPolicy } = {}
+) {
   const result = validateWorkflowGraphStructure(graphInput);
+  const editorMode = options.editorMode || "graph";
+  if (editorMode === "linear") {
+    const policy = options.policy || await getWorkflowPublishPolicy();
+    const linear = validateLinearWorkflowGraphShape(graphInput, policy);
+    if (linear.errors.length) {
+      result.valid = false;
+      result.errors.push(...linear.errors);
+    }
+    result.warnings.push(...linear.warnings);
+  }
   const activeToolKeys = result.toolKeys.length
     ? await ToolModel.find({ toolKey: { $in: result.toolKeys }, enabled: true, deletedAt: null }).distinct("toolKey")
     : [];
@@ -353,18 +450,38 @@ async function workflowAvailabilityResult(graphInput: any) {
     result.errors.push(`以下工具未启用或不存在：${missingToolKeys.join("、")}。`);
   }
 
-  const activeComponentKeys = result.componentKeys.length
-    ? await ComponentDefinitionModel.find({ componentKey: { $in: result.componentKeys }, enabled: { $ne: false }, deletedAt: null }).distinct("componentKey")
+  const componentKeys = result.componentKeys.map((componentKey: unknown) => String(componentKey));
+  const componentRows = componentKeys.length
+    ? await ComponentDefinitionModel.find({ componentKey: { $in: componentKeys }, enabled: { $ne: false }, deletedAt: null })
+      .select("componentKey allowedInLinear")
+      .lean()
     : [];
-  const missingComponentKeys = result.componentKeys.filter((componentKey) => !activeComponentKeys.includes(componentKey));
+  const activeComponentKeys = componentRows.map((component: any) => String(component.componentKey));
+  const missingComponentKeys = componentKeys.filter((componentKey) => !activeComponentKeys.includes(componentKey));
   if (missingComponentKeys.length) {
     result.warnings.push(`以下组件定义未启用或不存在：${missingComponentKeys.join("、")}。`);
+  }
+
+  if (editorMode === "linear" && missingComponentKeys.length) {
+    result.valid = false;
+    result.errors.push(`以下组件未启用或不存在，不能用于小程序线性链：${missingComponentKeys.join("、")}。`);
+  }
+
+  const disallowedLinearComponentKeys = editorMode === "linear"
+    ? componentRows
+      .filter((component: any) => component.allowedInLinear === false)
+      .map((component: any) => String(component.componentKey))
+    : [];
+  if (disallowedLinearComponentKeys.length) {
+    result.valid = false;
+    result.errors.push(`以下组件未开放给小程序线性链：${disallowedLinearComponentKeys.join("、")}。`);
   }
 
   return {
     ...result,
     missingToolKeys,
-    missingComponentKeys
+    missingComponentKeys,
+    disallowedLinearComponentKeys
   };
 }
 
@@ -1348,12 +1465,20 @@ userRouter.get("/workflows", requireAuth, asyncHandler(async (req, res) => {
 
 userRouter.post("/workflows", requireAuth, asyncHandler(async (req, res) => {
   const body = workflowDraftSchema.parse(req.body);
+  const graph = normalizedWorkflowGraph(body.graph);
+  const draftShape = await validateWorkflowDraftShape(graph, body.editorMode);
+  if (!draftShape.valid) {
+    throw new ApiError(422, "WORKFLOW_LINEAR_GRAPH_INVALID", draftShape.errors[0] || "小程序线性链结构不合法。", {
+      fieldErrors: { graph: draftShape.errors.join("；") || "小程序线性链结构不合法。" },
+      action: "fix_workflow"
+    });
+  }
   const workflow = await WorkflowModel.create({
     userId: req.auth!.objectId,
     title: body.title,
     description: body.description,
     coverUrl: body.coverUrl,
-    graph: normalizedWorkflowGraph(body.graph),
+    graph,
     editorMode: body.editorMode,
     lineageSourceWorkflowVersionId: body.lineageSourceWorkflowVersionId && Types.ObjectId.isValid(body.lineageSourceWorkflowVersionId)
       ? new Types.ObjectId(body.lineageSourceWorkflowVersionId)
@@ -1380,10 +1505,19 @@ userRouter.put("/workflows/:id/draft", requireAuth, asyncHandler(async (req, res
     throw new ApiError(409, "WORKFLOW_VERSION_IMMUTABLE", "已发布 workflow 不允许直接更新，请一键克隆后再修改。");
   }
   const body = workflowDraftPatchSchema.parse(req.body);
+  const nextEditorMode = body.editorMode || workflow.editorMode || "graph";
+  const nextGraph = body.graph !== undefined ? normalizedWorkflowGraph(body.graph) : normalizedWorkflowGraph(workflow.graph);
+  const draftShape = await validateWorkflowDraftShape(nextGraph, nextEditorMode);
+  if (!draftShape.valid) {
+    throw new ApiError(422, "WORKFLOW_LINEAR_GRAPH_INVALID", draftShape.errors[0] || "小程序线性链结构不合法。", {
+      fieldErrors: { graph: draftShape.errors.join("；") || "小程序线性链结构不合法。" },
+      action: "fix_workflow"
+    });
+  }
   if (body.title !== undefined) workflow.title = body.title;
   if (body.description !== undefined) workflow.description = body.description;
   if (body.coverUrl !== undefined) workflow.coverUrl = body.coverUrl;
-  if (body.graph !== undefined) workflow.graph = normalizedWorkflowGraph(body.graph);
+  if (body.graph !== undefined) workflow.graph = nextGraph;
   if (body.editorMode !== undefined) workflow.editorMode = body.editorMode;
   await workflow.save();
   ok(res, toWorkflowPayload(workflow));
@@ -1397,7 +1531,9 @@ userRouter.post("/workflows/:id/validate", requireAuth, asyncHandler(async (req,
   const body = z.object({
     graph: workflowGraphSchema.optional()
   }).parse(req.body || {});
-  ok(res, await workflowAvailabilityResult(body.graph || workflow.graph));
+  ok(res, await workflowAvailabilityResult(body.graph || workflow.graph, {
+    editorMode: workflow.editorMode || "graph"
+  }));
 }));
 
 userRouter.post("/workflows/:id/estimate", requireAuth, asyncHandler(async (req, res) => {
@@ -1409,7 +1545,9 @@ userRouter.post("/workflows/:id/estimate", requireAuth, asyncHandler(async (req,
     graph: workflowGraphSchema.optional()
   }).parse(req.body || {});
   const graph = normalizedWorkflowGraph(body.graph || workflow.graph);
-  const validation = await workflowAvailabilityResult(graph);
+  const validation = await workflowAvailabilityResult(graph, {
+    editorMode: workflow.editorMode || "graph"
+  });
   const executableNodes = executableWorkflowNodes(graph);
   const toolRows = executableNodes.length
     ? await ToolModel.find({ toolKey: { $in: executableNodes.map((node: ExecutableWorkflowDraftNode) => node.toolKey) }, enabled: true, deletedAt: null }).lean()
@@ -1451,7 +1589,9 @@ userRouter.post("/workflows/:id/run", requireAuth, generationRateLimit, asyncHan
     "Workflow 不存在"
   ) as any;
   const graph = normalizedWorkflowGraph(workflow.graph);
-  const validation = await workflowAvailabilityResult(graph);
+  const validation = await workflowAvailabilityResult(graph, {
+    editorMode: workflow.editorMode || "graph"
+  });
   if (!validation.valid) {
     throw new ApiError(422, "WORKFLOW_GRAPH_INVALID", validation.errors[0] || "Workflow 校验未通过。", {
       fieldErrors: { graph: validation.errors.join("；") || "Workflow 校验未通过。" },
@@ -1498,6 +1638,15 @@ userRouter.post("/workflows/:id/run", requireAuth, generationRateLimit, asyncHan
     costPoints: estimateWorkflowPoints(graph)
   });
   const user = await requireUser(req.auth!.objectId);
+  const versionValidation = await workflowAvailabilityResult(version.graph, {
+    editorMode: version.editorMode || "graph"
+  });
+  if (!versionValidation.valid) {
+    throw new ApiError(422, "WORKFLOW_GRAPH_INVALID", versionValidation.errors[0] || "Workflow 校验未通过。", {
+      fieldErrors: { graph: versionValidation.errors.join("；") || "Workflow 校验未通过。" },
+      action: "fix_workflow"
+    });
+  }
   const result = await startWorkflowCaseRun({
     user: user as any,
     caseContent: caseContent.toObject ? caseContent.toObject() : caseContent,
@@ -1548,6 +1697,16 @@ userRouter.post("/workflows/:id/publish-case", requireAuth, asyncHandler(async (
   }
   const policy = await getWorkflowPublishPolicy();
   const editorMode = workflow.editorMode || "graph";
+  const availability = await workflowAvailabilityResult(graph, {
+    editorMode,
+    policy
+  });
+  if (!availability.valid) {
+    throw new ApiError(422, "WORKFLOW_GRAPH_INVALID", availability.errors[0] || "Workflow 校验未通过。", {
+      fieldErrors: { graph: availability.errors.join("；") || "Workflow 校验未通过。" },
+      action: "fix_workflow"
+    });
+  }
   const maxNodes = editorMode === "linear" ? policy.maxLinearSteps : policy.maxGraphNodes;
   const maxModelNodes = editorMode === "linear" ? policy.maxLinearModelNodes : policy.maxGraphModelNodes;
   const nodeCount = workflowNodeCount(graph);
@@ -1890,6 +2049,15 @@ userRouter.post("/workflow-cases/:id/trial-run", requireAuth, generationRateLimi
     await WorkflowVersionModel.findById(caseContent.workflowVersionId).lean(),
     "Workflow 版本不存在"
   ) as any;
+  const versionValidation = await workflowAvailabilityResult(version.graph, {
+    editorMode: version.editorMode || "graph"
+  });
+  if (!versionValidation.valid) {
+    throw new ApiError(422, "WORKFLOW_GRAPH_INVALID", versionValidation.errors[0] || "Workflow 校验未通过。", {
+      fieldErrors: { graph: versionValidation.errors.join("；") || "Workflow 校验未通过。" },
+      action: "fix_workflow"
+    });
+  }
   const trialAccess = workflowCaseAccessState(caseContent, null, version, { versionChecked: true });
   if (trialAccess.disabled || !trialAccess.publiclyListed) {
     throw new ApiError(403, "WORKFLOW_TRIAL_UNAVAILABLE", trialAccess.runBlockedReason || "该 workflow 暂不开放购买前试运行。");
@@ -1954,6 +2122,15 @@ userRouter.post("/workflow-cases/:id/run", requireAuth, generationRateLimit, asy
     await WorkflowVersionModel.findById(caseContent.workflowVersionId).lean(),
     "Workflow 版本不存在"
   ) as any;
+  const versionValidation = await workflowAvailabilityResult(version.graph, {
+    editorMode: version.editorMode || "graph"
+  });
+  if (!versionValidation.valid) {
+    throw new ApiError(422, "WORKFLOW_GRAPH_INVALID", versionValidation.errors[0] || "Workflow 校验未通过。", {
+      fieldErrors: { graph: versionValidation.errors.join("；") || "Workflow 校验未通过。" },
+      action: "fix_workflow"
+    });
+  }
   const versionAccess = workflowCaseAccessState(caseContent, purchaseRecord, version, { versionChecked: true });
   if (!versionAccess.canRun) {
     const purchaseRequired = caseContent.licenseMode === "closed_paid" && !versionAccess.purchased;
