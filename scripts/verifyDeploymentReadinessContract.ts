@@ -21,6 +21,7 @@ function assertIncludes(source: string, pattern: string, message: string) {
 
 const packageSource = readBackend("package.json");
 const readinessServiceSource = readBackend("src/services/readiness.service.ts");
+const deployedSitesVerifierSource = readBackend("scripts/verifyDeployedSites.ts");
 const adminRoutesSource = readBackend("src/routes/admin.routes.ts");
 const openApiSource = readWorkspace("docs/api/openapi.yaml");
 const settingsPageSource = readWorkspace("admin/src/pages/SettingsPage.tsx");
@@ -28,7 +29,9 @@ const workspacePolicySource = readWorkspace("scripts/verify-workspace-policy.mjs
 
 for (const pattern of [
   "\"verify:deployment-readiness\"",
-  "pnpm verify:deployment-readiness"
+  "pnpm verify:deployment-readiness",
+  "\"verify:deployed-sites\"",
+  "tsx scripts/verifyDeployedSites.ts"
 ]) {
   assertIncludes(packageSource, pattern, `Backend package verification chain must include ${pattern}.`);
 }
@@ -101,6 +104,29 @@ for (const pattern of [
   assertIncludes(workspacePolicySource, pattern, `Workspace policy must keep deployment readiness guard: ${pattern}.`);
 }
 
+for (const pattern of [
+  "verify:deployed-sites",
+  "backend/scripts/verifyDeployedSites.ts"
+]) {
+  assertIncludes(workspacePolicySource, pattern, `Workspace policy must keep deployed-site smoke guard: ${pattern}.`);
+}
+
+for (const pattern of [
+  "https://api.seefactory.xyz/api/v1",
+  "https://admin.seefactory.xyz",
+  "https://app.seefactory.xyz",
+  "https://tma.seefactory.xyz",
+  "https://seefactory.xyz",
+  "public tools",
+  "workflow marketplace cases",
+  "seeFactoryTgLaunchParams",
+  "Dashboard production bundle excludes preview login bypass",
+  "Dashboard production CSS keeps mobile model rows as card layout",
+  "forbiddenRuntimeMarkers"
+]) {
+  assertIncludes(deployedSitesVerifierSource, pattern, `Deployed-site smoke verifier must keep checking ${pattern}.`);
+}
+
 console.log(JSON.stringify({
   checked: [
     "backend deployment readiness verify script registration",
@@ -108,6 +134,7 @@ console.log(JSON.stringify({
     "admin readiness API route",
     "OpenAPI typed readiness response",
     "Admin settings readiness panel",
-    "workspace policy readiness guard"
+    "workspace policy readiness guard",
+    "deployed-site smoke verifier registration and coverage"
   ]
 }, null, 2));
