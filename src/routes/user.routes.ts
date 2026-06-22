@@ -239,6 +239,79 @@ function estimateWorkflowPoints(graph: any) {
   }, 0);
 }
 
+function workflowNodeId(node: any, index: number) {
+  return String(node?.id || node?.nodeId || `node_${index + 1}`).trim();
+}
+
+function workflowNodeConfig(node: any) {
+  return node?.config && typeof node.config === "object" ? node.config : {};
+}
+
+function workflowNodeToolKey(node: any) {
+  const config = workflowNodeConfig(node);
+  return String(node?.toolKey || config.toolKey || config.tool || "").trim();
+}
+
+function workflowNodeComponentKey(node: any) {
+  const config = workflowNodeConfig(node);
+  return String(node?.componentKey || node?.type || config.componentKey || "").trim();
+}
+
+function validateWorkflowGraphStructure(graphInput: any) {
+  const graph = normalizedWorkflowGraph(graphInput);
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const nodeIds = new Set<string>();
+  const duplicateNodeIds = new Set<string>();
+
+  graph.nodes.forEach((node: any, index: number) => {
+    const id = workflowNodeId(node, index);
+    if (!id) {
+      errors.push(`第 ${index + 1} 个节点缺少节点 ID。`);
+      return;
+    }
+    if (nodeIds.has(id)) duplicateNodeIds.add(id);
+    nodeIds.add(id);
+  });
+
+  for (const id of duplicateNodeIds) {
+    errors.push(`节点 ID 重复：${id}。`);
+  }
+
+  graph.edges.forEach((edge: any, index: number) => {
+    const source = String(edge?.source || edge?.from || edge?.sourceNodeId || "").trim();
+    const target = String(edge?.target || edge?.to || edge?.targetNodeId || "").trim();
+    if (!source || !target) {
+      errors.push(`第 ${index + 1} 条连线缺少 source 或 target。`);
+      return;
+    }
+    if (!nodeIds.has(source)) errors.push(`第 ${index + 1} 条连线的 source 不存在：${source}。`);
+    if (!nodeIds.has(target)) errors.push(`第 ${index + 1} 条连线的 target 不存在：${target}。`);
+  });
+
+  const executableNodes = graph.nodes.filter((node: any) => workflowNodeToolKey(node));
+  if (!graph.nodes.length) errors.push("Workflow 至少需要一个节点。");
+  if (!executableNodes.length) errors.push("Workflow 至少需要一个可执行生成节点。");
+
+  const missingModelCount = executableNodes.filter((node: any) => {
+    const config = workflowNodeConfig(node);
+    return !String(node?.modelKey || config.modelKey || config.model || "").trim();
+  }).length;
+  if (missingModelCount) warnings.push(`${missingModelCount} 个可执行节点未显式绑定模型，将依赖工具默认模型或后端模型映射。`);
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    warnings,
+    nodeCount: graph.nodes.length,
+    executableNodeCount: executableNodes.length,
+    edgeCount: graph.edges.length,
+    estimatedPoints: estimateWorkflowPoints(graph),
+    toolKeys: [...new Set(executableNodes.map((node: any) => workflowNodeToolKey(node)).filter(Boolean))],
+    componentKeys: [...new Set(graph.nodes.map((node: any) => workflowNodeComponentKey(node)).filter(Boolean))]
+  };
+}
+
 function toWorkflowPayload(workflow: any) {
   return {
     id: String(workflow._id || workflow.id),
@@ -1123,6 +1196,40 @@ userRouter.put("/workflows/:id/draft", requireAuth, asyncHandler(async (req, res
   if (body.editorMode !== undefined) workflow.editorMode = body.editorMode;
   await workflow.save();
   ok(res, toWorkflowPayload(workflow));
+}));
+
+userRouter.post("/workflows/:id/validate", requireAuth, asyncHandler(async (req, res) => {
+  const workflow = assertFound(
+    await WorkflowModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, deletedAt: null }).lean(),
+    "Workflow 不存在"
+  ) as any;
+  const body = z.object({
+    graph: workflowGraphSchema.optional()
+  }).parse(req.body || {});
+  const result = validateWorkflowGraphStructure(body.graph || workflow.graph);
+
+  const activeToolKeys = result.toolKeys.length
+    ? await ToolModel.find({ toolKey: { $in: result.toolKeys }, enabled: true, deletedAt: null }).distinct("toolKey")
+    : [];
+  const missingToolKeys = result.toolKeys.filter((toolKey) => !activeToolKeys.includes(toolKey));
+  if (missingToolKeys.length) {
+    result.valid = false;
+    result.errors.push(`以下工具未启用或不存在：${missingToolKeys.join("、")}。`);
+  }
+
+  const activeComponentKeys = result.componentKeys.length
+    ? await ComponentDefinitionModel.find({ componentKey: { $in: result.componentKeys }, enabled: { $ne: false }, deletedAt: null }).distinct("componentKey")
+    : [];
+  const missingComponentKeys = result.componentKeys.filter((componentKey) => !activeComponentKeys.includes(componentKey));
+  if (missingComponentKeys.length) {
+    result.warnings.push(`以下组件定义未启用或不存在：${missingComponentKeys.join("、")}。`);
+  }
+
+  ok(res, {
+    ...result,
+    missingToolKeys,
+    missingComponentKeys
+  });
 }));
 
 userRouter.post("/workflows/:id/clone", requireAuth, asyncHandler(async (req, res) => {
