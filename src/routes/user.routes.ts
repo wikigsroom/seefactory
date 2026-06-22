@@ -14,6 +14,7 @@ import {
   AppConfigModel,
   AssetModel,
   CaseContentModel,
+  ComponentDefinitionModel,
   CreditTransactionModel,
   CryptoPaymentModel,
   GenerationTaskModel,
@@ -167,6 +168,31 @@ function toPublicToolPayload(tool: any) {
     sort: tool.sort ?? 0,
     createdAt: tool.createdAt,
     updatedAt: tool.updatedAt
+  };
+}
+
+function toPublicComponentDefinitionPayload(component: any) {
+  return {
+    id: String(component._id || component.id),
+    componentKey: component.componentKey,
+    displayName: component.displayName || component.label,
+    label: component.label || component.displayName,
+    category: component.category,
+    description: component.description || "",
+    modelKey: component.modelKey || "",
+    inputSchema: component.inputSchema || {},
+    outputSchema: component.outputSchema || {},
+    uiSchema: component.uiSchema || {},
+    supportedPlatforms: Array.isArray(component.supportedPlatforms) ? component.supportedPlatforms : [],
+    allowedInLinear: component.allowedInLinear !== false,
+    allowedPublishModes: Array.isArray(component.allowedPublishModes) ? component.allowedPublishModes : [],
+    ratioResolutionMap: component.ratioResolutionMap || component.uiSchema?.ratioResolutionMap || {},
+    videoQualityOptions: component.videoQualityOptions || component.uiSchema?.videoQualityOptions || [],
+    timeoutSeconds: component.timeoutSeconds ?? 0,
+    retryPolicy: component.retryPolicy || {},
+    enabled: component.enabled !== false,
+    createdAt: component.createdAt,
+    updatedAt: component.updatedAt
   };
 }
 
@@ -866,6 +892,27 @@ userRouter.get("/models", asyncHandler(async (req, res) => {
     ModelCapabilityModel.countDocuments(query)
   ]);
   paged(res, list.map(toPublicModelCapabilityPayload), page, pageSize, total);
+}));
+
+userRouter.get("/components", asyncHandler(async (req, res) => {
+  const { page, pageSize, skip } = getPagination(req);
+  const query: Record<string, unknown> = { deletedAt: null };
+  if (req.query.category) query.category = req.query.category;
+  if (req.query.modelKey) query.modelKey = req.query.modelKey;
+  if (req.query.allowedInLinear === "true") query.allowedInLinear = { $ne: false };
+  const runtime = typeof req.query.clientRuntime === "string" ? req.query.clientRuntime.trim() : "";
+  if (runtime) {
+    query.$or = [
+      { supportedPlatforms: { $exists: false } },
+      { supportedPlatforms: { $size: 0 } },
+      { supportedPlatforms: runtime }
+    ];
+  }
+  const [list, total] = await Promise.all([
+    ComponentDefinitionModel.find(query).sort({ category: 1, componentKey: 1, updatedAt: -1 }).skip(skip).limit(pageSize).lean(),
+    ComponentDefinitionModel.countDocuments(query)
+  ]);
+  paged(res, list.map(toPublicComponentDefinitionPayload), page, pageSize, total);
 }));
 
 userRouter.get("/prompt-cases", asyncHandler(async (req, res) => {
