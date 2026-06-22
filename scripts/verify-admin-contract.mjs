@@ -446,6 +446,27 @@ assertIncludesAll(appConfigSource, "app config customer service panel", [
   "ContactPreview"
 ]);
 
+assertIncludesAll(appConfigSource, "app config faq panel", [
+  "type FaqDraftItem",
+  "DEFAULT_FAQ_DRAFT",
+  "EMPTY_FAQ_ITEM",
+  "rowsToFaqDraft",
+  "normalizeFaqDraft",
+  "faq.items",
+  "faqDraft",
+  "faqQuery",
+  "saveFaqConfig",
+  "addFaqItem",
+  "removeFaqItem",
+  "moveFaqItem",
+  "/app-configs?page=1&pageSize=50&keyword=faq.",
+  "帮助中心 FAQ",
+  "常见问题配置",
+  "保存 FAQ",
+  "新增问答",
+  "Dashboard 帮助中心会读取 /faqs"
+]);
+
 assertIncludesAll(appConfigSource, "app config legal operator panel", [
   "LEGAL_CONFIG_FIELDS",
   "legal.operatorName",
@@ -515,6 +536,7 @@ console.log(JSON.stringify({
     "app config brand home panel",
     "app config feature switch panel",
     "app config customer service panel",
+    "app config faq panel",
     "app config legal operator panel",
     "dashboard chart PNG export",
     "no refund or agent withdrawal navigation"

@@ -139,6 +139,11 @@ for (const pattern of [
   "客服配置加载失败",
   "客服配置保存失败",
   "customerQuery.refetch",
+  "savingFaq",
+  "faqQuery",
+  "FAQ 配置加载失败",
+  "FAQ 配置保存失败",
+  "faqQuery.refetch",
   "savingLegal",
   "legalQuery",
   "法务主体配置加载失败",
@@ -165,6 +170,7 @@ console.log(JSON.stringify({
     "app config brand home loading/error feedback",
     "app config feature switch loading/error feedback",
     "app config customer service loading/error feedback",
+    "app config faq loading/error feedback",
     "app config legal operator loading/error feedback",
     "admin verify script registration"
   ]

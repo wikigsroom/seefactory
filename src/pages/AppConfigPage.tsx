@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { DatabaseZap, Image as ImageIcon, Loader2, Mail, MessageCircle, MonitorPlay, Power, QrCode, RefreshCw, Save, ScrollText, ShieldCheck, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDown, ArrowUp, DatabaseZap, HelpCircle, Image as ImageIcon, Loader2, Mail, MessageCircle, MonitorPlay, Plus, Power, QrCode, RefreshCw, Save, ScrollText, ShieldCheck, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { apiRequest, type Paged } from "../lib/api";
 import { useFeedback } from "../components/FeedbackProvider";
 import { Button } from "../components/ui/button";
@@ -83,6 +83,16 @@ type CustomerConfigField = {
 };
 
 type CustomerDraft = Record<CustomerConfigKey, string>;
+
+type FaqDraftItem = {
+  question: string;
+  answer: string;
+  category: string;
+  sort: string;
+  enabled: boolean;
+};
+
+type FaqDraft = FaqDraftItem[];
 
 type LegalConfigKey =
   | "legal.operatorName"
@@ -300,6 +310,31 @@ const EMPTY_CUSTOMER_DRAFT: CustomerDraft = {
   "customer.note": ""
 };
 
+const DEFAULT_FAQ_DRAFT: FaqDraft = [
+  {
+    question: "生成失败后点数如何处理？",
+    answer: "seeFactory 会按实际产生成本的节点结算。未执行、未产生实际成本或失败释放的部分会回退到可用点数；Workflow 部分成功时，成功节点的中间图片或视频会进入私有作品库。",
+    category: "点数与任务",
+    sort: "100",
+    enabled: true
+  },
+  {
+    question: "PC Dashboard 支持哪些支付方式？",
+    answer: "PC Dashboard 首期只接 Crypto 充值和本次生成支付。微信、支付宝、抖音、QQ 支付属于对应小程序端，Telegram Stars 属于 TMA 端。",
+    category: "支付与充值",
+    sort: "90",
+    enabled: true
+  }
+];
+
+const EMPTY_FAQ_ITEM: FaqDraftItem = {
+  question: "",
+  answer: "",
+  category: "常见问题",
+  sort: "10",
+  enabled: true
+};
+
 const LEGAL_CONFIG_FIELDS: LegalConfigField[] = [
   {
     key: "legal.operatorName",
@@ -432,6 +467,37 @@ function rowsToCustomerDraft(rows: AppConfigRow[] = []) {
   }, { ...EMPTY_CUSTOMER_DRAFT });
 }
 
+function rowsToFaqDraft(rows: AppConfigRow[] = []) {
+  const row = rows.find((item) => item.key === "faq.items");
+  const value = row?.value;
+  if (!Array.isArray(value)) return DEFAULT_FAQ_DRAFT.map((item) => ({ ...item }));
+  const list = value
+    .map((item, index): FaqDraftItem => {
+      const payload = item && typeof item === "object" ? item as Record<string, unknown> : {};
+      return {
+        question: valueToText(payload.question).trim(),
+        answer: valueToText(payload.answer).trim(),
+        category: valueToText(payload.category).trim() || "常见问题",
+        sort: valueToText(payload.sort) || String(Math.max(10, 100 - index * 10)),
+        enabled: payload.enabled !== false
+      };
+    })
+    .filter((item) => item.question || item.answer);
+  return list.length ? list : DEFAULT_FAQ_DRAFT.map((item) => ({ ...item }));
+}
+
+function normalizeFaqDraft(items: FaqDraft) {
+  return items
+    .map((item, index) => ({
+      question: item.question.trim(),
+      answer: item.answer.trim(),
+      category: item.category.trim() || "常见问题",
+      sort: Number.isFinite(Number(item.sort)) ? Number(item.sort) : Math.max(10, 100 - index * 10),
+      enabled: item.enabled
+    }))
+    .filter((item) => item.question && item.answer);
+}
+
 function rowsToLegalDraft(rows: AppConfigRow[] = []) {
   const rowsByKey = new Map(rows.map((row) => [row.key, row]));
   return LEGAL_CONFIG_FIELDS.reduce<LegalDraft>((draft, field) => {
@@ -468,9 +534,11 @@ export function AppConfigPage() {
   const [savingBrandHome, setSavingBrandHome] = useState(false);
   const [savingFeatureKey, setSavingFeatureKey] = useState("");
   const [savingCustomer, setSavingCustomer] = useState(false);
+  const [savingFaq, setSavingFaq] = useState(false);
   const [savingLegal, setSavingLegal] = useState(false);
   const [brandHomeDraft, setBrandHomeDraft] = useState<BrandHomeDraft>(EMPTY_BRAND_HOME_DRAFT);
   const [customerDraft, setCustomerDraft] = useState<CustomerDraft>(EMPTY_CUSTOMER_DRAFT);
+  const [faqDraft, setFaqDraft] = useState<FaqDraft>(() => DEFAULT_FAQ_DRAFT.map((item) => ({ ...item })));
   const [legalDraft, setLegalDraft] = useState<LegalDraft>(EMPTY_LEGAL_DRAFT);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [preview, setPreview] = useState<SeedPreview | null>(null);
@@ -502,6 +570,11 @@ export function AppConfigPage() {
     queryFn: () => apiRequest<Paged<AppConfigRow>>("/app-configs?page=1&pageSize=50&keyword=customer.")
   });
 
+  const faqQuery = useQuery({
+    queryKey: ["app-config-faq-items"],
+    queryFn: () => apiRequest<Paged<AppConfigRow>>("/app-configs?page=1&pageSize=50&keyword=faq.")
+  });
+
   const legalQuery = useQuery({
     queryKey: ["app-config-legal-operator"],
     queryFn: () => apiRequest<Paged<AppConfigRow>>("/app-configs?page=1&pageSize=50&keyword=legal.")
@@ -522,6 +595,11 @@ export function AppConfigPage() {
     return new Map(rows.map((row) => [row.key, row]));
   }, [customerQuery.data]);
 
+  const faqRowsByKey = useMemo(() => {
+    const rows = faqQuery.data?.list || [];
+    return new Map(rows.map((row) => [row.key, row]));
+  }, [faqQuery.data]);
+
   const legalRowsByKey = useMemo(() => {
     const rows = legalQuery.data?.list || [];
     return new Map(rows.map((row) => [row.key, row]));
@@ -538,6 +616,12 @@ export function AppConfigPage() {
       setCustomerDraft(rowsToCustomerDraft(customerQuery.data.list));
     }
   }, [customerQuery.data]);
+
+  useEffect(() => {
+    if (faqQuery.data) {
+      setFaqDraft(rowsToFaqDraft(faqQuery.data.list));
+    }
+  }, [faqQuery.data]);
 
   useEffect(() => {
     if (legalQuery.data) {
@@ -632,6 +716,71 @@ export function AppConfigPage() {
       });
     } finally {
       setSavingCustomer(false);
+    }
+  };
+
+  const updateFaqItem = (index: number, field: keyof FaqDraftItem, value: string | boolean) => {
+    setFaqDraft((current) =>
+      current.map((item, itemIndex) => itemIndex === index ? { ...item, [field]: value } : item)
+    );
+  };
+
+  const addFaqItem = () => {
+    setFaqDraft((current) => [
+      ...current,
+      {
+        ...EMPTY_FAQ_ITEM,
+        sort: String(Math.max(10, 100 - current.length * 10))
+      }
+    ]);
+  };
+
+  const removeFaqItem = (index: number) => {
+    setFaqDraft((current) => current.filter((_, itemIndex) => itemIndex !== index));
+  };
+
+  const moveFaqItem = (index: number, direction: -1 | 1) => {
+    setFaqDraft((current) => {
+      const nextIndex = index + direction;
+      if (nextIndex < 0 || nextIndex >= current.length) return current;
+      const next = [...current];
+      const currentItem = next[index];
+      next[index] = next[nextIndex];
+      next[nextIndex] = currentItem;
+      return next.map((item, itemIndex) => ({ ...item, sort: String(Math.max(10, 100 - itemIndex * 10)) }));
+    });
+  };
+
+  const saveFaqConfig = async () => {
+    const normalized = normalizeFaqDraft(faqDraft);
+    if (!normalized.length) {
+      notify({
+        title: "FAQ 至少需要一条完整问答",
+        description: "请填写问题和答案后再保存，或使用默认问答作为兜底。",
+        variant: "danger"
+      });
+      return;
+    }
+    setSavingFaq(true);
+    try {
+      await saveAppConfigValue(faqRowsByKey.get("faq.items"), "faq.items", normalized);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["app-config-faq-items"] }),
+        queryClient.invalidateQueries({ queryKey: ["resource"] })
+      ]);
+      notify({
+        title: "FAQ 配置已保存",
+        description: "Dashboard 帮助中心会读取 /faqs 展示最新常见问题。",
+        variant: "success"
+      });
+    } catch (error) {
+      notify({
+        title: "FAQ 配置保存失败",
+        description: error instanceof Error ? error.message : "请稍后再试",
+        variant: "danger"
+      });
+    } finally {
+      setSavingFaq(false);
     }
   };
 
@@ -914,6 +1063,131 @@ export function AppConfigPage() {
               </div>
             );
           })}
+        </div>
+      </section>
+
+      <section className="mb-4 rounded-lg border border-admin-line bg-admin-panel/80 p-4 shadow-glow sm:p-5">
+        <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
+          <div className="min-w-0">
+            <div className="mb-2 inline-flex items-center gap-2 rounded-md border border-admin-cyan/30 bg-admin-cyan/10 px-2 py-1 text-xs font-medium text-admin-cyan">
+              <HelpCircle size={13} />
+              帮助中心 FAQ
+            </div>
+            <h2 className="text-xl font-semibold text-admin-text">常见问题配置</h2>
+            <p className="mt-1 max-w-3xl text-sm text-admin-muted">
+              这里维护 Dashboard 帮助中心读取的 `faq.items`。保存后由用户端 `GET /faqs` 返回，未启用或问答不完整的条目不会展示。
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={faqQuery.isFetching || savingFaq}
+              onClick={() => void faqQuery.refetch()}
+            >
+              <RefreshCw size={14} className={faqQuery.isFetching ? "animate-spin" : ""} />
+              刷新 FAQ
+            </Button>
+            <Button variant="secondary" size="sm" disabled={faqQuery.isLoading || savingFaq} onClick={addFaqItem}>
+              <Plus size={14} />
+              新增问答
+            </Button>
+            <Button size="sm" disabled={faqQuery.isLoading || savingFaq} onClick={() => void saveFaqConfig()}>
+              {savingFaq ? <Loader2 className="animate-spin" size={14} /> : <Save size={14} />}
+              {savingFaq ? "保存中" : "保存 FAQ"}
+            </Button>
+          </div>
+        </div>
+
+        {faqQuery.isError ? (
+          <div className="mt-4 rounded-md border border-admin-rose/40 bg-admin-rose/10 px-3 py-2 text-sm text-admin-rose">
+            FAQ 配置加载失败：{faqQuery.error instanceof Error ? faqQuery.error.message : "请稍后再试"}
+          </div>
+        ) : null}
+
+        <div className="mt-4 grid gap-3">
+          {faqDraft.map((item, index) => (
+            <div key={`${index}-${item.question || "empty"}`} className="rounded-lg border border-admin-line bg-black/20 p-4">
+              <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="rounded-md border border-admin-cyan/30 bg-admin-cyan/10 px-2 py-1 text-xs font-medium text-admin-cyan">
+                    FAQ #{index + 1}
+                  </span>
+                  <button
+                    type="button"
+                    className={item.enabled ? "rounded-md border border-admin-cyan/30 bg-admin-cyan/10 px-2 py-1 text-xs text-admin-cyan" : "rounded-md border border-admin-rose/30 bg-admin-rose/10 px-2 py-1 text-xs text-admin-rose"}
+                    disabled={savingFaq || faqQuery.isLoading}
+                    onClick={() => updateFaqItem(index, "enabled", !item.enabled)}
+                  >
+                    {item.enabled ? "已启用" : "已停用"}
+                  </button>
+                  <span className="text-xs text-admin-muted">保存到 AppConfig: faq.items</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="ghost" size="sm" disabled={index === 0 || savingFaq} onClick={() => moveFaqItem(index, -1)}>
+                    <ArrowUp size={14} />
+                    上移
+                  </Button>
+                  <Button variant="ghost" size="sm" disabled={index === faqDraft.length - 1 || savingFaq} onClick={() => moveFaqItem(index, 1)}>
+                    <ArrowDown size={14} />
+                    下移
+                  </Button>
+                  <Button variant="danger" size="sm" disabled={faqDraft.length <= 1 || savingFaq} onClick={() => removeFaqItem(index)}>
+                    <Trash2 size={14} />
+                    删除
+                  </Button>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-3 lg:grid-cols-[0.8fr_0.45fr_0.25fr]">
+                <label>
+                  <span className="text-sm font-medium text-admin-text">问题</span>
+                  <Input
+                    className="mt-2"
+                    disabled={faqQuery.isLoading || savingFaq}
+                    value={item.question}
+                    placeholder="例如：生成失败后点数如何处理？"
+                    onChange={(event) => updateFaqItem(index, "question", event.target.value)}
+                  />
+                </label>
+                <label>
+                  <span className="text-sm font-medium text-admin-text">分类</span>
+                  <Input
+                    className="mt-2"
+                    disabled={faqQuery.isLoading || savingFaq}
+                    value={item.category}
+                    placeholder="点数与任务"
+                    onChange={(event) => updateFaqItem(index, "category", event.target.value)}
+                  />
+                </label>
+                <label>
+                  <span className="text-sm font-medium text-admin-text">排序</span>
+                  <Input
+                    className="mt-2"
+                    disabled={faqQuery.isLoading || savingFaq}
+                    value={item.sort}
+                    placeholder="100"
+                    type="number"
+                    onChange={(event) => updateFaqItem(index, "sort", event.target.value)}
+                  />
+                </label>
+              </div>
+              <label className="mt-3 block">
+                <span className="text-sm font-medium text-admin-text">答案</span>
+                <textarea
+                  className="focus-ring mt-2 min-h-24 w-full resize-y rounded-md border border-admin-line bg-black/20 px-3 py-2 text-sm leading-6 text-admin-text placeholder:text-admin-muted disabled:opacity-60"
+                  disabled={faqQuery.isLoading || savingFaq}
+                  value={item.answer}
+                  placeholder="用中文清楚说明处理规则，避免暴露 provider、API Key 或内部成本价。"
+                  onChange={(event) => updateFaqItem(index, "answer", event.target.value)}
+                />
+              </label>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-4 rounded-md border border-admin-line bg-white/5 p-3 text-xs leading-5 text-admin-muted">
+          当前可展示 FAQ：{normalizeFaqDraft(faqDraft).filter((item) => item.enabled).length} 条。用户端会按排序值倒序展示，并隐藏停用或问答不完整的条目。
         </div>
       </section>
 
