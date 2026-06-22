@@ -1,0 +1,50 @@
+# Dependencies
+node_modules/
+
+# Nested source repositories are versioned in their own GitHub repos.
+app/
+backend/
+admin/
+dashboard/
+frontend/
+_reference/
+
+# Build output
+dist/
+.swc/
+.temp/
+.taro/
+deploy-build/
+deploy-*/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.last-deploy-dir
+.last-admin-deploy-dir
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+.deploy/*
+!.deploy/apply-*.sh
+!.deploy/inspect-seefactory-nginx.sh
+!.deploy/update-dashboard-home-config.mjs
+.deploy/*.local.json
+.deploy/seefactory.local.json
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Test and coverage output
+coverage/
+
+# Runtime caches
+__pycache__/
+*.pyc

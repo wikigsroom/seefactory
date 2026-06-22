@@ -1,0 +1,30 @@
+{
+  "name": "seefactory-miniapp-suite",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.13.1",
+  "description": "seeFactory user mini app, backend and admin dashboard workspace.",
+  "scripts": {
+    "dev:app:h5": "pnpm --dir app dev:h5",
+    "dev:backend": "pnpm --dir backend dev",
+    "dev:admin": "pnpm --dir admin dev",
+    "dev:dashboard": "pnpm --dir dashboard dev",
+    "build": "pnpm build:backend && pnpm build:admin && pnpm build:dashboard && pnpm build:app",
+    "build:backend": "pnpm --dir backend build",
+    "build:admin": "pnpm --dir admin build",
+    "build:dashboard": "pnpm --dir dashboard build",
+    "build:app": "pnpm --dir app build:all",
+    "build:frontend:app": "node scripts/deploy-frontend.mjs app",
+    "build:frontend:tma": "node scripts/deploy-frontend.mjs tma",
+    "deploy:frontend:app": "node scripts/deploy-frontend.mjs app --deploy",
+    "deploy:frontend:tma": "node scripts/deploy-frontend.mjs tma --deploy",
+    "verify": "pnpm verify:workspace-policy && pnpm verify:backend && pnpm verify:admin && pnpm verify:dashboard && pnpm verify:app",
+    "verify:workspace-policy": "node scripts/verify-workspace-policy.mjs",
+    "verify:backend": "pnpm --dir backend verify",
+    "verify:admin": "pnpm --dir admin verify",
+    "verify:dashboard": "pnpm --dir dashboard verify",
+    "verify:app": "pnpm --dir app verify",
+    "verify:app:h5": "pnpm --dir app build:h5",
+    "verify:deployed": "pnpm --dir backend verify:deployed-sites"
+  }
+}

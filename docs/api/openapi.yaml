@@ -1,0 +1,4553 @@
+openapi: 3.1.0
+info:
+  title: seeFactory API
+  version: 2026.06.20
+  description: |
+    seeFactory 用户端与 Admin 后台 API 契约。本文档覆盖首版核心模块：
+    Auth、AppConfig、Tools、PromptCases、Assets、GenerationTasks、Works、
+    Gallery、Credits、Payments、Wallet、Agent、CustomerService、FAQ 与 Admin 管理接口。
+servers:
+  - url: http://127.0.0.1:10087/api/v1
+    description: 本地开发
+security:
+  - bearerAuth: []
+x-seeFactory-common-headers:
+  user:
+    - $ref: "#/components/parameters/ClientRuntimeHeader"
+    - $ref: "#/components/parameters/ClientVersionHeader"
+  admin:
+    - $ref: "#/components/parameters/AdminClientVersionHeader"
+tags:
+  - name: Auth
+  - name: App
+  - name: Tools
+  - name: PromptCases
+  - name: Workflow
+  - name: Assets
+  - name: GenerationTasks
+  - name: Works
+  - name: Gallery
+  - name: Credits
+  - name: Payments
+  - name: Wallet
+  - name: Agent
+  - name: CustomerService
+  - name: FAQ
+  - name: Agreements
+  - name: AdminAuth
+  - name: AdminResources
+  - name: AdminPayments
+  - name: AdminSystem
+
+paths:
+  /health:
+    get:
+      tags: [App]
+      security: []
+      summary: 服务健康检查
+      responses:
+        "200":
+          description: 服务状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  /auth/tma-login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Telegram Mini App 登录
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlatformLoginRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/AuthResponse"
+
+  /auth/wechat-miniapp-login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: 微信小程序登录
+      requestBody:
+        $ref: "#/components/requestBodies/PlatformLogin"
+      responses:
+        "200":
+          $ref: "#/components/responses/AuthResponse"
+
+  /auth/alipay-miniapp-login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: 支付宝小程序登录
+      requestBody:
+        $ref: "#/components/requestBodies/PlatformLogin"
+      responses:
+        "200":
+          $ref: "#/components/responses/AuthResponse"
+
+  /auth/douyin-miniapp-login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: 抖音小程序登录
+      requestBody:
+        $ref: "#/components/requestBodies/PlatformLogin"
+      responses:
+        "200":
+          $ref: "#/components/responses/AuthResponse"
+
+  /auth/qq-miniapp-login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: QQ 小程序登录
+      requestBody:
+        $ref: "#/components/requestBodies/PlatformLogin"
+      responses:
+        "200":
+          $ref: "#/components/responses/AuthResponse"
+
+  /auth/h5/google-login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: H5 Google 登录
+      requestBody:
+        $ref: "#/components/requestBodies/PlatformLogin"
+      responses:
+        "200":
+          $ref: "#/components/responses/AuthResponse"
+
+  /auth/h5/telegram-login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: PC H5 Telegram Login Widget 登录
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/AuthResponse"
+
+  /auth/h5/x/authorize-url:
+    get:
+      tags: [Auth]
+      security: []
+      summary: 获取 X OAuth 授权 URL
+      parameters:
+        - $ref: "#/components/parameters/CodeChallenge"
+        - name: redirectUri
+          in: query
+          schema:
+            type: string
+            format: uri
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /auth/h5/x-login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: H5 X OAuth 登录
+      requestBody:
+        $ref: "#/components/requestBodies/PlatformLogin"
+      responses:
+        "200":
+          $ref: "#/components/responses/AuthResponse"
+
+  /auth/dev-account-login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: 开发账号登录
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account]
+              properties:
+                account:
+                  type: string
+                nickname:
+                  type: string
+                inviteCode:
+                  type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/AuthResponse"
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      security: []
+      summary: 刷新用户 token
+      requestBody:
+        $ref: "#/components/requestBodies/RefreshToken"
+      responses:
+        "200":
+          $ref: "#/components/responses/AuthResponse"
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: 用户退出登录
+      requestBody:
+        $ref: "#/components/requestBodies/RefreshToken"
+      responses:
+        "200":
+          $ref: "#/components/responses/OkResponse"
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: 当前用户登录态
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /app/config:
+    get:
+      tags: [App]
+      security: []
+      summary: 获取应用配置、品牌、首页视频和客服摘要
+      responses:
+        "200":
+          $ref: "#/components/responses/AppConfigResponse"
+
+  /tools/categories:
+    get:
+      tags: [Tools]
+      security: []
+      summary: 获取工具分类
+      responses:
+        "200":
+          $ref: "#/components/responses/ToolCategoryListResponse"
+
+  /tools:
+    get:
+      tags: [Tools]
+      security: []
+      summary: 获取工具列表
+      parameters:
+        - name: category
+          in: query
+          schema:
+            type: string
+        - name: featured
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          $ref: "#/components/responses/ToolListResponse"
+
+  /tools/{toolKey}:
+    get:
+      tags: [Tools]
+      security: []
+      summary: 获取工具详情
+      parameters:
+        - $ref: "#/components/parameters/ToolKey"
+      responses:
+        "200":
+          $ref: "#/components/responses/ToolResponse"
+
+  /models/capabilities:
+    get:
+      tags: [Tools]
+      security: []
+      summary: 获取已上线模型能力列表
+      responses:
+        "200":
+          $ref: "#/components/responses/ModelCapabilityListResponse"
+
+  /models:
+    get:
+      tags: [Tools]
+      security: []
+      summary: 获取面向用户可用模型列表
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: modality
+          in: query
+          schema:
+            type: string
+        - name: capabilityKey
+          in: query
+          schema:
+            type: string
+        - name: nodeType
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/ModelCapabilityPagedResponse"
+
+  /components:
+    get:
+      tags: [Workflow]
+      security: []
+      summary: 获取 Dashboard Workflow 组件定义列表
+      description: 组件定义来自 Admin 配置的 ComponentDefinition，仅返回用户端可渲染字段，不返回 provider 配置、API Key、内部成本价或上游请求模板。
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: category
+          in: query
+          schema:
+            type: string
+        - name: modelKey
+          in: query
+          schema:
+            type: string
+        - name: allowedInLinear
+          in: query
+          schema:
+            type: boolean
+        - name: clientRuntime
+          in: query
+          schema:
+            type: string
+            example: h5-google
+      responses:
+        "200":
+          $ref: "#/components/responses/ComponentDefinitionListResponse"
+
+  /prompt-cases:
+    get:
+      tags: [PromptCases]
+      security: []
+      summary: 获取提示词案例
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: keyword
+          in: query
+          schema:
+            type: string
+        - name: category
+          in: query
+          schema:
+            type: string
+        - name: toolKey
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/PromptCaseListResponse"
+
+  /prompt-cases/{id}:
+    get:
+      tags: [PromptCases]
+      security: []
+      summary: 获取提示词案例详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/PromptCaseResponse"
+
+  /prompt-cases/{id}/copy:
+    post:
+      tags: [PromptCases]
+      security: []
+      summary: 记录案例复制
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/OkResponse"
+
+  /prompt-cases/{id}/use:
+    post:
+      tags: [PromptCases]
+      summary: 登录用户使用同款案例
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /case-contents:
+    get:
+      tags: [Workflow]
+      security: []
+      summary: 获取统一案例内容列表
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: caseType
+          in: query
+          schema:
+            type: string
+        - name: category
+          in: query
+          schema:
+            type: string
+        - name: keyword
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+
+  /case-contents/{id}:
+    get:
+      tags: [Workflow]
+      security: []
+      summary: 获取统一案例内容详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflows:
+    get:
+      tags: [Workflow]
+      summary: 获取我的 workflow 草稿列表
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+    post:
+      tags: [Workflow]
+      summary: 创建 workflow 草稿
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflows/import:
+    post:
+      tags: [Workflow]
+      summary: 导入 .seeflow 为私有草稿
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflows/{id}:
+    get:
+      tags: [Workflow]
+      summary: 获取 workflow 草稿详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflows/{id}/draft:
+    put:
+      tags: [Workflow]
+      summary: 更新未发布 workflow 草稿
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflows/{id}/validate:
+    post:
+      tags: [Workflow]
+      summary: 校验 workflow 草稿结构、工具映射和组件可用性
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflows/{id}/estimate:
+    post:
+      tags: [Workflow]
+      summary: 预估 workflow 草稿运行点数和节点消耗
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflows/{id}/run:
+    post:
+      tags: [Workflow]
+      summary: 测试运行自己的 workflow 草稿
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflows/{id}/clone:
+    post:
+      tags: [Workflow]
+      summary: 克隆自己的 workflow 为新草稿
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflows/{id}/publish-case:
+    post:
+      tags: [Workflow]
+      summary: 发布 workflow 为公开案例
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflows/{id}/export:
+    get:
+      tags: [Workflow]
+      summary: 导出自己的 workflow 草稿
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflow-cases:
+    get:
+      tags: [Workflow]
+      security: []
+      summary: 获取 workflow 案例广场列表
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: licenseMode
+          in: query
+          schema:
+            type: string
+        - name: category
+          in: query
+          schema:
+            type: string
+        - name: keyword
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+
+  /workflow-cases/mine:
+    get:
+      tags: [Workflow]
+      summary: 获取当前作者已发布 workflow 案例列表
+      description: 返回当前登录用户发布过的 workflow 案例，包含公开、隐藏和作者停止公开的生命周期状态，用于 Dashboard 作者侧治理入口。
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: licenseMode
+          in: query
+          schema:
+            type: string
+            enum: [open_free, closed_paid]
+        - name: visibility
+          in: query
+          schema:
+            type: string
+            enum: [listed, hidden, disabled]
+        - name: keyword
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+
+  /workflow-cases/{id}:
+    get:
+      tags: [Workflow]
+      security: []
+      summary: 获取 workflow 案例详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflow-cases/{id}/purchase-status:
+    get:
+      tags: [Workflow]
+      summary: 查询 workflow 购买和可运行状态
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflow-cases/{id}/clone:
+    post:
+      tags: [Workflow]
+      summary: 克隆开源免费 workflow 案例
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflow-cases/{id}/export:
+    get:
+      tags: [Workflow]
+      summary: 导出开源免费 workflow 案例
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflow-cases/{id}/delete:
+    post:
+      tags: [Workflow]
+      summary: 作者删除已发布 workflow 案例
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflow-cases/{id}/hide:
+    post:
+      tags: [Workflow]
+      summary: 作者隐藏已发布 workflow 案例
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflow-cases/{id}/purchase:
+    post:
+      tags: [Workflow]
+      summary: 购买闭源付费 workflow 永久运行权
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflow-cases/{id}/trial-run:
+    post:
+      tags: [Workflow]
+      summary: 购买前试运行闭源 workflow
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflow-cases/{id}/run:
+    post:
+      tags: [Workflow]
+      summary: 运行 workflow 案例
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflow-purchases:
+    get:
+      tags: [Workflow]
+      summary: 获取已购 workflow 模板库
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+
+  /workflow-creator-income:
+    get:
+      tags: [Workflow]
+      summary: 获取当前创作者 workflow 收益流水
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+
+  /workflow-runs:
+    get:
+      tags: [Workflow]
+      summary: 获取当前用户 workflow 运行记录
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: caseContentId
+          in: query
+          schema:
+            type: string
+        - name: workflowVersionId
+          in: query
+          schema:
+            type: string
+        - name: isTrial
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+
+  /workflow-runs/{id}:
+    get:
+      tags: [Workflow]
+      summary: 获取 workflow 运行详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /workflow-runs/{id}/nodes:
+    get:
+      tags: [Workflow]
+      summary: 获取 workflow 运行节点明细
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /assets/upload-token:
+    post:
+      tags: [Assets]
+      summary: 获取 OSS 上传策略
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadTokenRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/UploadPolicyResponse"
+
+  /files/{path}:
+    get:
+      tags: [Assets]
+      security: []
+      summary: Read locally stored file object
+      parameters:
+        - name: path
+          in: path
+          required: true
+          description: Local object key under the configured storage root. It may represent a nested path.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: File binary stream.
+          headers:
+            x-request-id:
+              $ref: "#/components/headers/RequestIdHeader"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /assets:
+    post:
+      tags: [Assets]
+      summary: 创建素材记录
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAssetRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/AssetResponse"
+
+  /assets/{id}:
+    get:
+      tags: [Assets]
+      summary: 获取素材详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/AssetResponse"
+
+  /generation-tasks:
+    post:
+      tags: [GenerationTasks]
+      summary: 创建生成任务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateGenerationTaskRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/GenerationTaskSubmitResponse"
+
+  /generation-tasks/{id}:
+    get:
+      tags: [GenerationTasks]
+      summary: 获取生成任务
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/GenerationTaskResponse"
+
+  /generation-tasks/{id}/cancel:
+    post:
+      tags: [GenerationTasks]
+      summary: 取消生成任务
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/GenerationTaskResponse"
+
+  /generation-tasks/{id}/retry:
+    post:
+      tags: [GenerationTasks]
+      summary: 重试失败任务
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "201":
+          $ref: "#/components/responses/GenerationTaskSubmitResponse"
+
+  /works:
+    get:
+      tags: [Works]
+      summary: 当前用户作品列表
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: status
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/WorkListResponse"
+
+  /works/{id}:
+    get:
+      tags: [Works]
+      summary: 当前用户作品详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/WorkResponse"
+    delete:
+      tags: [Works]
+      summary: 软删除作品
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/OkResponse"
+
+  /works/clear-failed:
+    post:
+      tags: [Works]
+      summary: 清理失败作品
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /works/{id}/share-ticket:
+    post:
+      tags: [Works]
+      summary: 生成或获取作品分享票据
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /works/share/{ticket}:
+    get:
+      tags: [Works]
+      security: []
+      summary: 通过分享票据获取公开作品详情
+      parameters:
+        - name: ticket
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/GalleryWorkResponse"
+
+  /works/{id}/download-url:
+    get:
+      tags: [Works]
+      security: []
+      summary: 获取作品下载 URL
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: shareTicket
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 返回后端鉴权后的下载地址，生产环境优先为 OSS 短期签名 URL
+          headers:
+            x-request-id:
+              $ref: "#/components/headers/RequestIdHeader"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/DownloadUrlResponse"
+
+  /works/{id}/publish-gallery:
+    post:
+      tags: [Works]
+      summary: 发布到作品广场
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/WorkResponse"
+
+  /works/{id}/unpublish-gallery:
+    post:
+      tags: [Works]
+      summary: 取消发布到作品广场
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/WorkResponse"
+
+  /gallery/works:
+    get:
+      tags: [Gallery]
+      security: []
+      summary: 公开作品广场列表
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: toolKey
+          in: query
+          schema:
+            type: string
+        - name: featured
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          $ref: "#/components/responses/GalleryWorkListResponse"
+
+  /gallery/works/{id}:
+    get:
+      tags: [Gallery]
+      security: []
+      summary: 公开作品详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/GalleryWorkResponse"
+
+  /credits/balance:
+    get:
+      tags: [Credits]
+      summary: 点数余额
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /credits/transactions:
+    get:
+      tags: [Credits]
+      summary: 点数流水
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+
+  /credits/recharge-settings:
+    get:
+      tags: [Credits]
+      security: []
+      summary: 充值配置
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /credits/recharge-orders:
+    post:
+      tags: [Payments]
+      summary: 创建点数充值主订单
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRechargeOrderRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/PaymentOrderResponse"
+
+  /credits/generation-payment-orders:
+    post:
+      tags: [Payments]
+      summary: 创建生成直接支付主订单
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [toolKey, clientRuntime]
+              properties:
+                toolKey:
+                  type: string
+                modeKey:
+                  type: string
+                  description: 可选工具模式；完整参数存在时后端按真实生成报价，否则按该模式 costPoints 兜底。
+                modelKey:
+                  type: string
+                  description: 可选模型键；用于生成时直接支付的真实报价。
+                prompt:
+                  type: string
+                  description: 当前生成提示词；传入后后端会复用生成校验计算本次 costPoints。
+                params:
+                  type: object
+                  additionalProperties: true
+                inputAssetIds:
+                  type: array
+                  items:
+                    type: string
+                inputAssets:
+                  oneOf:
+                    - $ref: "#/components/schemas/GenerationInputAssetsMap"
+                    - type: array
+                      items:
+                        $ref: "#/components/schemas/GenerationInputAssetEntry"
+                clientRuntime:
+                  type: string
+      responses:
+        "201":
+          $ref: "#/components/responses/GenerationPaymentOrderResponse"
+
+  /payments/providers:
+    get:
+      tags: [Payments]
+      security: []
+      summary: 获取当前运行端可用支付渠道
+      parameters:
+        - name: clientRuntime
+          in: query
+          required: false
+          description: 当前运行端；未传时可使用 X-Client-Runtime 请求头。
+          schema:
+            type: string
+        - $ref: "#/components/parameters/ClientRuntimeHeader"
+        - $ref: "#/components/parameters/ClientVersionHeader"
+      responses:
+        "200":
+          $ref: "#/components/responses/PaymentProviderListResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /payments/orders/{orderId}:
+    get:
+      tags: [Payments]
+      summary: 支付主订单详情
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/PaymentOrderResponse"
+
+  /payments/crypto-orders:
+    post:
+      tags: [Payments]
+      summary: 点数链路 Crypto 子订单
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paymentOrderId, chainName, token]
+              properties:
+                paymentOrderId:
+                  type: string
+                chainName:
+                  type: string
+                  description: 用户选择的支付链代码或别名，例如 tron、ethereum、bsc、polygon、arbitrum、base、solana、ton
+                token:
+                  type: string
+                  enum: [USDT, USDC]
+      responses:
+        "201":
+          $ref: "#/components/responses/CryptoPaymentResponse"
+
+  /payments/crypto-orders/{id}:
+    get:
+      tags: [Payments]
+      summary: Crypto 子订单详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/CryptoPaymentResponse"
+
+  /payments/platform-orders:
+    post:
+      tags: [Payments]
+      summary: 创建平台小程序支付参数
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paymentOrderId]
+              properties:
+                paymentOrderId:
+                  type: string
+      responses:
+        "201":
+          $ref: "#/components/responses/PlatformPaymentResponse"
+
+  /payments/telegram-stars-orders:
+    post:
+      tags: [Payments]
+      summary: 创建 Telegram Stars 订单
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paymentOrderId]
+              properties:
+                paymentOrderId:
+                  type: string
+      responses:
+        "201":
+          $ref: "#/components/responses/TelegramStarsPaymentResponse"
+
+  /payments/telegram-stars-orders/{id}:
+    get:
+      tags: [Payments]
+      summary: Telegram Stars 订单详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/TelegramStarsPaymentResponse"
+
+  /payments/callback/{provider}:
+    post:
+      tags: [Payments]
+      security: []
+      summary: 支付回调
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [crypto_bridge, telegram-stars, telegram, wechat-pay, alipay, douyin-pay, qq-pay]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /wallet/account:
+    get:
+      tags: [Wallet]
+      summary: 平台钱包账户概览
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /wallet/recharge-options:
+    get:
+      tags: [Wallet]
+      summary: Crypto 钱包充值链和代币选项
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /wallet/recharge/crypto/order:
+    post:
+      tags: [Wallet]
+      summary: 创建 Crypto 钱包充值订单
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWalletCryptoOrderRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/CryptoPaymentResponse"
+
+  /wallet/recharge/crypto/orders/{id}:
+    get:
+      tags: [Wallet]
+      summary: 查询 Crypto 钱包充值订单
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/CryptoPaymentResponse"
+
+  /wallet/withdrawal-address:
+    get:
+      tags: [Wallet]
+      summary: 获取提现地址
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+    put:
+      tags: [Wallet]
+      summary: 保存提现地址（提现通道已关闭）
+      responses:
+        "410":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /wallet/withdrawals:
+    get:
+      tags: [Wallet]
+      summary: 用户提现记录
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+    post:
+      tags: [Wallet]
+      summary: 提交钱包提现申请（提现通道已关闭）
+      responses:
+        "410":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /wallet/withdrawals/{id}/cancel:
+    post:
+      tags: [Wallet]
+      summary: 取消待审核提现（提现通道已关闭）
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "410":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /agent/profile:
+    get:
+      tags: [Agent]
+      summary: 代理身份概览
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /agent/invite-code:
+    get:
+      tags: [Agent]
+      summary: 获取代理邀请码
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /agent/stats:
+    get:
+      tags: [Agent]
+      summary: 获取代理统计
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /agent/commissions:
+    get:
+      tags: [Agent]
+      summary: 代理佣金流水
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+
+  /customer-service:
+    get:
+      tags: [CustomerService]
+      security: []
+      summary: 获取客服配置
+      responses:
+        "200":
+          $ref: "#/components/responses/CustomerServiceResponse"
+
+  /faqs:
+    get:
+      tags: [FAQ]
+      security: []
+      summary: 获取帮助中心常见问题
+      description: FAQ 来自 AppConfig 的 `faq.items` 配置，前端只展示已启用且问答完整的条目。
+      responses:
+        "200":
+          $ref: "#/components/responses/FaqListResponse"
+
+  /agreements/{type}:
+    get:
+      tags: [Agreements]
+      security: []
+      summary: 获取已发布协议
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [user, privacy, creator, agent]
+      responses:
+        "200":
+          $ref: "#/components/responses/AgreementResponse"
+
+  /admin/auth/login:
+    post:
+      tags: [AdminAuth]
+      security: []
+      summary: 管理员登录
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account, password]
+              properties:
+                account:
+                  type: string
+                password:
+                  type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/AuthResponse"
+
+  /admin/auth/refresh:
+    post:
+      tags: [AdminAuth]
+      security: []
+      summary: 刷新管理员 token
+      requestBody:
+        $ref: "#/components/requestBodies/RefreshToken"
+      responses:
+        "200":
+          $ref: "#/components/responses/AuthResponse"
+
+  /admin/auth/logout:
+    post:
+      tags: [AdminAuth]
+      summary: 管理员退出登录
+      requestBody:
+        $ref: "#/components/requestBodies/RefreshToken"
+      responses:
+        "200":
+          $ref: "#/components/responses/OkResponse"
+
+  /admin/auth/me:
+    get:
+      tags: [AdminAuth]
+      summary: 当前管理员
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/dashboard/summary:
+    get:
+      tags: [AdminSystem]
+      summary: Admin 总览摘要
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/dashboard/charts:
+    get:
+      tags: [AdminSystem]
+      summary: Admin 图表数据
+      parameters:
+        - name: days
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 90
+            default: 7
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/dashboard/charts/export-png:
+    post:
+      tags: [AdminSystem]
+      summary: Admin Dashboard 图表 PNG 导出
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                chart:
+                  type: string
+                  enum: [registrations, generations, payments, works]
+                  default: registrations
+                days:
+                  type: integer
+                  minimum: 7
+                  maximum: 30
+                  default: 7
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/{resource}:
+    get:
+      tags: [AdminResources]
+      summary: 通用资源列表
+      parameters:
+        - $ref: "#/components/parameters/Resource"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: keyword
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: enabled
+          in: query
+          schema:
+            type: boolean
+        - name: includeDeleted
+          in: query
+          schema:
+            type: boolean
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+        - name: sortOrder
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+    post:
+      tags: [AdminResources]
+      summary: 创建通用资源
+      parameters:
+        - $ref: "#/components/parameters/Resource"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/{resource}/{id}:
+    get:
+      tags: [AdminResources]
+      summary: 通用资源详情
+      parameters:
+        - $ref: "#/components/parameters/Resource"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+    patch:
+      tags: [AdminResources]
+      summary: 编辑通用资源
+      parameters:
+        - $ref: "#/components/parameters/Resource"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+    delete:
+      tags: [AdminResources]
+      summary: 软删除通用资源
+      parameters:
+        - $ref: "#/components/parameters/Resource"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/OkResponse"
+
+  /admin/{resource}/{id}/restore:
+    post:
+      tags: [AdminResources]
+      summary: 恢复软删除资源
+      parameters:
+        - $ref: "#/components/parameters/Resource"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/{resource}/batch-delete:
+    post:
+      tags: [AdminResources]
+      summary: 批量软删除
+      parameters:
+        - $ref: "#/components/parameters/Resource"
+      requestBody:
+        $ref: "#/components/requestBodies/Ids"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/{resource}/batch-restore:
+    post:
+      tags: [AdminResources]
+      summary: 批量恢复
+      parameters:
+        - $ref: "#/components/parameters/Resource"
+      requestBody:
+        $ref: "#/components/requestBodies/Ids"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/{resource}/export:
+    post:
+      tags: [AdminResources]
+      summary: 导出资源 CSV
+      parameters:
+        - $ref: "#/components/parameters/Resource"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/providers:
+    post:
+      tags: [AdminResources]
+      summary: 创建模型供应方
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/providers/{id}:
+    patch:
+      tags: [AdminResources]
+      summary: 编辑模型供应方
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/providers/{id}/test:
+    post:
+      tags: [AdminResources]
+      summary: 测试模型供应方连接
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/providers/{id}/sync-models:
+    post:
+      tags: [AdminResources]
+      summary: 同步供应方上游模型
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/provider-models:
+    get:
+      tags: [AdminResources]
+      summary: 上游模型列表
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: keyword
+          in: query
+          schema:
+            type: string
+        - name: providerKey
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+
+  /admin/provider-models/{id}:
+    get:
+      tags: [AdminResources]
+      summary: 上游模型详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+    patch:
+      tags: [AdminResources]
+      summary: 更新或映射上游模型
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/provider-models/batch-map:
+    post:
+      tags: [AdminResources]
+      summary: 批量映射上游模型
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/provider-jobs/poll:
+    post:
+      tags: [AdminResources]
+      summary: 手动轮询 Provider 任务
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/provider-jobs/{id}/refresh:
+    post:
+      tags: [AdminResources]
+      summary: 刷新单个 Provider 任务
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/users/{id}/identities:
+    get:
+      tags: [AdminResources]
+      summary: 获取用户绑定身份
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/ListResponse"
+    post:
+      tags: [AdminResources]
+      summary: 为用户绑定登录身份
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/users/{id}/identities/{identityId}:
+    patch:
+      tags: [AdminResources]
+      summary: 编辑用户绑定身份
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdentityId"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+    delete:
+      tags: [AdminResources]
+      summary: 解绑用户身份
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdentityId"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/users/{id}/identities/{identityId}/restore:
+    post:
+      tags: [AdminResources]
+      summary: 恢复用户身份绑定
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdentityId"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/users/{id}/identities/{identityId}/set-primary:
+    post:
+      tags: [AdminResources]
+      summary: 设置用户主身份
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdentityId"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/auth-identities:
+    post:
+      tags: [AdminResources]
+      summary: 创建登录身份绑定
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/auth-identities/{id}:
+    get:
+      tags: [AdminResources]
+      summary: 登录身份详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+    patch:
+      tags: [AdminResources]
+      summary: 编辑登录身份
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+    delete:
+      tags: [AdminResources]
+      summary: 删除登录身份
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/auth-identities/{id}/restore:
+    post:
+      tags: [AdminResources]
+      summary: 恢复登录身份
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/auth-identities/{id}/set-primary:
+    post:
+      tags: [AdminResources]
+      summary: 设置登录身份为用户主身份
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/users/{id}/credits-adjust:
+    post:
+      tags: [AdminResources]
+      summary: Admin 人工调整用户点数
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount]
+              properties:
+                amount:
+                  type: number
+                reason:
+                  type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/generation-tasks/{id}/cancel:
+    post:
+      tags: [AdminResources]
+      summary: Admin 取消生成任务
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/generation-tasks/{id}/retry:
+    post:
+      tags: [AdminResources]
+      summary: Admin 重试生成任务
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/generation-tasks/{id}/sync:
+    post:
+      tags: [AdminResources]
+      summary: Admin 手动同步生成任务状态
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/gallery-works/{id}/feature:
+    post:
+      tags: [AdminResources]
+      summary: 设置作品广场精选
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/gallery-works/{id}/unfeature:
+    post:
+      tags: [AdminResources]
+      summary: 取消作品广场精选
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/gallery-works/{id}/hide:
+    post:
+      tags: [AdminResources]
+      summary: 隐藏作品广场作品
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/gallery-works/{id}/restore:
+    post:
+      tags: [AdminResources]
+      summary: 恢复作品广场作品
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/case-contents/{id}/feature:
+    post:
+      tags: [AdminResources]
+      summary: 设置 Workflow 案例精选
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/case-contents/{id}/unfeature:
+    post:
+      tags: [AdminResources]
+      summary: 取消 Workflow 案例精选
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/case-contents/{id}/hide:
+    post:
+      tags: [AdminResources]
+      summary: 隐藏 Workflow 案例
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/case-contents/{id}/list:
+    post:
+      tags: [AdminResources]
+      summary: 恢复公开 Workflow 案例
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/case-contents/{id}/disable:
+    post:
+      tags: [AdminResources]
+      summary: 禁用 Workflow 案例运行
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                disabledReason:
+                  type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/payment-providers/{id}/test:
+    post:
+      tags: [AdminPayments]
+      summary: 支付渠道配置测试
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dryRun:
+                  type: boolean
+                  default: true
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/newapi-providers/reorder:
+    post:
+      tags: [AdminResources]
+      summary: NewAPI 渠道排序
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/newapi-providers/{id}/test:
+    post:
+      tags: [AdminResources]
+      summary: NewAPI 渠道配置测试
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/newapi-providers/{id}/test-model:
+    post:
+      tags: [AdminResources]
+      summary: NewAPI 渠道模型连通性测试
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/generation-provider-configs/reorder:
+    post:
+      tags: [AdminResources]
+      summary: 生成渠道配置排序
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/generation-provider-configs/{id}/test:
+    post:
+      tags: [AdminResources]
+      summary: 生成渠道配置测试
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/generation-provider-configs/{id}/test-model:
+    post:
+      tags: [AdminResources]
+      summary: 生成渠道模型连通性测试
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/payment/acquiring-setting:
+    get:
+      tags: [AdminPayments]
+      summary: 当前 active crypto bridge 收单配置
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+    put:
+      tags: [AdminPayments]
+      summary: 保存唯一 active crypto bridge 收单配置
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CryptoAcquiringSettingRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/payment/acquiring-settings:
+    get:
+      tags: [AdminPayments]
+      summary: Crypto 收单配置列表
+      responses:
+        "200":
+          $ref: "#/components/responses/ListResponse"
+    post:
+      tags: [AdminPayments]
+      summary: 创建 Crypto 收单配置
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CryptoAcquiringSettingRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/payment/acquiring-settings/{id}:
+    patch:
+      tags: [AdminPayments]
+      summary: 编辑 Crypto 收单配置
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CryptoAcquiringSettingRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/payment/crypto-orders:
+    get:
+      tags: [AdminPayments]
+      summary: Admin Crypto 订单列表
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+
+  /admin/payment/crypto-orders/{id}:
+    get:
+      tags: [AdminPayments]
+      summary: Admin Crypto 订单详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/payment/crypto-orders/{id}/sync:
+    post:
+      tags: [AdminPayments]
+      summary: 手动同步 Crypto 订单
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/crypto-payments:
+    get:
+      tags: [AdminPayments]
+      summary: Crypto 钱包/点数支付订单列表
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+
+  /admin/crypto-payments/{id}:
+    get:
+      tags: [AdminPayments]
+      summary: Crypto 钱包/点数支付订单详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/crypto-payments/{id}/sync:
+    post:
+      tags: [AdminPayments]
+      summary: 手动同步 Crypto 钱包/点数支付订单
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/wallet-withdrawals:
+    get:
+      tags: [AdminPayments]
+      summary: 历史钱包提现记录
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+
+  /admin/wallet-withdrawals/{id}:
+    get:
+      tags: [AdminPayments]
+      summary: 历史钱包提现详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+    patch:
+      tags: [AdminPayments]
+      summary: 审核钱包提现（提现通道已关闭）
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "410":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /admin/agent-relations/{id}/unbind:
+    post:
+      tags: [AdminResources]
+      summary: 解绑用户邀请关系
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/agent-relations/{id}/rebind:
+    post:
+      tags: [AdminResources]
+      summary: 改绑用户邀请关系
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/commission-records/settle-due:
+    post:
+      tags: [AdminResources]
+      summary: 结算已到期代理佣金
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/payment/telegram-stars-orders:
+    get:
+      tags: [AdminPayments]
+      summary: Telegram Stars 订单列表
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+
+  /admin/payment/telegram-stars-orders/{id}:
+    get:
+      tags: [AdminPayments]
+      summary: Telegram Stars 订单详情
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/payment/telegram-stars-orders/{id}/sync:
+    post:
+      tags: [AdminPayments]
+      summary: 手动同步 Telegram Stars 订单
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/payment-orders/{id}/mark-paid:
+    post:
+      tags: [AdminPayments]
+      summary: 人工标记主支付订单已支付
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/payment-orders/{id}/close:
+    post:
+      tags: [AdminPayments]
+      summary: 关闭主支付订单
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/payment-orders/{id}/mark-failed:
+    post:
+      tags: [AdminPayments]
+      summary: 标记主支付订单失败
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/agreements/{type}:
+    get:
+      tags: [AdminSystem]
+      summary: 按类型获取协议详情
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [user, privacy, creator, agent]
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+    patch:
+      tags: [AdminSystem]
+      summary: 按类型编辑协议草稿
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [user, privacy, creator, agent]
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/agreements/{type}/publish:
+    post:
+      tags: [AdminSystem]
+      summary: 发布当前类型协议版本
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [user, privacy, creator, agent]
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/agreements/by-id/{id}/publish:
+    post:
+      tags: [AdminSystem]
+      summary: 发布指定协议版本
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/audit-logs:
+    get:
+      tags: [AdminSystem]
+      summary: 审计日志列表
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+
+  /admin/export-tasks:
+    post:
+      tags: [AdminSystem]
+      summary: 创建导出任务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [module]
+              properties:
+                module:
+                  type: string
+                filters:
+                  type: object
+                  additionalProperties: true
+                ids:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/export-tasks/{id}/download:
+    get:
+      tags: [AdminSystem]
+      summary: 下载导出任务 CSV
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: CSV 文件或重定向到 OSS 文件
+
+  /admin/admin-users:
+    get:
+      tags: [AdminSystem]
+      summary: 管理员账号列表
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: includeDeleted
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          $ref: "#/components/responses/PagedResponse"
+    post:
+      tags: [AdminSystem]
+      summary: 创建管理员账号
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "201":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/admin-users/{id}:
+    patch:
+      tags: [AdminSystem]
+      summary: 编辑管理员账号
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+    delete:
+      tags: [AdminSystem]
+      summary: 软删除管理员账号
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/admin-users/{id}/restore:
+    post:
+      tags: [AdminSystem]
+      summary: 恢复管理员账号
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/bootstrap-configs/preview:
+    get:
+      tags: [AdminSystem]
+      summary: 预览初始配置导入差异
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/bootstrap-configs/import:
+    post:
+      tags: [AdminSystem]
+      summary: 导入初始配置
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/system/health:
+    get:
+      tags: [AdminSystem]
+      summary: Admin 系统健康检查
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /admin/system/readiness:
+    get:
+      tags: [AdminSystem]
+      summary: Admin 上线 Readiness 检查
+      responses:
+        "200":
+          $ref: "#/components/responses/DeploymentReadinessResponse"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    ClientRuntimeHeader:
+      name: X-Client-Runtime
+      in: header
+      required: false
+      description: 用户端运行环境标识，必须与用户端 API 封装发送的运行端保持一致。
+      schema:
+        type: string
+        enum:
+          - telegram-tma
+          - wechat-miniapp
+          - alipay-miniapp
+          - douyin-miniapp
+          - qq-miniapp
+          - h5-google
+          - h5-x
+          - dev
+    ClientVersionHeader:
+      name: X-Client-Version
+      in: header
+      required: false
+      description: 用户端客户端版本号，用于问题追踪、灰度识别和兼容性排查。
+      schema:
+        type: string
+        example: 0.1.0
+    AdminClientVersionHeader:
+      name: x-admin-client-version
+      in: header
+      required: false
+      description: 管理后台客户端版本号，必须与 Admin API 封装发送的请求头保持一致。
+      schema:
+        type: string
+        example: 0.1.0
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+    IdentityId:
+      name: identityId
+      in: path
+      required: true
+      schema:
+        type: string
+    ToolKey:
+      name: toolKey
+      in: path
+      required: true
+      schema:
+        type: string
+    Resource:
+      name: resource
+      in: path
+      required: true
+      schema:
+        type: string
+        enum:
+          - users
+          - auth-identities
+          - tools
+          - tool-categories
+          - prompt-cases
+          - generation-tasks
+          - assets
+          - works
+          - gallery-works
+          - workflows
+          - workflow-versions
+          - case-contents
+          - workflow-purchases
+          - workflow-creator-income
+          - workflow-runs
+          - workflow-run-nodes
+          - workflow-manifests
+          - credit-transactions
+          - credit-rules
+          - recharge-settings
+          - payment-orders
+          - payment-providers
+          - crypto-acquiring-settings
+          - wallet-accounts
+          - wallet-transactions
+          - wallet-withdrawal-addresses
+          - wallet-withdrawals
+          - newapi-providers
+          - generation-provider-configs
+          - agents
+          - agent-relations
+          - commission-records
+          - app-configs
+          - agreements
+          - audit-logs
+          - export-tasks
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    CodeChallenge:
+      name: codeChallenge
+      in: query
+      required: true
+      schema:
+        type: string
+
+  requestBodies:
+    PlatformLogin:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PlatformLoginRequest"
+    RefreshToken:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              refreshToken:
+                type: string
+    LooseJson:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: true
+    Ids:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ids]
+            properties:
+              ids:
+                type: array
+                items:
+                  type: string
+
+  headers:
+    RequestIdHeader:
+      description: 请求追踪 ID。后端会优先回显调用方传入的 x-request-id，未传时自动生成。
+      schema:
+        type: string
+
+  responses:
+    OkResponse:
+      description: 操作成功
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/SuccessResponse"
+    DataResponse:
+      description: 数据响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data: {}
+    AppConfigResponse:
+      description: 应用配置响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AppConfigPayload"
+    CustomerServiceResponse:
+      description: 客服配置响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CustomerServiceConfig"
+    FaqListResponse:
+      description: 帮助中心 FAQ 响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required: [list]
+                    properties:
+                      list:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/FaqItem"
+    ToolCategoryListResponse:
+      description: 工具分类列表响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ToolCategory"
+    ToolListResponse:
+      description: 工具列表响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Tool"
+    ToolResponse:
+      description: 工具详情响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Tool"
+    ModelCapabilityListResponse:
+      description: 已上线模型能力列表响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ModelCapabilityPublic"
+    ModelCapabilityPagedResponse:
+      description: 用户端模型能力分页响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required: [list, page, pageSize, total, hasMore]
+                    properties:
+                      list:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/ModelCapabilityPublic"
+                      page:
+                        type: integer
+                      pageSize:
+                        type: integer
+                      total:
+                        type: integer
+                      hasMore:
+                        type: boolean
+    ComponentDefinitionListResponse:
+      description: Dashboard Workflow 组件定义分页响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required: [list, page, pageSize, total, hasMore]
+                    properties:
+                      list:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/ComponentDefinitionPublic"
+                      page:
+                        type: integer
+                      pageSize:
+                        type: integer
+                      total:
+                        type: integer
+                      hasMore:
+                        type: boolean
+    PromptCaseListResponse:
+      description: 提示词案例分页响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required: [list, page, pageSize, total, hasMore]
+                    properties:
+                      list:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/PromptCase"
+                      page:
+                        type: integer
+                      pageSize:
+                        type: integer
+                      total:
+                        type: integer
+                      hasMore:
+                        type: boolean
+    PromptCaseResponse:
+      description: 提示词案例详情响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PromptCase"
+    UploadPolicyResponse:
+      description: OSS 上传策略响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/UploadPolicy"
+    AssetResponse:
+      description: 素材记录响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Asset"
+    GenerationTaskResponse:
+      description: 生成任务响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/GenerationTask"
+    GenerationTaskSubmitResponse:
+      description: 生成任务提交或重试响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/GenerationTaskSubmitPayload"
+    PaymentProviderListResponse:
+      description: 当前运行端可用支付渠道列表响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PaymentProvider"
+    PaymentOrderResponse:
+      description: 用户端支付主订单响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PaymentOrder"
+    GenerationPaymentOrderResponse:
+      description: 用户端生成直接支付主订单响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/GenerationPaymentOrderPayload"
+    CryptoPaymentResponse:
+      description: 用户端 Crypto 支付订单响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CryptoPayment"
+    PlatformPaymentResponse:
+      description: 用户端平台小程序支付拉起参数响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PlatformPayment"
+    TelegramStarsPaymentResponse:
+      description: 用户端 Telegram Stars 支付订单响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/TelegramStarsPayment"
+    WorkListResponse:
+      description: 当前用户作品分页响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required: [list, page, pageSize, total, hasMore]
+                    properties:
+                      list:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Work"
+                      page:
+                        type: integer
+                      pageSize:
+                        type: integer
+                      total:
+                        type: integer
+                      hasMore:
+                        type: boolean
+    WorkResponse:
+      description: 当前用户作品详情响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Work"
+    GalleryWorkListResponse:
+      description: 公开作品广场分页响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required: [list, page, pageSize, total, hasMore]
+                    properties:
+                      list:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/GalleryWork"
+                      page:
+                        type: integer
+                      pageSize:
+                        type: integer
+                      total:
+                        type: integer
+                      hasMore:
+                        type: boolean
+    GalleryWorkResponse:
+      description: 公开作品详情响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/GalleryWork"
+    AgreementResponse:
+      description: 已发布协议详情响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Agreement"
+    ListResponse:
+      description: 列表响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    type: array
+                    items: {}
+    PagedResponse:
+      description: 分页响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PagedData"
+    AuthResponse:
+      description: 登录或刷新成功
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AuthPayload"
+    DeploymentReadinessResponse:
+      description: Admin 上线 Readiness 检查响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/DeploymentReadiness"
+    ErrorResponse:
+      description: 结构化错误响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    SuccessResponse:
+      type: object
+      required: [success, code, message, data]
+      properties:
+        success:
+          type: boolean
+          const: true
+        code:
+          type: integer
+          const: 0
+        message:
+          type: string
+        data: {}
+        requestId:
+          type: string
+
+    ErrorResponse:
+      type: object
+      required: [success, code, message, action, requestId]
+      properties:
+        success:
+          type: boolean
+          const: false
+        code:
+          type: string
+        message:
+          type: string
+        userMessage:
+          type: string
+        action:
+          type: string
+          enum: [retry, fix_form, login, contact_support]
+        fieldErrors:
+          type: object
+          additionalProperties:
+            type: string
+        retryable:
+          type: boolean
+        requestId:
+          type: string
+
+    PagedData:
+      type: object
+      required: [list, page, pageSize, total, hasMore]
+      properties:
+        list:
+          type: array
+          items: {}
+        page:
+          type: integer
+        pageSize:
+          type: integer
+        total:
+          type: integer
+        hasMore:
+          type: boolean
+
+    DeploymentReadiness:
+      type: object
+      required: [status, checkedAt, environment, summary, sections, coverage, manualAcceptanceRequired]
+      properties:
+        status:
+          type: string
+          enum: [ready, warning, blocked]
+        checkedAt:
+          type: string
+          format: date-time
+        environment:
+          type: string
+        summary:
+          type: object
+          required: [readyCount, total, blockers, warnings]
+          properties:
+            readyCount:
+              type: integer
+            total:
+              type: integer
+            blockers:
+              type: integer
+            warnings:
+              type: integer
+        sections:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReadinessSection"
+        coverage:
+          type: object
+          additionalProperties: true
+        manualAcceptanceRequired:
+          type: array
+          items:
+            type: string
+
+    ReadinessSection:
+      type: object
+      required: [key, title, status, readyCount, total, blockers, warnings, items]
+      properties:
+        key:
+          type: string
+        title:
+          type: string
+        status:
+          type: string
+          enum: [ready, warning, blocked]
+        readyCount:
+          type: integer
+        total:
+          type: integer
+        blockers:
+          type: integer
+        warnings:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReadinessItem"
+
+    ReadinessItem:
+      type: object
+      required: [key, label, status, message, owner, action]
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        status:
+          type: string
+          enum: [ready, warning, blocked]
+        message:
+          type: string
+        owner:
+          type: string
+        action:
+          type: string
+
+    AppConfigPayload:
+      type: object
+      required: [brand, home, feature, customer, legal, generation]
+      properties:
+        brand:
+          $ref: "#/components/schemas/AppBrandConfig"
+        home:
+          $ref: "#/components/schemas/AppHomeConfig"
+        feature:
+          $ref: "#/components/schemas/AppFeatureConfig"
+        customer:
+          $ref: "#/components/schemas/AppCustomerConfig"
+        legal:
+          $ref: "#/components/schemas/AppLegalConfig"
+        generation:
+          $ref: "#/components/schemas/AppGenerationConfig"
+
+    AppBrandConfig:
+      type: object
+      required: [name, logoUrl]
+      properties:
+        name:
+          type: string
+          example: seeFactory
+        logoUrl:
+          type: string
+          example: docs/logo.png
+        faviconUrl:
+          type: string
+
+    AppHomeConfig:
+      type: object
+      required: [fallbackMode, videoFixed, videoMuted, videoLoop, overlayOpacity, mainCardOpacity]
+      properties:
+        videoUrl:
+          type: string
+          format: uri
+        posterUrl:
+          type: string
+          format: uri
+        fallbackMode:
+          type: string
+          example: deep_motion_poster
+        videoFixed:
+          type: boolean
+        videoMuted:
+          type: boolean
+        videoLoop:
+          type: boolean
+        overlayOpacity:
+          type: number
+          minimum: 0
+          maximum: 1
+        mainCardOpacity:
+          type: number
+          minimum: 0
+          maximum: 1
+
+    AppFeatureConfig:
+      type: object
+      required: [generationEnabled, rechargeEnabled, galleryEnabled, agentEnabled]
+      properties:
+        generationEnabled:
+          type: boolean
+        rechargeEnabled:
+          type: boolean
+        galleryEnabled:
+          type: boolean
+        agentEnabled:
+          type: boolean
+
+    AppCustomerConfig:
+      type: object
+      properties:
+        wechat:
+          type: string
+        telegram:
+          type: string
+        email:
+          type: string
+          format: email
+        qrCodeUrl:
+          type: string
+          format: uri
+        note:
+          type: string
+
+    CustomerServiceConfig:
+      type: object
+      required: [wechat, telegram, email, note]
+      properties:
+        wechat:
+          type: string
+          example: seeFactory-service
+        telegram:
+          type: string
+          example: "@seeFactorySupport"
+        email:
+          type: string
+          format: email
+          example: support@seefactory.ai
+        qrCodeUrl:
+          type: string
+          format: uri
+        note:
+          type: string
+          example: 添加客服获取创作建议和充值说明
+
+    FaqItem:
+      type: object
+      required: [question, answer, category, sort]
+      properties:
+        question:
+          type: string
+          example: 生成失败后点数如何处理？
+        answer:
+          type: string
+          example: 未执行或未产生实际成本的部分会回退到可用点数。
+        category:
+          type: string
+          example: 点数与任务
+        sort:
+          type: number
+          example: 100
+
+    AppLegalConfig:
+      type: object
+      required: [operatorName, contactEmail, contactAddress, jurisdiction]
+      properties:
+        operatorName:
+          type: string
+          example: seeFactory 平台运营方
+        contactEmail:
+          type: string
+          format: email
+          example: support@seefactory.ai
+        contactAddress:
+          type: string
+          example: 中国北京市海淀区 seeFactory 运营中心
+        jurisdiction:
+          type: string
+          example: 中华人民共和国法律
+
+    AppGenerationConfig:
+      type: object
+      required: [maxActiveTasksPerUser, resultCount]
+      properties:
+        maxActiveTasksPerUser:
+          type: integer
+          minimum: 1
+          maximum: 5
+        resultCount:
+          type: integer
+          const: 1
+
+    Agreement:
+      type: object
+      required: [id, type, title, version, contentMarkdown, status]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum: [user, privacy, creator, agent]
+        title:
+          type: string
+        version:
+          type: string
+        contentMarkdown:
+          type: string
+          description: Admin 发布的完整协议 Markdown 正文。
+        externalUrl:
+          type: string
+          format: uri
+        status:
+          type: string
+          enum: [published]
+        publishedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    DownloadUrlResponse:
+      type: object
+      required: [provider, permanent, signed, configured, source]
+      properties:
+        url:
+          type: string
+          description: 可供前端打开、下载或先下载临时文件后保存到相册的地址。
+        expiresIn:
+          type: integer
+          nullable: true
+          description: 短期签名 URL 的剩余秒数，永久或回退 URL 为 null。
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: 短期签名 URL 的过期时间，永久或回退 URL 为 null。
+        provider:
+          type: string
+          enum: [aliyun-oss]
+        permanent:
+          type: boolean
+        signed:
+          type: boolean
+        configured:
+          type: boolean
+        source:
+          type: string
+          enum: [signed-oss-key, unsigned-oss-key, fallback-url, empty]
+        env:
+          type: string
+
+    PlatformLoginRequest:
+      type: object
+      properties:
+        providerUserId:
+          type: string
+        code:
+          type: string
+        authCode:
+          type: string
+        initData:
+          type: string
+        idToken:
+          type: string
+        appId:
+          type: string
+        nickname:
+          type: string
+        avatarUrl:
+          type: string
+        codeVerifier:
+          type: string
+        redirectUri:
+          type: string
+        state:
+          type: string
+        inviteCode:
+          type: string
+        startParam:
+          type: string
+        scene:
+          type: string
+        source:
+          type: string
+        channel:
+          type: string
+
+    AuthPayload:
+      type: object
+      required: [accessToken, refreshToken]
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        user:
+          $ref: "#/components/schemas/User"
+        admin:
+          $ref: "#/components/schemas/User"
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+        role:
+          type: string
+          enum: [user, super_admin]
+        account:
+          type: string
+        email:
+          type: string
+        nickname:
+          type: string
+        avatarUrl:
+          type: string
+        status:
+          type: string
+          enum: [active, disabled, deleted]
+        creditBalance:
+          type: number
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ToolCategory:
+      type: object
+      required: [id, key, name, sort, enabled]
+      properties:
+        id:
+          type: string
+        key:
+          type: string
+          example: image
+        name:
+          type: string
+          example: AI 绘画
+        sort:
+          type: number
+        enabled:
+          type: boolean
+
+    Tool:
+      type: object
+      required: [id, toolKey, name, category, description, icon, cost, fields, modes, assetSlots, outputTypes, homeTabs, homeRecommended, homeSort, searchKeywords, options, featured, enabled, sort]
+      properties:
+        id:
+          type: string
+        toolKey:
+          type: string
+        name:
+          type: string
+        category:
+          type: string
+        description:
+          type: string
+        icon:
+          type: string
+        cost:
+          type: number
+        fields:
+          type: array
+          items:
+            type: string
+        modes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ToolMode"
+        assetSlots:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssetSlot"
+        outputTypes:
+          type: array
+          items:
+            type: string
+            enum: [image, video, audio, text]
+        homeTabs:
+          type: array
+          items:
+            type: string
+            enum: [recommended, ai_image, ai_video]
+        homeRecommended:
+          type: boolean
+        homeSort:
+          type: number
+        searchKeywords:
+          type: array
+          items:
+            type: string
+        options:
+          type: object
+          additionalProperties: true
+        featured:
+          type: boolean
+        enabled:
+          type: boolean
+        sort:
+          type: number
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ToolMode:
+      type: object
+      required: [modeKey, label, outputType, fields, assetSlots]
+      properties:
+        modeKey:
+          type: string
+          example: text_image_to_image
+        label:
+          type: string
+        description:
+          type: string
+        outputType:
+          type: string
+          enum: [image, video, audio, text]
+        fields:
+          type: array
+          items:
+            type: string
+        assetSlots:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssetSlot"
+        allowedModels:
+          type: array
+          items:
+            type: string
+        defaultModelKey:
+          type: string
+        costPoints:
+          type: integer
+        cost:
+          type: integer
+          deprecated: true
+          description: Legacy alias. New configs should use costPoints.
+        enabled:
+          type: boolean
+        default:
+          type: boolean
+        options:
+          type: object
+          additionalProperties: true
+
+    AssetSlot:
+      type: object
+      required: [slotKey, label, acceptTypes, minCount, maxCount, required]
+      properties:
+        slotKey:
+          type: string
+          example: reference_image
+        label:
+          type: string
+        description:
+          type: string
+        acceptTypes:
+          type: array
+          items:
+            type: string
+            enum: [image, video, audio, file]
+        minCount:
+          type: integer
+          minimum: 0
+        maxCount:
+          type: integer
+          minimum: 1
+        required:
+          type: boolean
+        ui:
+          type: object
+          additionalProperties: true
+
+    PromptCase:
+      type: object
+      required: [id, title, coverUrl, outputUrl, contentType, toolKey, prompt, params, tags, category, public, sort, viewCount, useCount]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        coverUrl:
+          type: string
+        outputUrl:
+          type: string
+        contentType:
+          type: string
+          enum: [image, video, audio]
+        toolKey:
+          type: string
+        prompt:
+          type: string
+          description: 案例完整提示词，首版公开可见。
+        params:
+          type: object
+          additionalProperties: true
+        tags:
+          type: array
+          items:
+            type: string
+        category:
+          type: string
+        public:
+          type: boolean
+        sort:
+          type: integer
+        viewCount:
+          type: integer
+        useCount:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    UploadPolicy:
+      type: object
+      description: 用户端直传阿里云 OSS 的临时策略，包含前端提交 multipart/form-data 所需字段，不包含 OSS AccessKeySecret。
+      required: [provider, configured, uploadMode, uploadUrl, ossKey, publicUrl, expiresAt, expiresIn, maxSize, allowedExtensions, fields, note]
+      properties:
+        provider:
+          type: string
+          enum: [aliyun-oss]
+        configured:
+          type: boolean
+        uploadMode:
+          type: string
+          enum: [signed-post]
+        uploadUrl:
+          type: string
+        ossKey:
+          type: string
+          description: 仅用于本次上传和创建素材记录，必须位于当前用户 uploads/{userId}/ 前缀内。
+        publicUrl:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        expiresIn:
+          type: integer
+        maxSize:
+          type: integer
+        allowedExtensions:
+          type: array
+          items:
+            type: string
+        mimeType:
+          type: string
+        fields:
+          type: object
+          description: OSS signed-post 表单字段，允许包含 policy、signature、OSSAccessKeyId 和安全 token，但不得包含 AccessKeySecret。
+          additionalProperties:
+            type: string
+        note:
+          type: string
+
+    Asset:
+      type: object
+      description: 用户端素材记录字段白名单，不暴露 userId、ossKey、deletedAt 或 deletedBy。
+      required: [id, type, url, mimeType, size]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum: [image, video, audio, file]
+        url:
+          type: string
+        mimeType:
+          type: string
+        size:
+          type: number
+        width:
+          type: number
+        height:
+          type: number
+        duration:
+          type: number
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    GenerationTask:
+      type: object
+      description: 用户端生成任务字段白名单，不暴露 providerKey、newApiModel、providerRequestId、交易流水或内部用户对象。
+      required: [id, toolKey, prompt, params, inputAssetIds, status, resultAssetIds, resultUrls, coverUrl, costPoints, failureReason]
+      properties:
+        id:
+          type: string
+        toolKey:
+          type: string
+        prompt:
+          type: string
+        params:
+          type: object
+          additionalProperties: true
+        modeKey:
+          type: string
+          description: 当前任务使用的工具模式。
+        modelKey:
+          type: string
+          description: 用户选择或工具默认解析出的 seeFactory 内部模型 key。
+        capabilityKey:
+          type: string
+          description: 模型能力 key，仅暴露平台能力分类，不暴露供应方密钥或内部请求模板。
+        inputAssetIds:
+          type: array
+          items:
+            type: string
+        inputAssets:
+          $ref: "#/components/schemas/GenerationInputAssetsMap"
+        status:
+          type: string
+          enum: [queued, processing, success, failed, canceled]
+        resultAssetIds:
+          type: array
+          items:
+            type: string
+        resultUrls:
+          type: array
+          items:
+            type: string
+        coverUrl:
+          type: string
+        costPoints:
+          type: number
+        retryFromTaskId:
+          type: string
+        failureReason:
+          type: string
+        processingStartedAt:
+          type: string
+          format: date-time
+        lastAttemptAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    GenerationTaskSubmitPayload:
+      type: object
+      required: [task, work]
+      properties:
+        task:
+          $ref: "#/components/schemas/GenerationTask"
+        work:
+          $ref: "#/components/schemas/Work"
+
+    ModelCapabilityPublic:
+      type: object
+      description: 用户端模型能力字段白名单，不暴露 providerKey、上游原始 payload、密钥或请求模板。
+      required: [modelKey, name, modality, capabilityKey, nodeType, inputModalities, outputModalities, priceCents, pricePoints, latencyMs]
+      properties:
+        modelKey:
+          type: string
+        name:
+          type: string
+        modality:
+          type: string
+          enum: [image, video, audio, text, utility]
+        capabilityKey:
+          type: string
+        nodeType:
+          type: string
+        inputModalities:
+          type: array
+          items:
+            type: string
+        outputModalities:
+          type: array
+          items:
+            type: string
+        priceCents:
+          type: number
+        pricePoints:
+          type: number
+        latencyMs:
+          type: number
+        provider:
+          type: string
+        providerKey:
+          type: string
+
+    ComponentDefinitionPublic:
+      type: object
+      description: Dashboard Workflow 组件定义字段白名单，不暴露 provider 配置、API Key、内部成本价、上游请求模板或作者私有素材。
+      required: [id, componentKey, displayName, category, inputSchema, outputSchema, uiSchema]
+      properties:
+        id:
+          type: string
+        componentKey:
+          type: string
+        displayName:
+          type: string
+        label:
+          type: string
+        category:
+          type: string
+        description:
+          type: string
+        modelKey:
+          type: string
+        inputSchema:
+          type: object
+          additionalProperties: true
+        outputSchema:
+          type: object
+          additionalProperties: true
+        uiSchema:
+          type: object
+          additionalProperties: true
+        supportedPlatforms:
+          type: array
+          items:
+            type: string
+        allowedInLinear:
+          type: boolean
+        allowedPublishModes:
+          type: array
+          items:
+            type: string
+            enum: [open_free, closed_paid]
+        ratioResolutionMap:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        videoQualityOptions:
+          type: array
+          items:
+            type: string
+        timeoutSeconds:
+          type: number
+        retryPolicy:
+          type: object
+          additionalProperties: true
+        enabled:
+          type: boolean
+
+    PaymentProvider:
+      type: object
+      description: 用户端支付渠道发现字段白名单，不暴露 configEncrypted、商户号、私钥、回调密钥、Bridge API key 或后台备注。
+      required: [id, key, name, provider, enabled, sort, clientRuntimeScope, healthStatus]
+      properties:
+        id:
+          type: string
+        key:
+          type: string
+        name:
+          type: string
+        provider:
+          type: string
+          enum: [wechat-pay, alipay, douyin-pay, qq-pay, telegram-stars, crypto_bridge, mock]
+        enabled:
+          type: boolean
+        sort:
+          type: integer
+        clientRuntimeScope:
+          type: array
+          items:
+            type: string
+        healthStatus:
+          type: string
+
+    PaymentOrder:
+      type: object
+      description: 用户端支付主订单字段白名单；内部渠道、桥接和入账字段仅允许后端与 admin 使用。
+      required: [id, orderNo, provider, clientRuntime, amount, amountCents, currency, points, payScene, status]
+      properties:
+        id:
+          type: string
+        orderNo:
+          type: string
+        provider:
+          type: string
+          enum: [wechat-pay, alipay, douyin-pay, qq-pay, telegram-stars, crypto_bridge, mock]
+        clientRuntime:
+          type: string
+        amount:
+          type: integer
+          description: 人民币分。
+        amountCents:
+          type: integer
+          description: 人民币分，与 amount 保持一致，便于前端统一消费。
+        currency:
+          type: string
+          example: CNY
+        points:
+          type: integer
+        payScene:
+          type: string
+          enum: [recharge, generation]
+        generationTaskId:
+          type: string
+        status:
+          type: string
+          enum: [pending, paid, closed, failed]
+        paidAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    GenerationPaymentOrderPayload:
+      type: object
+      required: [order, tool, amountCents, pointRate]
+      properties:
+        order:
+          $ref: "#/components/schemas/PaymentOrder"
+        tool:
+          type: object
+          required: [toolKey, name, cost]
+          properties:
+            toolKey:
+              type: string
+            name:
+              type: string
+            modeKey:
+              type: string
+            modelKey:
+              type: string
+            cost:
+              type: integer
+        amountCents:
+          type: integer
+        pointRate:
+          type: integer
+
+    CryptoPayment:
+      type: object
+      description: 用户端 Crypto 支付订单字段白名单；桥接密钥、原始回包、入账流水等内部信息不在本结构内。
+      required: [id, bridgeProvider, configured, amount, amountCents, currency, points, chainName, token, payChain, payToken, payCurrency, payAmount, depositAddress, bridgeDepositAddress, status]
+      properties:
+        id:
+          type: string
+        paymentOrderId:
+          type: string
+        bridgeProvider:
+          type: string
+          example: crypto_bridge
+        configured:
+          type: boolean
+        amount:
+          type: number
+          description: 订单原始计价金额。
+        amountCents:
+          type: integer
+          description: 人民币分或换算后的计价分。
+        currency:
+          type: string
+          example: USD
+        points:
+          type: integer
+        chainName:
+          type: string
+        token:
+          type: string
+          enum: [USDT, USDC]
+        payChain:
+          type: string
+        payToken:
+          type: string
+          enum: [USDT, USDC]
+        payBridgeCurrency:
+          type: string
+        payCurrency:
+          type: string
+        payAmount:
+          type: string
+        depositAddress:
+          type: string
+        bridgeDepositAddress:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [pending, processing, paid, expired, failed, canceled]
+        bridgeStatus:
+          type: string
+        paidAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    PlatformPayment:
+      type: object
+      description: 用户端平台小程序支付拉起参数字段白名单；内部渠道流水和商户配置不在本结构内。
+      required: [paymentOrderId, orderNo, provider, clientRuntime, configured, invokeType, payParams]
+      properties:
+        paymentOrderId:
+          type: string
+        orderNo:
+          type: string
+        provider:
+          type: string
+          enum: [wechat-pay, alipay, douyin-pay, qq-pay]
+        clientRuntime:
+          type: string
+        configured:
+          type: boolean
+        invokeType:
+          type: string
+          enum: [wechat-request-payment, alipay-trade-pay, douyin-pay, qq-request-payment, template-payment, dev-preview]
+        payParams:
+          type: object
+          additionalProperties: true
+        expiresAt:
+          type: string
+          format: date-time
+
+    TelegramStarsPayment:
+      type: object
+      description: 用户端 Telegram Stars 支付订单字段白名单；平台回调载荷和入账流水等内部信息不在本结构内。
+      required: [id, paymentOrderId, configured, currency, amountCents, starsAmount, invoiceLink, status]
+      properties:
+        id:
+          type: string
+        paymentOrderId:
+          type: string
+        configured:
+          type: boolean
+        currency:
+          type: string
+          example: XTR
+        amountCents:
+          type: integer
+        starsAmount:
+          type: integer
+        invoiceLink:
+          type: string
+          format: uri
+        expiresAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [PENDING, PAID, EXPIRED, FAILED, CANCELED]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    AuthorSummary:
+      type: object
+      required: [nickname, avatarUrl]
+      properties:
+        nickname:
+          type: string
+          description: 脱敏作者展示名，缺省为 seeFactory 用户。
+        avatarUrl:
+          type: string
+          description: 作者头像 URL，缺省为空字符串。
+
+    Work:
+      type: object
+      description: 用户作品公开给当前用户端消费的字段白名单，不暴露 userId、deletedAt、deletedBy 或内部用户对象。
+      required: [id, toolKey, title, prompt, params, type, contentType, resultUrls, coverUrl, status, failureReason, downloadEnabled, galleryVisible, galleryStatus, galleryTitle, gallerySummary, galleryFeatured, gallerySort, viewCount, likeCount]
+      properties:
+        id:
+          type: string
+        generationTaskId:
+          type: string
+        toolKey:
+          type: string
+        title:
+          type: string
+        prompt:
+          type: string
+          description: 作品生成提示词；广场首版允许完整可见。
+        params:
+          type: object
+          additionalProperties: true
+        modeKey:
+          type: string
+          description: 作品生成时使用的工具模式。
+        inputAssets:
+          $ref: "#/components/schemas/GenerationInputAssetsMap"
+        type:
+          type: string
+          enum: [image, video, audio]
+        contentType:
+          type: string
+          enum: [image, video, audio]
+        resultUrls:
+          type: array
+          items:
+            type: string
+        coverUrl:
+          type: string
+        status:
+          type: string
+          enum: [queued, processing, success, failed, canceled]
+        failureReason:
+          type: string
+        downloadEnabled:
+          type: boolean
+        shareTicket:
+          type: string
+        galleryVisible:
+          type: boolean
+        galleryStatus:
+          type: string
+          enum: [private, published, hidden]
+        galleryTitle:
+          type: string
+        gallerySummary:
+          type: string
+        galleryPublishedAt:
+          type: string
+          format: date-time
+        galleryFeatured:
+          type: boolean
+        gallerySort:
+          type: integer
+        viewCount:
+          type: integer
+        likeCount:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    GalleryWork:
+      allOf:
+        - $ref: "#/components/schemas/Work"
+        - type: object
+          required: [author]
+          properties:
+            author:
+              $ref: "#/components/schemas/AuthorSummary"
+
+    UploadTokenRequest:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [image, video, audio, file]
+          default: image
+        filename:
+          type: string
+        mimeType:
+          type: string
+        size:
+          type: number
+
+    CreateAssetRequest:
+      type: object
+      required: [url, ossKey]
+      properties:
+        type:
+          type: string
+          enum: [image, video, audio, file]
+          default: image
+        url:
+          type: string
+          format: uri
+          description: 必须与后端根据 ossKey 生成的公开 OSS/CDN URL 匹配。
+        ossKey:
+          type: string
+          description: 必须来自 /assets/upload-token 返回值，并以 uploads/{当前用户ID}/ 开头。
+        mimeType:
+          type: string
+        size:
+          type: number
+
+    GenerationInputAssetsMap:
+      type: object
+      description: 按素材槽位归档的资产 ID 映射，key 为 slotKey，value 为该槽位资产 ID 数组。
+      additionalProperties:
+        type: array
+        items:
+          type: string
+
+    GenerationInputAssetEntry:
+      type: object
+      required: [slotKey, assetId]
+      properties:
+        slotKey:
+          type: string
+          example: first_frame
+        assetId:
+          type: string
+        order:
+          type: integer
+          minimum: 0
+          default: 0
+
+    CreateGenerationTaskRequest:
+      type: object
+      required: [toolKey, prompt]
+      properties:
+        toolKey:
+          type: string
+        prompt:
+          type: string
+          maxLength: 500
+        modeKey:
+          type: string
+          description: 当前工具模式；未传时后端使用默认模式。
+        params:
+          type: object
+          description: 服务端仅接受当前工具 fields 声明的 style、ratio、duration、model，并强制 count=1。
+          additionalProperties: true
+        modelKey:
+          type: string
+          description: 可选 seeFactory 内部模型 key；后端会校验该模型是否在线且是否允许用于当前工具。
+        inputAssetIds:
+          type: array
+          description: 上传型工具的素材 ID。服务端校验归属、删除状态、数量、类型、大小和重复项。
+          items:
+            type: string
+        inputAssets:
+          oneOf:
+            - $ref: "#/components/schemas/GenerationInputAssetsMap"
+            - type: array
+              items:
+                $ref: "#/components/schemas/GenerationInputAssetEntry"
+          description: 新协议素材槽位提交。前端优先使用数组条目或 slotKey 映射，后端统一归一化为 inputAssets map。
+
+    CreateRechargeOrderRequest:
+      type: object
+      required: [amountCents, clientRuntime]
+      properties:
+        amountCents:
+          type: integer
+          minimum: 100
+        clientRuntime:
+          type: string
+
+    CreateWalletCryptoOrderRequest:
+      type: object
+      required: [amount, payChain, payToken]
+      properties:
+        amount:
+          oneOf:
+            - type: number
+            - type: string
+        payChain:
+          type: string
+        chain:
+          type: string
+        payToken:
+          type: string
+        token:
+          type: string
+
+    WithdrawalAddressRequest:
+      type: object
+      required: [chain, token, address]
+      properties:
+        chain:
+          type: string
+        token:
+          type: string
+        address:
+          type: string
+        memo:
+          type: string
+
+    CreateWalletWithdrawalRequest:
+      type: object
+      required: [amount]
+      properties:
+        amount:
+          oneOf:
+            - type: number
+            - type: string
+        chain:
+          type: string
+        token:
+          type: string
+        address:
+          type: string
+        memo:
+          type: string
+
+    CryptoAcquiringSettingRequest:
+      type: object
+      required: [chain, token, receiveAddress]
+      properties:
+        id:
+          type: string
+        key:
+          type: string
+        chain:
+          type: string
+        chainName:
+          type: string
+        token:
+          type: string
+        bridgeCurrency:
+          type: string
+          readOnly: true
+          description: 后端按 chain/token 支持矩阵自动规范化，不允许作为独立手填来源
+        receiveAddress:
+          type: string
+        enabled:
+          type: boolean
+        active:
+          type: boolean
+        remark:
+          type: string
+
+    AdminWalletWithdrawalAction:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [approved, rejected, paid]
+        payoutRef:
+          type: string
+        adminNote:
+          type: string

@@ -1,0 +1,6 @@
+packages:
+  - app
+  - frontend/*
+  - backend
+  - admin
+  - dashboard
