@@ -255,7 +255,15 @@ function assertDashboardSeoShell(html: string) {
 }
 
 async function assertDashboardSpaRoutes() {
-  for (const path of ["/dashboard/workflow-purchases", "/dashboard/wallet", "/dashboard/workflow-runs"]) {
+  for (const path of [
+    "/dashboard/workflow-purchases",
+    "/dashboard/wallet",
+    "/dashboard/workflow-runs",
+    "/dashboard/models",
+    "/dashboard/pricing",
+    "/models",
+    "/pricing"
+  ]) {
     const { text } = await fetchText(`https://seefactory.xyz${path}`);
     assertDashboardSeoShell(text);
   }
@@ -373,6 +381,10 @@ async function verifyStaticSites() {
     "/dashboard/workflow-purchases",
     "/dashboard/wallet",
     "/dashboard/workflow-runs",
+    "/dashboard/models",
+    "/dashboard/pricing",
+    '"/models":"models"',
+    '"/pricing":"pricing"',
     "popstate"
   ]) {
     assert.ok(dashboard.combined.includes(marker), `Dashboard deployed bundle must include workspace routing marker ${marker}.`);
