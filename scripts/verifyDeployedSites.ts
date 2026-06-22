@@ -261,6 +261,10 @@ async function assertDashboardSpaRoutes() {
     "/dashboard/workflow-runs",
     "/dashboard/models",
     "/dashboard/pricing",
+    "/dashboard/tool/factory-painter",
+    "/dashboard/works/example-work-id",
+    "/dashboard/workflows/example-workflow/editor",
+    "/dashboard/workflows/example-workflow/run",
     "/models",
     "/pricing"
   ]) {
