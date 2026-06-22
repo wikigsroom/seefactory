@@ -196,6 +196,26 @@ function assertNoPreviewLogin(label: string, text: string) {
   }
 }
 
+function assertDashboardSeoShell(html: string) {
+  for (const pattern of [
+    "seeFactory Studio",
+    "Workflow",
+    'rel="canonical" href="https://seefactory.xyz/"',
+    'rel="icon" type="image/png" href="/logo.png"',
+    'property="og:type" content="website"',
+    'property="og:site_name" content="seeFactory"',
+    'property="og:image" content="https://seefactory.xyz/home-bg-poster.jpg"',
+    'name="twitter:card" content="summary_large_image"',
+    'type="application/ld+json"',
+    '"@type": "WebApplication"',
+    '"applicationCategory": "MultimediaApplication"',
+    '"priceCurrency": "CNY"',
+    "Crypto"
+  ]) {
+    assert.ok(html.includes(pattern), `Dashboard deployed HTML must expose public website SEO/share metadata: ${pattern}.`);
+  }
+}
+
 function listFromEnvelope(payload: unknown, path: string) {
   const envelope = payload as ApiEnvelope;
   assert.equal(envelope.success, true, `${path} must return success=true.`);
@@ -296,6 +316,7 @@ async function verifyStaticSites() {
   assertNoForbiddenRuntimeMarkers("TMA bundle", tma.combined);
 
   const dashboard = await fetchSiteBundle("https://seefactory.xyz");
+  assertDashboardSeoShell(dashboard.html);
   assert.ok(dashboard.combined.includes(apiBase), "Dashboard bundle must embed production API base.");
   assert.ok(dashboard.combined.includes("grid-template-columns:1fr"), "Dashboard deployed CSS must include mobile single-column model row layout.");
   assert.ok(dashboard.combined.includes(".model-row.header{display:none}"), "Dashboard deployed CSS must hide model table header on mobile.");
@@ -326,6 +347,7 @@ console.log(JSON.stringify({
     "static bundles exclude local/origin API markers",
     "TMA production bundle keeps Telegram launch bridge",
     "Dashboard production bundle excludes preview login bypass",
+    "Dashboard production HTML exposes public website SEO and share metadata",
     "Dashboard production CSS keeps mobile model rows as card layout",
     "public gallery detail exposes prompt, params and preview media",
     "public gallery downloadable work returns expiring HTTPS download URL"
