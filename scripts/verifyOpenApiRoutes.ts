@@ -171,7 +171,7 @@ function assertOpenApiHeaderContract() {
   assertIncludes(responsesBlock, "RequestIdHeader", "OpenAPI responses must share RequestIdHeader.");
   assertIncludes(responsesBlock, "    ErrorResponse:", "OpenAPI must define components.responses.ErrorResponse.");
   assertIncludes(responsesBlock, "$ref: \"#/components/schemas/ErrorResponse\"", "OpenAPI ErrorResponse response must reference the ErrorResponse schema.");
-  for (const responseName of ["OkResponse", "DataResponse", "AppConfigResponse", "CustomerServiceResponse", "ToolCategoryListResponse", "ToolListResponse", "ToolResponse", "PromptCaseListResponse", "PromptCaseResponse", "UploadPolicyResponse", "AssetResponse", "GenerationTaskResponse", "GenerationTaskSubmitResponse", "PaymentProviderListResponse", "PaymentOrderResponse", "GenerationPaymentOrderResponse", "CryptoPaymentResponse", "PlatformPaymentResponse", "TelegramStarsPaymentResponse", "WorkListResponse", "WorkResponse", "GalleryWorkListResponse", "GalleryWorkResponse", "AgreementResponse", "DeploymentReadinessResponse", "ListResponse", "PagedResponse", "AuthResponse", "ErrorResponse"]) {
+  for (const responseName of ["OkResponse", "DataResponse", "AppConfigResponse", "CustomerServiceResponse", "FaqListResponse", "ToolCategoryListResponse", "ToolListResponse", "ToolResponse", "PromptCaseListResponse", "PromptCaseResponse", "UploadPolicyResponse", "AssetResponse", "GenerationTaskResponse", "GenerationTaskSubmitResponse", "PaymentProviderListResponse", "PaymentOrderResponse", "GenerationPaymentOrderResponse", "CryptoPaymentResponse", "PlatformPaymentResponse", "TelegramStarsPaymentResponse", "WorkListResponse", "WorkResponse", "GalleryWorkListResponse", "GalleryWorkResponse", "AgreementResponse", "DeploymentReadinessResponse", "ListResponse", "PagedResponse", "AuthResponse", "ErrorResponse"]) {
     const responseBlock = responsesBlock.match(new RegExp(`    ${responseName}:\\n[\\s\\S]*?(?=\\n    [A-Za-z]+Response:|\\n\\n  schemas:)`))?.[0] || "";
     assertIncludes(responseBlock, "      headers:", `${responseName} must document response headers.`);
     assertIncludes(responseBlock, "        x-request-id:", `${responseName} must document x-request-id header.`);
@@ -237,6 +237,25 @@ function assertCustomerServiceOpenApiContract() {
     "添加客服获取创作建议和充值说明"
   ]) {
     assertIncludes(openApiSource, pattern, `OpenAPI customer service typed contract must include ${pattern}.`);
+  }
+}
+
+function assertFaqOpenApiContract() {
+  const faqBlock = normalizedOpenApiSource.match(/  \/faqs:\n[\s\S]*?\n  \/agreements\/\{type\}:/)?.[0] || "";
+  assertIncludes(faqBlock, "$ref: \"#/components/responses/FaqListResponse\"", "/faqs must use the typed FaqListResponse.");
+  assert.ok(!faqBlock.includes("#/components/responses/DataResponse"), "/faqs must not fall back to generic DataResponse.");
+
+  for (const pattern of [
+    "FaqListResponse:",
+    "$ref: \"#/components/schemas/FaqItem\"",
+    "FaqItem:",
+    "required: [question, answer, category, sort]",
+    "question:",
+    "answer:",
+    "category:",
+    "生成失败后点数如何处理？"
+  ]) {
+    assertIncludes(openApiSource, pattern, `OpenAPI FAQ typed contract must include ${pattern}.`);
   }
 }
 
@@ -638,6 +657,7 @@ const summary = {
     "x-request-id response header components",
     "/app/config typed AppConfig response",
     "/customer-service typed CustomerService response",
+    "/faqs typed FAQ response",
     "/tools typed ToolCategory and Tool responses",
     "/prompt-cases typed PromptCase responses",
     "/assets and /generation-tasks typed responses",
@@ -656,6 +676,7 @@ assertOpenApiLocalRefsResolve();
 assertOpenApiHeaderContract();
 assertAppConfigOpenApiContract();
 assertCustomerServiceOpenApiContract();
+assertFaqOpenApiContract();
 assertToolsOpenApiContract();
 assertPromptCasesOpenApiContract();
 assertAssetsAndGenerationTasksOpenApiContract();

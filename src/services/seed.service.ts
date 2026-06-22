@@ -39,6 +39,50 @@ export const initialConfigs = [
   ["customer.email", "support@seefactory.ai"],
   ["customer.qrCodeUrl", "https://cdn.seefactory.ai/config/customer-wechat-qr.png"],
   ["customer.note", "添加客服获取创作建议和充值说明"],
+  ["faq.items", [
+    {
+      question: "生成失败后点数如何处理？",
+      answer: "seeFactory 会按实际产生成本的节点结算。未执行、未产生实际成本或失败释放的部分会回退到可用点数；Workflow 部分成功时，成功节点的中间图片或视频会进入私有作品库。",
+      category: "点数与任务",
+      sort: 100,
+      enabled: true
+    },
+    {
+      question: "PC Dashboard 支持哪些支付方式？",
+      answer: "PC Dashboard 首期只接 Crypto 充值和本次生成支付。微信、支付宝、抖音、QQ 支付属于对应小程序端，Telegram Stars 属于 TMA 端。",
+      category: "支付与充值",
+      sort: 90,
+      enabled: true
+    },
+    {
+      question: "作品和分享链接默认公开吗？",
+      answer: "不会默认公开。生成结果会先进入你的私有作品库，只有你手动发布到广场或创建分享链接后，其他人才能访问对应公开内容。",
+      category: "作品管理",
+      sort: 80,
+      enabled: true
+    },
+    {
+      question: "购买闭源 Workflow 模板后能做什么？",
+      answer: "购买后获得该发布版本的永久运行权，后续运行只支付模型节点点数。闭源模板不会开放 graph、节点内部 prompt、克隆或 .seeflow 导出。",
+      category: "Workflow",
+      sort: 70,
+      enabled: true
+    },
+    {
+      question: "图像分辨率和视频精度在哪里决定？",
+      answer: "工具、模型、比例、图像分辨率、视频 480P/720P/1080P 精度和点数消耗都以后端 Admin 配置为准，前端只读取并展示可用选项。",
+      category: "工具参数",
+      sort: 60,
+      enabled: true
+    },
+    {
+      question: "如何联系客服？",
+      answer: "帮助中心会展示微信、Telegram、邮箱和二维码入口。这些渠道由 Admin 应用配置统一维护，首期不做工单系统。",
+      category: "客服",
+      sort: 50,
+      enabled: true
+    }
+  ]],
   ["crypto.bridgeProvider", "crypto_bridge"],
   ["crypto.confirmationSource", "provider_status"],
   ["gallery.defaultVisibility", "private"],

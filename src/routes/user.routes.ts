@@ -2516,3 +2516,35 @@ userRouter.get("/customer-service", asyncHandler(async (_req, res) => {
     note: configMap["customer.note"] || "添加客服获取创作建议和充值说明"
   });
 }));
+
+userRouter.get("/faqs", asyncHandler(async (_req, res) => {
+  const config = await AppConfigModel.findOne({ key: "faq.items", enabled: true }).lean().exec() as { value?: unknown } | null;
+  const rawItems: unknown[] = Array.isArray(config?.value) ? config.value : [];
+  type PublicFaqDraft = {
+    question: string;
+    answer: string;
+    category: string;
+    sort: number;
+    enabled: boolean;
+  };
+  const list = rawItems
+    .map((item: unknown, index: number): PublicFaqDraft => {
+      const payload = item && typeof item === "object" ? item as Record<string, unknown> : {};
+      return {
+        question: String(payload.question || "").trim(),
+        answer: String(payload.answer || "").trim(),
+        category: String(payload.category || "常见问题").trim(),
+        sort: Number.isFinite(Number(payload.sort)) ? Number(payload.sort) : index,
+        enabled: payload.enabled !== false
+      };
+    })
+    .filter((item) => item.enabled && item.question && item.answer)
+    .sort((left, right) => right.sort - left.sort)
+    .map((item) => ({
+      question: item.question,
+      answer: item.answer,
+      category: item.category,
+      sort: item.sort
+    }));
+  ok(res, { list });
+}));
