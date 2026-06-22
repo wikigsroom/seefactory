@@ -39,7 +39,7 @@ import {
 import { loginByProvider, refreshAuthSession, requireUser, revokeAuthSession } from "../services/auth.service.js";
 import { assertAppFeatureEnabled, isAppFeatureEnabled } from "../services/app-config.service.js";
 import { createXAuthorizeUrl, verifyPlatformLogin, type PlatformProvider } from "../services/platform-auth.service.js";
-import { createGenerationTask, quoteGenerationCost, retryGenerationTask, rollbackTask } from "../services/generation.service.js";
+import { createGenerationTask, publicGenerationToolOptions, quoteGenerationCost, retryGenerationTask, rollbackTask } from "../services/generation.service.js";
 import {
   startWorkflowCaseRun,
   syncActiveWorkflowRuns,
@@ -162,7 +162,7 @@ function toPublicToolPayload(tool: any) {
     homeRecommended: Boolean(tool.homeRecommended),
     homeSort: tool.homeSort ?? tool.sort ?? 0,
     searchKeywords: Array.isArray(tool.searchKeywords) ? tool.searchKeywords : [],
-    options: tool.options || {},
+    options: publicGenerationToolOptions(tool),
     featured: Boolean(tool.featured),
     enabled: tool.enabled !== false,
     sort: tool.sort ?? 0,

@@ -189,6 +189,28 @@ function optionList(tool: any, key: "styles" | "ratios" | "resolutions" | "durat
   return configured.length ? configured : DEFAULT_PARAM_OPTIONS[key];
 }
 
+export function publicGenerationToolOptions(tool: any) {
+  const options = toolOptions(tool);
+  const modes = asModeList(tool).filter((mode: any) => mode.enabled !== false);
+  const fields = new Set([
+    ...toolFields(tool),
+    ...modes.flatMap((mode: any) => modeFields(tool, mode))
+  ]);
+  const next: Record<string, unknown> = { ...options };
+  for (const [field, key] of [
+    ["style", "styles"],
+    ["ratio", "ratios"],
+    ["resolution", "resolutions"],
+    ["duration", "durations"],
+    ["model", "models"]
+  ] as const) {
+    if (fields.has(field) && !Array.isArray(next[key])) {
+      next[key] = DEFAULT_PARAM_OPTIONS[key];
+    }
+  }
+  return next;
+}
+
 function normalizedOptionList(tool: any, key: "styles" | "ratios" | "resolutions" | "durations" | "models") {
   const list = optionList(tool, key);
   if (key !== "resolutions") return list;
