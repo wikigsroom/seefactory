@@ -55,6 +55,7 @@ for (const pattern of [
   "replacementAvailable: access.replacementAvailable",
   "trialRemaining: Math.max(0",
   "public: caseContent.public !== false",
+  "listingStatus: caseContent.listingStatus || access.visibility || visibility",
   "deletedByAuthorAt: caseContent.deletedByAuthorAt",
   "userRouter.get(\"/workflow-cases/mine\"",
   "creatorUserId: req.auth!.objectId",
