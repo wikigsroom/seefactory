@@ -341,6 +341,9 @@ async function main() {
     if (!hiddenPurchase || !hiddenPurchase.canRun || hiddenPurchase.case?.graph || hiddenPurchase.version?.graph) {
       throw new Error("Purchased template library must retain graphless runnable entitlement after author hide.");
     }
+    if (!hiddenPurchase.creator?.nickname || hiddenPurchase.versionLabel !== "v1" || hiddenPurchase.purchasedVersion?.id !== version._id.toString()) {
+      throw new Error("Purchased template library must include creator and purchased version display fields.");
+    }
     const latePurchaseAfterHide = await api<any>(`/workflow-cases/${caseId}/purchase`, {
       token: lateBuyerLogin.accessToken,
       method: "POST",
@@ -351,6 +354,11 @@ async function main() {
       throw new Error("Hidden workflow must reject new purchases.");
     }
     await assertPurchasedRun(caseId, buyerLogin.accessToken, "after-hide", context);
+    const afterRunPurchaseList = await api<{ list: any[] }>(`/workflow-purchases?pageSize=30`, { token: buyerLogin.accessToken });
+    const afterRunPurchase = afterRunPurchaseList.payload.data.list.find((item: any) => item.id === purchase.id);
+    if (!afterRunPurchase?.lastRunAt || !afterRunPurchase.lastRun?.id || !afterRunPurchase.lastRunStatus) {
+      throw new Error("Purchased template library must include latest workflow run display fields.");
+    }
 
     await api<any>(`/workflow-cases/${caseId}/delete`, {
       token: authorLogin.accessToken,

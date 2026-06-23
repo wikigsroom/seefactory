@@ -53,6 +53,12 @@ for (const pattern of [
   "disabled: access.disabled",
   "disabledReason: access.disabledReason",
   "replacementAvailable: access.replacementAvailable",
+  "creator: options.creator ?",
+  "versionLabel: version ?",
+  "purchasedVersion: version ?",
+  "lastRun: options.lastRun ?",
+  "lastRunAt: options.lastRun?.createdAt",
+  "lastRunStatus: options.lastRun?.status",
   "trialRemaining: Math.max(0",
   "public: caseContent.public !== false",
   "listingStatus: caseContent.listingStatus || access.visibility || visibility",
@@ -89,10 +95,24 @@ for (const pattern of [
 
 for (const pattern of [
   "case: caseContent ? toCaseContentPayload(caseContent, { version, purchase }) : undefined",
-  "version: version ? toWorkflowVersionPayload(version, { includeGraph: false }) : undefined"
+  "version: version ? toWorkflowVersionPayload(version, { includeGraph: false }) : undefined",
+  "creator: options.creator ?",
+  "lastRun: options.lastRun ?"
 ]) {
   if (!purchasePayloadSource.includes(pattern)) {
     throw new Error(`Workflow purchase payload must keep purchased templates graphless: ${pattern}.`);
+  }
+}
+
+for (const pattern of [
+  "UserModel.find({ _id: { $in: creatorIds }, deletedAt: null }).select(\"nickname avatarUrl\").lean()",
+  "WorkflowRunModel.aggregate",
+  "{ $group: { _id: \"$workflowVersionId\", doc: { $first: \"$$ROOT\" } } }",
+  "creator: creatorMap.get(String(purchase.creatorUserId))",
+  "lastRun: lastRunMap.get(String(purchase.workflowVersionId))"
+]) {
+  if (!workflowPurchasesRoute.includes(pattern)) {
+    throw new Error(`Workflow purchases route must include display enrichment ${pattern}.`);
   }
 }
 

@@ -778,7 +778,12 @@ function toCaseContentPayload(caseContent: any, options: { includeGraph?: boolea
   };
 }
 
-function toWorkflowPurchasePayload(purchase: any, version?: any, caseContent?: any, options: { versionChecked?: boolean } = {}) {
+function toWorkflowPurchasePayload(
+  purchase: any,
+  version?: any,
+  caseContent?: any,
+  options: { versionChecked?: boolean; creator?: any; lastRun?: any } = {}
+) {
   const access = caseContent ? workflowCaseAccessState(caseContent, purchase, version, {
     versionChecked: options.versionChecked || Boolean(version)
   }) : {
@@ -807,6 +812,27 @@ function toWorkflowPurchasePayload(purchase: any, version?: any, caseContent?: a
     disabledReason: access.disabledReason,
     hasReplacementModel: access.hasReplacementModel,
     replacementAvailable: access.replacementAvailable,
+    creator: options.creator ? {
+      id: String(options.creator._id || options.creator.id),
+      nickname: options.creator.nickname || DEFAULT_AUTHOR_NAME,
+      avatarUrl: options.creator.avatarUrl || ""
+    } : undefined,
+    versionLabel: version ? `v${version.version ?? 1}` : "",
+    purchasedVersion: version ? {
+      id: String(version._id || version.id),
+      version: version.version ?? 1,
+      title: version.title || ""
+    } : undefined,
+    lastRun: options.lastRun ? {
+      id: String(options.lastRun._id || options.lastRun.id),
+      status: options.lastRun.status || "",
+      isTrial: Boolean(options.lastRun.isTrial),
+      createdAt: options.lastRun.createdAt,
+      finishedAt: options.lastRun.finishedAt,
+      failureReason: options.lastRun.failureReason || ""
+    } : undefined,
+    lastRunAt: options.lastRun?.createdAt,
+    lastRunStatus: options.lastRun?.status,
     case: caseContent ? toCaseContentPayload(caseContent, { version, purchase }) : undefined,
     version: version ? toWorkflowVersionPayload(version, { includeGraph: false }) : undefined,
     createdAt: purchase.createdAt,
@@ -2612,17 +2638,32 @@ userRouter.get("/workflow-purchases", requireAuth, asyncHandler(async (req, res)
   ]);
   const versionIds = purchases.map((purchase: any) => purchase.workflowVersionId).filter(Boolean);
   const caseIds = purchases.map((purchase: any) => purchase.caseContentId).filter(Boolean);
-  const [versions, cases] = await Promise.all([
+  const creatorIds = purchases.map((purchase: any) => purchase.creatorUserId).filter(Boolean);
+  const [versions, cases, creators, lastRuns] = await Promise.all([
     WorkflowVersionModel.find({ _id: { $in: versionIds } }).lean(),
-    CaseContentModel.find({ _id: { $in: caseIds } }).lean()
+    CaseContentModel.find({ _id: { $in: caseIds } }).lean(),
+    UserModel.find({ _id: { $in: creatorIds }, deletedAt: null }).select("nickname avatarUrl").lean(),
+    versionIds.length
+      ? WorkflowRunModel.aggregate([
+        { $match: { userId: req.auth!.objectId, workflowVersionId: { $in: versionIds }, deletedAt: null } },
+        { $sort: { createdAt: -1 } },
+        { $group: { _id: "$workflowVersionId", doc: { $first: "$$ROOT" } } }
+      ])
+      : []
   ]);
   const versionMap = new Map(versions.map((version: any) => [String(version._id), version]));
   const caseMap = new Map(cases.map((caseContent: any) => [String(caseContent._id), caseContent]));
+  const creatorMap = new Map(creators.map((creator: any) => [String(creator._id), creator]));
+  const lastRunMap = new Map(lastRuns.map((row: any) => [String(row._id), row.doc]));
   paged(res, purchases.map((purchase: any) => toWorkflowPurchasePayload(
     purchase,
     versionMap.get(String(purchase.workflowVersionId)),
     caseMap.get(String(purchase.caseContentId)),
-    { versionChecked: true }
+    {
+      versionChecked: true,
+      creator: creatorMap.get(String(purchase.creatorUserId)),
+      lastRun: lastRunMap.get(String(purchase.workflowVersionId))
+    }
   )), page, pageSize, total);
 }));
 
