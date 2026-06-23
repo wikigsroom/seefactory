@@ -228,6 +228,12 @@ export async function getDeploymentReadiness() {
   const activeCryptoRoute = activeCryptoRoutes[0] as any;
   const paymentFailures = paymentProviderTests.flatMap(compactFailedProviderChecks);
   const newApiFailures = newApiProviderTests.filter((result) => !result.ok).map((result) => result.error || `${result.providerName || result.providerKey} 配置未通过`);
+  const legacyNewApiEnvReady = hasCredential(env.NEWAPI_BASE_URL) && (hasCredential(env.NEWAPI_API_KEY) || hasCredential(env.NEWAPI_KEYS));
+  const modelCenterReady = enabledModelProviders > 0 && onlineModelCapabilities > 0;
+  const generationProviderReady = enabledNewApiProviders.length > 0 || modelCenterReady;
+  const generationDryRunReady = enabledNewApiProviders.length > 0
+    ? newApiProviderTests.every((result) => result.ok)
+    : modelCenterReady;
 
   const sections = [
     section("runtime", "运行基础", [
@@ -254,13 +260,13 @@ export async function getDeploymentReadiness() {
       item("agreements", "已发布协议", publishedAgreements >= agreementTypes.length, `已发布 ${publishedAgreements}/${agreementTypes.length} 类协议。`, "法务/Admin", "发布用户、隐私、创作者和代理协议。")
     ]),
     section("generation", "生成链路", [
-      item("newapi_env", "NewAPI 环境变量", hasCredential(env.NEWAPI_BASE_URL) && (hasCredential(env.NEWAPI_API_KEY) || hasCredential(env.NEWAPI_KEYS)), "生成服务需要 NewAPI Base URL 与至少一个密钥。", "后端/运维", "配置 NEWAPI_BASE_URL 与 NEWAPI_API_KEY 或 NEWAPI_KEYS。"),
-      item("newapi_providers", "NewAPI 渠道配置", enabledNewApiProviders.length > 0, `已启用 ${enabledNewApiProviders.length} 个 NewAPI 渠道。`, "运营/Admin", "在 Admin 配置至少一个启用 NewAPI 渠道。"),
+      item("newapi_env", "NewAPI 环境变量/模型中心供应方", legacyNewApiEnvReady || modelCenterReady, modelCenterReady ? "模型中心供应方已接管生成配置；旧 NewAPI 环境变量可作为兼容兜底。" : "生成服务需要 NewAPI Base URL 与至少一个密钥，或在模型中心配置可用供应方与在线模型。", "后端/运维", "配置 NEWAPI_BASE_URL 与 NEWAPI_API_KEY/NEWAPI_KEYS，或在 Admin 模型接入中配置供应方并上线模型能力。"),
+      item("newapi_providers", "生成供应方配置", generationProviderReady, `模型中心供应方 ${enabledModelProviders} 个，旧 NewAPI 渠道 ${enabledNewApiProviders.length} 个。`, "运营/Admin", "在 Admin 模型接入中配置至少一个可用供应方，或配置旧 NewAPI 渠道作为兼容兜底。"),
       item("model_providers", "模型供应方", enabledModelProviders > 0 || enabledNewApiProviders.length > 0, `模型中心供应方 ${enabledModelProviders} 个，旧 NewAPI 渠道 ${enabledNewApiProviders.length} 个。`, "运营/Admin", "在 Admin 模型接入中配置至少一个可用供应方，或保留旧 NewAPI 渠道作为兼容兜底。"),
       item("online_models", "在线模型能力", onlineModelCapabilities > 0 || enabledNewApiProviders.length > 0, `已上线 ${onlineModelCapabilities} 个模型能力。`, "运营/Admin", "同步上游模型并映射为在线模型能力；旧 NewAPI 渠道仅作为过渡兜底。"),
       item("unmapped_provider_models", "未映射上游模型", unmappedProviderModels === 0, `当前仍有 ${unmappedProviderModels} 个上游模型未映射。`, "运营/Admin", "在上游模型页面完成映射、禁用或保留待处理。", "warning"),
       item("provider_jobs", "Provider 任务积压", failedProviderJobs === 0, `处理中 ${activeProviderJobs} 个，失败 ${failedProviderJobs} 个。`, "后端/Admin", "在 Provider 任务页手动刷新、排查或重试关联生成任务。", "warning"),
-      item("newapi_dry_run", "NewAPI dry-run", newApiProviderTests.length > 0 && newApiProviderTests.every((result) => result.ok), newApiFailures.length ? newApiFailures.join("；") : "全部启用渠道 dry-run 通过。", "后端/运营", "修复 NewAPI 渠道 Base URL、Key、模型和请求模板。"),
+      item("newapi_dry_run", "生成渠道 dry-run", generationDryRunReady, enabledNewApiProviders.length > 0 ? (newApiFailures.length ? newApiFailures.join("；") : "全部启用旧 NewAPI 渠道 dry-run 通过。") : "无旧 NewAPI 渠道，已按模型中心供应方与在线模型能力判定可用；真实生成由 smoke 校验。", "后端/运营", "修复旧 NewAPI 渠道 Base URL、Key、模型和请求模板，或完成模型中心供应方、在线模型和真实生成 smoke。"),
       item("generation_worker", "生成 Worker", env.GENERATION_WORKER_ENABLED, "生成 Worker 必须开启，才能处理排队任务。", "后端/运维", "设置 GENERATION_WORKER_ENABLED=true。")
     ]),
     section("payments", "支付链路", [
