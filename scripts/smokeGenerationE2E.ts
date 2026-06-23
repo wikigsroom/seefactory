@@ -62,6 +62,21 @@ function modeFields(tool: any, mode?: any) {
   return asList(fields);
 }
 
+function slotMinCount(slot: any) {
+  if (!slot || typeof slot !== "object") return 0;
+  if (slot.required === false) return Math.max(0, Number(slot.minCount ?? slot.min ?? 0) || 0);
+  return Math.max(1, Number(slot.minCount ?? slot.min ?? 1) || 1);
+}
+
+function requiredAssetSlots(tool: any, mode?: any) {
+  const rawSlots = Array.isArray(mode?.assetSlots) ? mode.assetSlots : tool.assetSlots;
+  return Array.isArray(rawSlots) ? rawSlots.filter((slot) => slotMinCount(slot) > 0) : [];
+}
+
+function toolRequiresInputAsset(tool: any, mode?: any) {
+  return modeFields(tool, mode).includes("upload") || requiredAssetSlots(tool, mode).length > 0;
+}
+
 function modeOptions(tool: any, mode?: any): Record<string, unknown> {
   const options = objectValue(tool.options);
   const explicit = objectValue(mode?.options);
@@ -119,7 +134,8 @@ function chooseMode(tool: any, kind: SmokeTargetKind) {
   const requested = kind === "video" ? process.env.GENERATION_E2E_VIDEO_MODE_KEY : process.env.GENERATION_E2E_IMAGE_MODE_KEY;
   const modes = modeList(tool);
   if (requested) return modes.find((mode) => modeKey(mode) === requested) || undefined;
-  return modes.find((mode) => modeOutputType(tool, mode).includes(kind)) || modes.find((mode) => mode.default === true) || modes[0];
+  const matching = modes.filter((mode) => modeOutputType(tool, mode).includes(kind));
+  return matching.find((mode) => !toolRequiresInputAsset(tool, mode)) || matching[0] || modes.find((mode) => mode.default === true) || modes[0];
 }
 
 async function chooseModel(options: Record<string, unknown>, kind: SmokeTargetKind) {
@@ -167,7 +183,8 @@ async function buildTarget(kind: SmokeTargetKind): Promise<SmokeTarget | null> {
   const toolQuery: Record<string, unknown> = { enabled: true, deletedAt: null };
   if (requestedToolKey) toolQuery.toolKey = requestedToolKey;
   const tools = await ToolModel.find(toolQuery).sort({ sort: 1, updatedAt: -1 }).lean();
-  const tool = tools.find((item) => requestedToolKey ? item.toolKey === requestedToolKey : toolMatchesKind(item, kind));
+  const candidates = tools.filter((item) => requestedToolKey ? item.toolKey === requestedToolKey : toolMatchesKind(item, kind));
+  const tool = requestedToolKey ? candidates[0] : candidates.find((item) => !toolRequiresInputAsset(item)) || candidates[0];
   if (!tool) return null;
   const mode = chooseMode(tool, kind);
   const options = modeOptions(tool, mode);
