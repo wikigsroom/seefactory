@@ -414,6 +414,24 @@ paths:
         "200":
           $ref: "#/components/responses/DataResponse"
 
+  /case-contents/{id}/favorite:
+    post:
+      tags: [Workflow]
+      summary: 收藏统一案例内容
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+    delete:
+      tags: [Workflow]
+      summary: 取消收藏统一案例内容
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
   /workflows:
     get:
       tags: [Workflow]
