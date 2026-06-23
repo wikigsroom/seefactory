@@ -929,6 +929,24 @@ paths:
         "200":
           $ref: "#/components/responses/DataResponse"
 
+  /works/{id}/favorite:
+    post:
+      tags: [Works]
+      summary: 收藏作品
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/WorkResponse"
+    delete:
+      tags: [Works]
+      summary: 取消收藏作品
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/WorkResponse"
+
   /works/share/{ticket}:
     get:
       tags: [Works]
@@ -4315,7 +4333,7 @@ components:
     Work:
       type: object
       description: 用户作品公开给当前用户端消费的字段白名单，不暴露 userId、deletedAt、deletedBy 或内部用户对象。
-      required: [id, toolKey, title, prompt, params, type, contentType, resultUrls, coverUrl, status, failureReason, downloadEnabled, galleryVisible, galleryStatus, galleryTitle, gallerySummary, galleryFeatured, gallerySort, viewCount, likeCount]
+      required: [id, toolKey, title, prompt, params, type, contentType, resultUrls, coverUrl, status, failureReason, downloadEnabled, galleryVisible, galleryStatus, galleryTitle, gallerySummary, galleryFeatured, gallerySort, viewCount, likeCount, favorited]
       properties:
         id:
           type: string
@@ -4377,6 +4395,8 @@ components:
           type: integer
         likeCount:
           type: integer
+        favorited:
+          type: boolean
         createdAt:
           type: string
           format: date-time
