@@ -78,16 +78,41 @@ function modeOutputType(tool: any, mode?: any) {
   return String(mode?.outputType || tool.category || asList(tool.outputTypes)[0] || "").toLowerCase();
 }
 
+function normalizeOutputType(value: unknown): SmokeTargetKind | "" {
+  const text = String(value || "").trim().toLowerCase();
+  if (!text) return "";
+  if (["image", "picture", "photo"].includes(text)) return "image";
+  if (text.includes("video")) return "video";
+  if (text.includes("image") || text.includes("picture") || text.includes("photo")) return "image";
+  return "";
+}
+
+function structuredOutputTypes(tool: any) {
+  const outputs = new Set<SmokeTargetKind>();
+  asList(tool.outputTypes).forEach((item) => {
+    const normalized = normalizeOutputType(item);
+    if (normalized) outputs.add(normalized);
+  });
+  modeList(tool).forEach((mode) => {
+    const normalized = normalizeOutputType(mode?.outputType);
+    if (normalized) outputs.add(normalized);
+  });
+  return outputs;
+}
+
 function toolMatchesKind(tool: any, kind: SmokeTargetKind) {
+  const structured = structuredOutputTypes(tool);
+  if (structured.size) return structured.has(kind);
+  const categoryOutput = normalizeOutputType(tool.category);
+  if (categoryOutput) return categoryOutput === kind;
   const text = [
     tool.toolKey,
     tool.category,
     tool.name,
-    ...asList(tool.outputTypes),
     ...modeList(tool).map((mode) => modeOutputType(tool, mode))
   ].join(" ").toLowerCase();
   if (kind === "video") return text.includes("video");
-  return text.includes("image") || text.includes("picture");
+  return (text.includes("image") || text.includes("picture") || text.includes("photo")) && !text.includes("video");
 }
 
 function chooseMode(tool: any, kind: SmokeTargetKind) {
@@ -151,7 +176,7 @@ async function buildTarget(kind: SmokeTargetKind): Promise<SmokeTarget | null> {
   const ratio = chooseRatio(options, kind);
   const resolution = chooseResolution(options, ratio, kind);
   const params: Record<string, unknown> = {};
-  if (fields.has("style")) params.style = asList(options.styles)[0] || "深邃工业视觉";
+  if (fields.has("style")) params.style = asList(options.styles)[0] || "deep industrial visual";
   if (fields.has("ratio")) params.ratio = ratio;
   if (fields.has("resolution")) {
     params.resolution = resolution;
