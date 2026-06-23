@@ -2623,10 +2623,10 @@ export function ResourcePage({
         }
         actions={(row) => {
           const id = rowId(row);
-          const workflowCaseVisibility = String(row.visibility || row.listingStatus || "");
-          const isWorkflowCase = resource === "case-contents" && String(row.caseType || "") === "workflow";
-          const workflowCaseHidden = workflowCaseVisibility === "hidden" || row.public === false;
-          const workflowCaseDisabled = workflowCaseVisibility === "disabled";
+          const caseContentVisibility = String(row.visibility || row.listingStatus || "");
+          const isCaseContent = resource === "case-contents";
+          const caseContentHidden = caseContentVisibility === "hidden" || row.public === false;
+          const caseContentDisabled = caseContentVisibility === "disabled";
           return (
             <>
               <Button variant="secondary" size="sm" disabled={viewingDetailId === id} onClick={() => openDetail(row)}>
@@ -2705,7 +2705,7 @@ export function ResourcePage({
                   </Button>
                 </>
               ) : null}
-              {isWorkflowCase ? (
+              {isCaseContent ? (
                 <>
                   <Button
                     variant="secondary"
@@ -2713,9 +2713,9 @@ export function ResourcePage({
                     disabled={actionLoadingKey === `/case-contents/${id}/feature` || actionLoadingKey === `/case-contents/${id}/unfeature`}
                     onClick={() => {
                       if (row.featured) {
-                        void runAction(`/case-contents/${id}/unfeature`, "Workflow 案例已取消精选");
+                        void runAction(`/case-contents/${id}/unfeature`, "统一案例已取消精选");
                       } else {
-                        void runAction(`/case-contents/${id}/feature`, "Workflow 案例已设为精选");
+                        void runAction(`/case-contents/${id}/feature`, "统一案例已设为精选");
                       }
                     }}
                   >
@@ -2723,25 +2723,25 @@ export function ResourcePage({
                     {row.featured ? "取消精选" : "精选"}
                   </Button>
                   <Button
-                    variant={workflowCaseHidden || workflowCaseDisabled ? "secondary" : "ghost"}
+                    variant={caseContentHidden || caseContentDisabled ? "secondary" : "ghost"}
                     size="sm"
                     disabled={actionLoadingKey === `/case-contents/${id}/hide` || actionLoadingKey === `/case-contents/${id}/list`}
                     onClick={() => {
-                      if (workflowCaseHidden || workflowCaseDisabled) {
-                        void runAction(`/case-contents/${id}/list`, "Workflow 案例已恢复公开");
+                      if (caseContentHidden || caseContentDisabled) {
+                        void runAction(`/case-contents/${id}/list`, "统一案例已恢复公开");
                       } else {
-                        void runAction(`/case-contents/${id}/hide`, "Workflow 案例已隐藏");
+                        void runAction(`/case-contents/${id}/hide`, "统一案例已隐藏");
                       }
                     }}
                   >
-                    {workflowCaseHidden || workflowCaseDisabled ? <Undo2 size={14} /> : <XCircle size={14} />}
-                    {workflowCaseHidden || workflowCaseDisabled ? "恢复公开" : "隐藏"}
+                    {caseContentHidden || caseContentDisabled ? <Undo2 size={14} /> : <XCircle size={14} />}
+                    {caseContentHidden || caseContentDisabled ? "恢复公开" : "隐藏"}
                   </Button>
                   <Button
                     variant="danger"
                     size="sm"
-                    disabled={workflowCaseDisabled || actionLoadingKey === `/case-contents/${id}/disable`}
-                    onClick={() => runAction(`/case-contents/${id}/disable`, "Workflow 案例已禁用")}
+                    disabled={caseContentDisabled || actionLoadingKey === `/case-contents/${id}/disable`}
+                    onClick={() => runAction(`/case-contents/${id}/disable`, "统一案例已禁用")}
                   >
                     <XCircle size={14} />
                     {actionLoadingKey === `/case-contents/${id}/disable` ? "禁用中" : "禁用"}
