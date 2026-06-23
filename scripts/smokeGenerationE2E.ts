@@ -32,6 +32,7 @@ type SmokeTarget = {
 
 const liveMode = process.env.GENERATION_E2E_LIVE === "1";
 const keepRecords = process.env.GENERATION_E2E_KEEP_RECORDS === "1";
+const skipImage = process.env.GENERATION_E2E_SKIP_IMAGE === "1";
 const includeVideo = process.env.GENERATION_E2E_INCLUDE_VIDEO === "1";
 const timeoutMs = Math.max(30_000, Number(process.env.GENERATION_E2E_TIMEOUT_MS || (includeVideo ? 900_000 : 360_000)));
 const pollIntervalMs = Math.max(1000, Number(process.env.GENERATION_E2E_POLL_INTERVAL_MS || 5000));
@@ -308,7 +309,7 @@ async function runLiveTarget(target: SmokeTarget, user: any, context: { taskIds:
 async function main() {
   await connectMongo();
   const targets = (await Promise.all([
-    buildTarget("image"),
+    skipImage ? null : buildTarget("image"),
     includeVideo ? buildTarget("video") : null
   ])).filter(Boolean) as SmokeTarget[];
 
@@ -324,7 +325,7 @@ async function main() {
   if (!liveMode) {
     console.log(JSON.stringify({
       mode: "dry-run",
-      liveHint: "Set GENERATION_E2E_LIVE=1 to create real tasks. Set GENERATION_E2E_INCLUDE_VIDEO=1 to include video.",
+      liveHint: "Set GENERATION_E2E_LIVE=1 to create real tasks. Set GENERATION_E2E_INCLUDE_VIDEO=1 to include video. Set GENERATION_E2E_SKIP_IMAGE=1 to run video only.",
       checked: [
         "enabled generation tool discovered",
         "online platform model mapping discovered",

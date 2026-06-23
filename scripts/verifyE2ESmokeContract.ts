@@ -28,6 +28,7 @@ includesAll(packageSource, "backend package smoke scripts", [
 includesAll(generationSmoke, "generation E2E smoke", [
   "GENERATION_E2E_LIVE",
   "GENERATION_E2E_INCLUDE_VIDEO",
+  "GENERATION_E2E_SKIP_IMAGE",
   "createGenerationTask",
   "processGenerationTask",
   "pollPendingGenerationProviderJobs",
