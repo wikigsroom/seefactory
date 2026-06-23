@@ -44,6 +44,7 @@ Thumbs.db
 
 # Test and coverage output
 coverage/
+.visual-smoke/
 
 # Runtime caches
 __pycache__/

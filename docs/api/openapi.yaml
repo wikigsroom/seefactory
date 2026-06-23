@@ -760,6 +760,16 @@ paths:
         "200":
           $ref: "#/components/responses/DataResponse"
 
+  /workflow-runs/{id}/cancel:
+    post:
+      tags: [Workflow]
+      summary: 取消当前用户的 workflow 运行
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
   /workflow-runs/{id}/nodes:
     get:
       tags: [Workflow]

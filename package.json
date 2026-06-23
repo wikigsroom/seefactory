@@ -25,6 +25,7 @@
     "verify:dashboard": "pnpm --dir dashboard verify",
     "verify:app": "pnpm --dir app verify",
     "verify:app:h5": "pnpm --dir app build:h5",
-    "verify:deployed": "pnpm --dir backend verify:deployed-sites"
+    "verify:deployed": "pnpm --dir backend verify:deployed-sites",
+    "verify:visual": "node scripts/visual-smoke.mjs"
   }
 }

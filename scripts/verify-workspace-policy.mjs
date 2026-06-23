@@ -106,6 +106,7 @@ const allowedRootEntries = new Set([
   ".gitignore",
   ".last-admin-deploy-dir",
   ".last-deploy-dir",
+  ".visual-smoke",
   "_reference",
   "admin",
   "app",
