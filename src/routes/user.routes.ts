@@ -43,6 +43,7 @@ import { assertAppFeatureEnabled, isAppFeatureEnabled } from "../services/app-co
 import { createXAuthorizeUrl, verifyPlatformLogin, type PlatformProvider } from "../services/platform-auth.service.js";
 import { createGenerationTask, publicGenerationToolOptions, quoteGenerationCost, retryGenerationTask, rollbackTask } from "../services/generation.service.js";
 import {
+  cancelWorkflowRun,
   startWorkflowCaseRun,
   syncActiveWorkflowRuns,
   syncWorkflowRunStatus,
@@ -536,6 +537,17 @@ function validateWorkflowGraphStructure(graphInput: any) {
   const executableNodes = graph.nodes.filter((node: any) => workflowNodeToolKey(node));
   if (!graph.nodes.length) errors.push("Workflow 至少需要一个节点。");
   if (!executableNodes.length) errors.push("Workflow 至少需要一个可执行生成节点。");
+  const executableIds = new Set<string>(executableNodes.map((node: any, index: number) => workflowNodeId(node, graph.nodes.indexOf(node) >= 0 ? graph.nodes.indexOf(node) : index)));
+  const nonTerminalExecutableIds = new Set<string>();
+  graph.edges.forEach((edge: any) => {
+    const source = workflowEdgeSource(edge);
+    const target = workflowEdgeTarget(edge);
+    if (executableIds.has(source) && nodeIds.has(target)) nonTerminalExecutableIds.add(source);
+  });
+  const terminalExecutableCount = [...executableIds].filter((id) => !nonTerminalExecutableIds.has(id)).length;
+  if (executableNodes.length && !terminalExecutableCount) {
+    errors.push("Workflow 至少需要一个最终输出生成节点。");
+  }
 
   const missingModelCount = executableNodes.filter((node: any) => {
     const config = workflowNodeConfig(node);
@@ -554,6 +566,69 @@ function validateWorkflowGraphStructure(graphInput: any) {
     toolKeys: [...new Set(executableNodes.map((node: any) => workflowNodeToolKey(node)).filter(Boolean))],
     componentKeys: [...new Set(graph.nodes.map((node: any) => workflowNodeComponentKey(node)).filter(Boolean))]
   };
+}
+
+function workflowComponentModalities(component: any, direction: "input" | "output") {
+  const schema = direction === "input" ? component?.inputSchema : component?.outputSchema;
+  const candidates = ([] as unknown[]).concat(
+    schema?.modalities || [],
+    schema?.[`${direction}Modalities`] || [],
+    schema?.properties?.modalities?.enum || [],
+    component?.[`${direction}Modalities`] || []
+  );
+  const explicit = candidates.map((item) => String(item || "").toLowerCase()).filter(Boolean);
+  if (explicit.length) return new Set(explicit);
+  const text = `${component?.componentKey || ""} ${component?.category || ""} ${component?.modelKey || ""}`.toLowerCase();
+  if (/video|视频|i2v|t2v/.test(text)) return new Set([direction === "input" && /image_to_video|i2v|图生/.test(text) ? "image" : "text", "video"]);
+  if (/image|photo|picture|图像|图片|生图/.test(text)) return new Set([direction === "input" ? "text" : "image"]);
+  if (/audio|voice|music|音频|音乐/.test(text)) return new Set([direction === "input" ? "text" : "audio"]);
+  return new Set(["text", "image", "video", "audio"]);
+}
+
+function validateWorkflowEdgeModalities(graphInput: any, componentsByKey: Map<string, any>) {
+  const graph = normalizedWorkflowGraph(graphInput);
+  const errors: string[] = [];
+  const nodeById = new Map(graph.nodes.map((node: any, index: number) => [workflowNodeId(node, index), node]));
+  for (const [index, edge] of graph.edges.entries()) {
+    const sourceId = workflowEdgeSource(edge);
+    const targetId = workflowEdgeTarget(edge);
+    const sourceNode = nodeById.get(sourceId);
+    const targetNode = nodeById.get(targetId);
+    if (!sourceNode || !targetNode) continue;
+    const sourceComponent = componentsByKey.get(workflowNodeComponentKey(sourceNode));
+    const targetComponent = componentsByKey.get(workflowNodeComponentKey(targetNode));
+    if (!sourceComponent || !targetComponent) continue;
+    const sourceOutputs = workflowComponentModalities(sourceComponent, "output");
+    const targetInputs = workflowComponentModalities(targetComponent, "input");
+    const compatible = [...sourceOutputs].some((modality) => targetInputs.has(modality) || targetInputs.has("*"));
+    if (!compatible) {
+      errors.push(`第 ${index + 1} 条连线模态不兼容：${workflowNodeLabel(sourceNode, index)} 输出 ${[...sourceOutputs].join("/")}，但 ${workflowNodeLabel(targetNode, index)} 需要 ${[...targetInputs].join("/")}。`);
+    }
+  }
+  return errors;
+}
+
+function validateWorkflowRunFormContract(runForm: unknown) {
+  const errors: string[] = [];
+  const fields = workflowRunFormFields(runForm);
+  if (!fields.length) errors.push("Workflow 发布前至少需要开放一个运行表单字段。");
+  const keys = new Set<string>();
+  fields.forEach((field: any, index: number) => {
+    const key = String(field.key || "").trim();
+    if (!key) {
+      errors.push(`运行表单第 ${index + 1} 个字段缺少 key。`);
+      return;
+    }
+    if (keys.has(key)) errors.push(`运行表单字段重复：${key}。`);
+    keys.add(key);
+    if (isBlockedSeeflowKey(key)) errors.push(`运行表单字段 ${key} 涉及内部或敏感字段，不允许公开给用户。`);
+    const type = workflowRunFieldType(field);
+    if (isBlockedSeeflowKey(type)) errors.push(`运行表单字段 ${key} 的类型不允许暴露。`);
+    if ((type === "select" || type === "radio") && !workflowRunFieldOptions(field).length) {
+      errors.push(`运行表单字段 ${key} 是选择项，但没有配置可选值。`);
+    }
+  });
+  return errors;
 }
 
 function executableWorkflowNodes(graphInput: any): ExecutableWorkflowDraftNode[] {
@@ -598,7 +673,7 @@ async function workflowAvailabilityResult(
   const componentKeys = result.componentKeys.map((componentKey: unknown) => String(componentKey));
   const componentRows = componentKeys.length
     ? await ComponentDefinitionModel.find({ componentKey: { $in: componentKeys }, enabled: { $ne: false }, deletedAt: null })
-      .select("componentKey allowedInLinear")
+      .select("componentKey category modelKey inputSchema outputSchema allowedInLinear")
       .lean()
     : [];
   const activeComponentKeys = componentRows.map((component: any) => String(component.componentKey));
@@ -620,6 +695,15 @@ async function workflowAvailabilityResult(
   if (disallowedLinearComponentKeys.length) {
     result.valid = false;
     result.errors.push(`以下组件未开放给小程序线性链：${disallowedLinearComponentKeys.join("、")}。`);
+  }
+
+  const compatibilityErrors = validateWorkflowEdgeModalities(
+    graphInput,
+    new Map(componentRows.map((component: any) => [String(component.componentKey), component]))
+  );
+  if (compatibilityErrors.length) {
+    result.valid = false;
+    result.errors.push(...compatibilityErrors);
   }
 
   return {
@@ -2232,6 +2316,13 @@ userRouter.post("/workflows/:id/publish-case", requireAuth, asyncHandler(async (
       action: "fix_workflow"
     });
   }
+  const runFormErrors = validateWorkflowRunFormContract(body.runForm);
+  if (runFormErrors.length) {
+    throw new ApiError(422, "WORKFLOW_RUN_FORM_INVALID", runFormErrors[0] || "Workflow 运行表单校验未通过。", {
+      fieldErrors: { runForm: runFormErrors.join("；") },
+      action: "fix_workflow"
+    });
+  }
   const maxNodes = editorMode === "linear" ? policy.maxLinearSteps : policy.maxGraphNodes;
   const maxModelNodes = editorMode === "linear" ? policy.maxLinearModelNodes : policy.maxGraphModelNodes;
   const nodeCount = workflowNodeCount(graph);
@@ -2764,6 +2855,17 @@ userRouter.get("/workflow-runs/:id", requireAuth, asyncHandler(async (req, res) 
     throw new ApiError(400, "WORKFLOW_RUN_ID_INVALID", "Workflow 运行记录 ID 不合法");
   }
   const result = await syncWorkflowRunStatus(new Types.ObjectId(req.params.id), req.auth!.objectId);
+  ok(res, {
+    run: toWorkflowRunPayload(result.run),
+    nodes: result.nodes.map(toWorkflowRunNodePayload)
+  });
+}));
+
+userRouter.post("/workflow-runs/:id/cancel", requireAuth, asyncHandler(async (req, res) => {
+  if (!Types.ObjectId.isValid(req.params.id)) {
+    throw new ApiError(400, "WORKFLOW_RUN_ID_INVALID", "Workflow 运行记录 ID 不合法");
+  }
+  const result = await cancelWorkflowRun(new Types.ObjectId(req.params.id), req.auth!.objectId);
   ok(res, {
     run: toWorkflowRunPayload(result.run),
     nodes: result.nodes.map(toWorkflowRunNodePayload)

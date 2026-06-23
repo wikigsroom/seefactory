@@ -2,6 +2,7 @@ import { Types } from "mongoose";
 import { BUSINESS_LIMITS } from "../config/business.js";
 import {
   GenerationTaskModel,
+  ModelCapabilityModel,
   WorkModel,
   WorkflowRunModel,
   WorkflowRunNodeModel,
@@ -29,6 +30,8 @@ type WorkflowVersionRecord = {
   workflowId?: Types.ObjectId;
   userId?: Types.ObjectId;
   graph?: WorkflowGraph;
+  replacementPolicy?: Record<string, unknown>;
+  replacementAvailable?: boolean;
 };
 
 type WorkflowRunInput = {
@@ -48,6 +51,8 @@ type ExecutableWorkflowNode = {
   inputAssetIds?: Types.ObjectId[];
   inputAssets?: Record<string, Types.ObjectId[]>;
   isTerminalOutput: boolean;
+  requestedModelKey?: string;
+  replacementApplied?: boolean;
 };
 
 function normalizedWorkflowGraph(graph: any): Required<WorkflowGraph> {
@@ -98,6 +103,104 @@ function objectIdSlotMap(value: unknown) {
     .map(([slotKey, ids]) => [slotKey, objectIdList(ids)] as const)
     .filter(([, ids]) => ids.length);
   return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+function stringList(value: unknown) {
+  return ([] as unknown[])
+    .concat(value as any || [])
+    .map((item) => String(item || "").trim())
+    .filter(Boolean);
+}
+
+function replacementModelMap(policy: unknown) {
+  const source = policy && typeof policy === "object" && !Array.isArray(policy) ? policy as Record<string, any> : {};
+  const map = new Map<string, string>();
+  const objectMaps = [source.map, source.maps, source.mapping, source.mappings, source.models, source.modelMap, source.replacementMap];
+  for (const objectMap of objectMaps) {
+    if (!objectMap || typeof objectMap !== "object" || Array.isArray(objectMap)) continue;
+    for (const [from, to] of Object.entries(objectMap)) {
+      const fromKey = String(from || "").trim();
+      const toKey = String(to || "").trim();
+      if (fromKey && toKey) map.set(fromKey, toKey);
+    }
+  }
+  const replacementRows = ([] as unknown[]).concat(source.replacements || source.rules || []);
+  for (const row of replacementRows) {
+    if (!row || typeof row !== "object") continue;
+    const payload = row as Record<string, unknown>;
+    const fromKey = String(payload.from || payload.source || payload.old || payload.modelKey || "").trim();
+    const toKey = String(payload.to || payload.target || payload.new || payload.replacement || payload.replacementModelKey || "").trim();
+    if (fromKey && toKey) map.set(fromKey, toKey);
+  }
+  return map;
+}
+
+function replacementFallbackModelKeys(policy: unknown) {
+  const source = policy && typeof policy === "object" && !Array.isArray(policy) ? policy as Record<string, unknown> : {};
+  return stringList([
+    source.fallbackModelKey,
+    source.defaultModelKey,
+    source.replacementModelKey,
+    source.fallbackModels,
+    source.defaultModels
+  ]);
+}
+
+async function firstOnlineModelKey(keys: string[]) {
+  const uniqueKeys = [...new Set(keys.map((key) => String(key || "").trim()).filter(Boolean))];
+  if (!uniqueKeys.length) return "";
+  const model = await ModelCapabilityModel.findOne({
+    modelKey: { $in: uniqueKeys },
+    status: "online",
+    deletedAt: null
+  }).select("modelKey").lean() as any;
+  return model?.modelKey || "";
+}
+
+async function applyWorkflowReplacementPolicy(
+  nodes: ExecutableWorkflowNode[],
+  version: WorkflowVersionRecord
+) {
+  const policy = version.replacementPolicy || {};
+  const mappings = replacementModelMap(policy);
+  const fallbackKeys = replacementFallbackModelKeys(policy);
+  if (!mappings.size && !fallbackKeys.length) return nodes;
+
+  const currentKeys = [...new Set(nodes.map((node) => node.modelKey).filter(Boolean) as string[])];
+  const currentModels = currentKeys.length
+    ? await ModelCapabilityModel.find({ modelKey: { $in: currentKeys }, deletedAt: null }).select("modelKey status").lean()
+    : [];
+  const statusByModelKey = new Map(currentModels.map((model: any) => [String(model.modelKey), String(model.status || "")]));
+
+  const mappedTargetKeys = await Promise.all(nodes.map(async (node) => {
+    const requestedModelKey = String(node.modelKey || "").trim();
+    const mappedKey = requestedModelKey ? mappings.get(requestedModelKey) : "";
+    const mappedOnlineKey = mappedKey ? await firstOnlineModelKey([mappedKey]) : "";
+    if (mappedOnlineKey) return mappedOnlineKey;
+    const currentStatus = requestedModelKey ? statusByModelKey.get(requestedModelKey) : "";
+    if (requestedModelKey && currentStatus && currentStatus !== "online") {
+      return firstOnlineModelKey(fallbackKeys);
+    }
+    if (!requestedModelKey && fallbackKeys.length) {
+      return firstOnlineModelKey(fallbackKeys);
+    }
+    return "";
+  }));
+
+  return nodes.map((node, index) => {
+    const replacementModelKey = mappedTargetKeys[index];
+    if (!replacementModelKey || replacementModelKey === node.modelKey) return node;
+    return {
+      ...node,
+      requestedModelKey: node.modelKey,
+      replacementApplied: true,
+      modelKey: replacementModelKey,
+      params: {
+        ...node.params,
+        modelKey: replacementModelKey
+      }
+    };
+  });
 }
 
 function nodeInputOf(runInput: WorkflowRunInput, nodeId: string) {
@@ -322,7 +425,10 @@ export async function startWorkflowCaseRun(options: {
   input: WorkflowRunInput;
   isTrial?: boolean;
 }) {
-  const executableNodes = parseExecutableNodes(options.version.graph, options.input);
+  const executableNodes = await applyWorkflowReplacementPolicy(
+    parseExecutableNodes(options.version.graph, options.input),
+    options.version
+  );
   if (!executableNodes.length) {
     throw new ApiError(422, "WORKFLOW_NO_EXECUTABLE_NODES", "Workflow 没有可执行的生成节点，请检查节点 toolKey 配置。");
   }
@@ -470,6 +576,8 @@ export async function startWorkflowCaseRun(options: {
           prompt: node.prompt,
           modeKey: node.modeKey,
           modelKey: node.modelKey,
+          requestedModelKey: node.requestedModelKey,
+          replacementApplied: Boolean(node.replacementApplied),
           params: node.params
         },
         output: {
@@ -666,6 +774,77 @@ export async function syncWorkflowRunStatus(
   run.actualPoints = actualPoints;
   run.outputWorkIds = outputWorkIds;
   run.intermediateWorkIds = intermediateWorkIds;
+  await run.save();
+
+  const freshNodes = await WorkflowRunNodeModel.find({ workflowRunId: run._id, deletedAt: null }).sort({ createdAt: 1 }).lean();
+  return { run: run.toObject ? run.toObject() : run, nodes: await attachWorkflowNodeWorkState(freshNodes) };
+}
+
+export async function cancelWorkflowRun(runId: Types.ObjectId, userId: Types.ObjectId) {
+  const run: any = await WorkflowRunModel.findOne({ _id: runId, userId, deletedAt: null });
+  if (!run) {
+    throw new ApiError(404, "WORKFLOW_RUN_NOT_FOUND", "Workflow 运行记录不存在。");
+  }
+  if (!["queued", "processing"].includes(String(run.status))) {
+    throw new ApiError(400, "WORKFLOW_RUN_NOT_CANCELABLE", "仅排队中或生成中的 Workflow 可以取消。");
+  }
+
+  const nodes: any[] = await WorkflowRunNodeModel.find({ workflowRunId: run._id, deletedAt: null });
+  const taskIds = nodes.map((node) => node.generationTaskId).filter(Boolean);
+  const workIds = nodes.map((node) => node.workId).filter(Boolean);
+  const failureReason = "用户取消 Workflow 运行";
+  const frozenPoints = Math.max(0, Number(run.frozenPoints || run.estimatedPoints || 0));
+  const alreadySettled = Math.max(0, Number(run.settledPoints || 0));
+  const alreadyReleased = Math.max(0, Number(run.releasedPoints || 0));
+  const successfulTasks = taskIds.length
+    ? await GenerationTaskModel.find({ _id: { $in: taskIds }, status: "success", deletedAt: null }).select("costPoints").lean()
+    : [];
+  const successfulPoints = successfulTasks.reduce((total: number, task: any) => total + Math.max(0, Number(task.costPoints || 0)), 0);
+  const settlePoints = Math.max(0, Math.min(frozenPoints, successfulPoints) - alreadySettled);
+  if (settlePoints > 0 && !run.settleTransactionId) {
+    const settle = await settleFrozenCredits({
+      userId: run.userId,
+      amount: settlePoints,
+      reason: "workflow_run_cancel_settle",
+      relatedId: run._id,
+      idempotencyKey: `workflow_run_cancel_settle:${run._id.toString()}`
+    });
+    run.settleTransactionId = settle?._id;
+    run.settledPoints = alreadySettled + settlePoints;
+  }
+  if (taskIds.length) {
+    await GenerationTaskModel.updateMany(
+      { _id: { $in: taskIds }, status: { $in: ["queued", "processing"] }, deletedAt: null },
+      { $set: { status: "canceled", failureReason, finishedAt: new Date() }, $unset: { processingStartedAt: 1 } }
+    );
+  }
+  if (workIds.length) {
+    await WorkModel.updateMany(
+      { _id: { $in: workIds }, status: { $in: ["queued", "processing"] }, deletedAt: null },
+      { $set: { status: "canceled", failureReason } }
+    );
+  }
+  await WorkflowRunNodeModel.updateMany(
+    { workflowRunId: run._id, status: { $in: ["queued", "processing"] }, deletedAt: null },
+    { $set: { status: "failed", errorMessage: failureReason, finishedAt: new Date() } }
+  );
+
+  const settledPoints = Math.max(0, Number(run.settledPoints || 0));
+  const releasePoints = Math.max(0, frozenPoints - settledPoints - alreadyReleased);
+  if (releasePoints > 0 && !run.releaseTransactionId) {
+    const release = await releaseFrozenCredits({
+      userId: run.userId,
+      amount: releasePoints,
+      reason: "workflow_run_canceled",
+      relatedId: run._id,
+      idempotencyKey: `workflow_run_cancel_release:${run._id.toString()}`
+    });
+    run.releaseTransactionId = release?._id;
+    run.releasedPoints = alreadyReleased + releasePoints;
+  }
+  run.status = "canceled";
+  run.failureReason = failureReason;
+  run.finishedAt = new Date();
   await run.save();
 
   const freshNodes = await WorkflowRunNodeModel.find({ workflowRunId: run._id, deletedAt: null }).sort({ createdAt: 1 }).lean();
