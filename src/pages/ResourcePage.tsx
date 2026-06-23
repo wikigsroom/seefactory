@@ -1268,6 +1268,17 @@ function compactValues(values: Array<string | undefined>) {
     .filter(Boolean);
 }
 
+function jsonStringList(value: unknown) {
+  return ([] as unknown[])
+    .concat(value as any || [])
+    .map((item) => String(item || "").trim())
+    .filter(Boolean);
+}
+
+function uniqueJsonList(values: unknown[]) {
+  return Array.from(new Set(values.map((item) => String(item || "").trim()).filter(Boolean)));
+}
+
 function makeOptionLabel(row: Row, labelKeys: string[], metaKeys: string[] = []) {
   const label = firstText(row, labelKeys) || "未命名";
   const meta = compactValues(metaKeys.map((key) => firstText(row, [key]))).filter((item) => item !== label);
@@ -3377,6 +3388,269 @@ function ResourceFormModal({
     update(field.key, JSON.stringify(template, null, 2));
   };
 
+  const jsonObjectForField = (field: FieldConfig) => parseObjectValue(form[field.key]);
+
+  const updateJsonObject = (field: FieldConfig, updater: (current: Record<string, unknown>) => Record<string, unknown>) => {
+    const next = updater(jsonObjectForField(field));
+    update(field.key, JSON.stringify(next, null, 2));
+  };
+
+  const toggleJsonListItem = (field: FieldConfig, key: string, value: string) => {
+    updateJsonObject(field, (current) => {
+      const selected = jsonStringList(current[key]);
+      const next = selected.includes(value)
+        ? selected.filter((item) => item !== value)
+        : [...selected, value];
+      return { ...current, [key]: next };
+    });
+  };
+
+  const setToolImagePreset = (field: FieldConfig) => {
+    updateJsonObject(field, (current) => ({
+      ...current,
+      ratios: ["1:1", "3:4", "4:3", "9:16", "16:9"],
+      resolutions: ["512x512", "768x1024", "1024x768", "1024x1024", "1024x1792", "1792x1024"],
+      ratioResolutionMap: {
+        "1:1": ["512x512", "1024x1024"],
+        "3:4": ["768x1024", "1024x1365"],
+        "4:3": ["1024x768", "1365x1024"],
+        "9:16": ["720x1280", "1024x1792"],
+        "16:9": ["1280x720", "1792x1024"]
+      }
+    }));
+  };
+
+  const setToolVideoPreset = (field: FieldConfig) => {
+    updateJsonObject(field, (current) => ({
+      ...current,
+      ratios: ["4:3", "3:4", "16:9", "9:16", "1:1"],
+      resolutions: ["480P", "720P", "1080P"],
+      qualities: ["480P", "720P", "1080P"],
+      videoQualityOptions: ["480P", "720P", "1080P"]
+    }));
+  };
+
+  const setRatioResolutionMapPreset = (field: FieldConfig) => {
+    updateJsonObject(field, (current) => ({
+      ...current,
+      "1:1": ["512x512", "1024x1024"],
+      "3:4": ["768x1024", "1024x1365"],
+      "4:3": ["1024x768", "1365x1024"],
+      "9:16": ["720x1280", "1024x1792"],
+      "16:9": ["1280x720", "1792x1024"]
+    }));
+  };
+
+  const toggleToolQuality = (field: FieldConfig, quality: string) => {
+    updateJsonObject(field, (current) => {
+      const toggle = (value: unknown) => {
+        const selected = jsonStringList(value);
+        return selected.includes(quality)
+          ? selected.filter((item) => item !== quality)
+          : [...selected, quality];
+      };
+      return {
+        ...current,
+        qualities: toggle(current.qualities),
+        videoQualityOptions: toggle(current.videoQualityOptions),
+        resolutions: toggle(current.resolutions)
+      };
+    });
+  };
+
+  const updateRatioResolution = (field: FieldConfig, ratio: string, value: string) => {
+    updateJsonObject(field, (current) => {
+      const map = objectValue(current.ratioResolutionMap);
+      const resolutions = uniqueJsonList(value.split(/[,，\s]+/));
+      return {
+        ...current,
+        ratios: uniqueJsonList([...jsonStringList(current.ratios), ratio]),
+        resolutions: uniqueJsonList([...jsonStringList(current.resolutions), ...resolutions]),
+        ratioResolutionMap: {
+          ...map,
+          [ratio]: resolutions
+        }
+      };
+    });
+  };
+
+  const updateRunFormField = (field: FieldConfig, runField: Record<string, unknown>, enabled: boolean) => {
+    updateJsonObject(field, (current) => {
+      const fieldsValue = Array.isArray(current.fields) ? current.fields.filter((item) => item && typeof item === "object") as Record<string, unknown>[] : [];
+      const key = String(runField.key || "");
+      const nextFields = enabled
+        ? [
+          ...fieldsValue.filter((item) => item.key !== key),
+          runField
+        ]
+        : fieldsValue.filter((item) => item.key !== key);
+      return {
+        schemaVersion: "seeFactory.runForm.v1",
+        ...current,
+        fields: nextFields
+      };
+    });
+  };
+
+  const renderJsonAssistant = (field: FieldConfig, fieldOptions: FieldOption[]) => {
+    if (field.type !== "json" || field.readOnly) return null;
+    const jsonValue = jsonObjectForField(field);
+    const modelOptions = optionQuery.data?.models || [];
+    const selectedModels = jsonStringList(jsonValue.models);
+    const ratios = jsonStringList(jsonValue.ratios);
+    const ratioResolutionMap = objectValue(jsonValue.ratioResolutionMap);
+
+    if (resource === "tools" && field.key === "options") {
+      return (
+        <div className="mb-2 rounded-md border border-admin-cyan/25 bg-admin-cyan/5 p-3 text-xs text-admin-muted">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-admin-text">工具选项向导</span>
+            <span className="flex flex-wrap gap-2">
+              <button type="button" className="focus-ring rounded border border-admin-line px-2 py-1 text-admin-cyan" onClick={() => setToolImagePreset(field)}>套用生图规格</button>
+              <button type="button" className="focus-ring rounded border border-admin-line px-2 py-1 text-admin-cyan" onClick={() => setToolVideoPreset(field)}>套用生视频规格</button>
+            </span>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <div>
+              <div className="mb-1 text-admin-text">可选模型</div>
+              <div className="flex max-h-28 flex-wrap gap-2 overflow-y-auto rounded border border-admin-line bg-black/20 p-2">
+                {modelOptions.length ? modelOptions.map((option) => (
+                  <button
+                    type="button"
+                    key={`tool-option-model-${option.value}`}
+                    className={`focus-ring rounded px-2 py-1 ${selectedModels.includes(option.value) ? "bg-admin-cyan/20 text-admin-text" : "bg-white/5 text-admin-muted"}`}
+                    onClick={() => toggleJsonListItem(field, "models", option.value)}
+                  >
+                    {option.label}
+                  </button>
+                )) : <span>暂无模型选项，请先在模型中心完成映射和上线。</span>}
+              </div>
+              <select
+                className="focus-ring mt-2 h-9 w-full rounded border border-admin-line bg-black/20 px-2 text-admin-text"
+                value={String(jsonValue.defaultModelKey || "")}
+                onChange={(event) => updateJsonObject(field, (current) => ({ ...current, defaultModelKey: event.target.value || undefined }))}
+              >
+                <option value="">默认模型跟随后端策略</option>
+                {modelOptions.map((option) => <option value={option.value} key={`default-${option.value}`}>{option.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <div className="mb-1 text-admin-text">比例与清晰度</div>
+              <div className="flex flex-wrap gap-2">
+                {["1:1", "3:4", "4:3", "9:16", "16:9"].map((ratio) => (
+                  <button
+                    type="button"
+                    key={`tool-ratio-${ratio}`}
+                    className={`focus-ring rounded px-2 py-1 ${ratios.includes(ratio) ? "bg-admin-cyan/20 text-admin-text" : "bg-white/5 text-admin-muted"}`}
+                    onClick={() => toggleJsonListItem(field, "ratios", ratio)}
+                  >
+                    {ratio}
+                  </button>
+                ))}
+                {["480P", "720P", "1080P"].map((quality) => (
+                  <button
+                    type="button"
+                    key={`tool-quality-${quality}`}
+                    className={`focus-ring rounded px-2 py-1 ${jsonStringList(jsonValue.qualities || jsonValue.videoQualityOptions || jsonValue.resolutions).includes(quality) ? "bg-admin-cyan/20 text-admin-text" : "bg-white/5 text-admin-muted"}`}
+                    onClick={() => toggleToolQuality(field, quality)}
+                  >
+                    {quality}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="mt-3 grid gap-2 md:grid-cols-2">
+            {["1:1", "3:4", "4:3", "9:16", "16:9"].map((ratio) => (
+              <label key={`ratio-map-${ratio}`} className="grid gap-1">
+                <span>{ratio} 分辨率，逗号分隔</span>
+                <input
+                  className="focus-ring h-9 rounded border border-admin-line bg-black/20 px-2 text-admin-text"
+                  value={jsonStringList(ratioResolutionMap[ratio]).join(", ")}
+                  placeholder="例如 1024x1024, 2048x2048"
+                  onChange={(event) => updateRatioResolution(field, ratio, event.target.value)}
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    if (resource === "components" && field.key === "ratioResolutionMap") {
+      return (
+        <div className="mb-2 rounded-md border border-admin-cyan/25 bg-admin-cyan/5 p-3 text-xs text-admin-muted">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="font-medium text-admin-text">组件比例分辨率向导</span>
+            <button type="button" className="focus-ring rounded border border-admin-line px-2 py-1 text-admin-cyan" onClick={() => setRatioResolutionMapPreset(field)}>套用常用生图矩阵</button>
+          </div>
+          <div className="grid gap-2 md:grid-cols-2">
+            {["1:1", "3:4", "4:3", "9:16", "16:9"].map((ratio) => (
+              <label key={`component-ratio-map-${ratio}`} className="grid gap-1">
+                <span>{ratio} 分辨率</span>
+                <input
+                  className="focus-ring h-9 rounded border border-admin-line bg-black/20 px-2 text-admin-text"
+                  value={jsonStringList(jsonValue[ratio]).join(", ")}
+                  placeholder="例如 512x512, 1024x1024"
+                  onChange={(event) => updateJsonObject(field, (current) => ({ ...current, [ratio]: uniqueJsonList(event.target.value.split(/[,，\s]+/)) }))}
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    if (resource === "workflow-versions" && field.key === "runForm") {
+      const fieldsValue = Array.isArray(jsonValue.fields) ? jsonValue.fields as Record<string, unknown>[] : [];
+      const enabled = (key: string) => fieldsValue.some((item) => item.key === key);
+      const runFields = [
+        { key: "prompt", label: "提示词", type: "textarea", required: true, help: "运行者必须填写主提示词。" },
+        { key: "ratio", label: "比例", type: "select", options: ["1:1", "3:4", "4:3", "9:16", "16:9"] },
+        { key: "resolution", label: "图像分辨率", type: "select" },
+        { key: "quality", label: "视频精度", type: "select", options: ["480P", "720P", "1080P"] },
+        { key: "inputAssetIds", label: "输入素材", type: "upload", acceptTypes: ["image", "video"], maxCount: 1 }
+      ];
+      return (
+        <div className="mb-2 rounded-md border border-admin-cyan/25 bg-admin-cyan/5 p-3 text-xs text-admin-muted">
+          <div className="mb-2 font-medium text-admin-text">运行表单向导</div>
+          <div className="flex flex-wrap gap-2">
+            {runFields.map((runField) => (
+              <button
+                type="button"
+                key={`run-form-${runField.key}`}
+                className={`focus-ring rounded px-2 py-1 ${enabled(runField.key) ? "bg-admin-cyan/20 text-admin-text" : "bg-white/5 text-admin-muted"}`}
+                onClick={() => updateRunFormField(field, runField, !enabled(runField.key))}
+              >
+                {runField.label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-2">前端只渲染这里声明的字段；模型、比例、分辨率和精度仍由后端组件/工具能力校验。</p>
+        </div>
+      );
+    }
+
+    if (resource === "workflow-versions" && field.key === "replacementPolicy") {
+      return (
+        <div className="mb-2 rounded-md border border-admin-cyan/25 bg-admin-cyan/5 p-3 text-xs text-admin-muted">
+          <div className="mb-2 font-medium text-admin-text">替代模型策略向导</div>
+          <select
+            className="focus-ring h-9 w-full rounded border border-admin-line bg-black/20 px-2 text-admin-text"
+            value={String(jsonValue.fallbackModelKey || "")}
+            onChange={(event) => updateJsonObject(field, (current) => ({ ...current, fallbackModelKey: event.target.value || undefined }))}
+          >
+            <option value="">未设置兜底模型</option>
+            {modelOptions.map((option) => <option value={option.value} key={`fallback-${option.value}`}>{option.label}</option>)}
+          </select>
+          <p className="mt-2">高级映射可继续在 JSON 的 map 字段中维护，例如 {"{\"old.model\":\"new.model\"}"}。</p>
+        </div>
+      );
+    }
+
+    return null;
+  };
+
   const submit = async () => {
     const nextErrors: Record<string, string> = {};
     const payload: Row = {};
@@ -3445,6 +3719,7 @@ function ResourceFormModal({
             const selectedValues = compactValues(String(form[field.key] || "").split(","));
             const isLoadingOptions = Boolean(field.source && optionQuery.isLoading);
             const jsonTemplate = field.type === "json" ? jsonTemplateForField(field) : null;
+            const jsonAssistant = renderJsonAssistant(field, fieldOptions);
             return (
               <label key={field.key} className={field.type === "textarea" || field.type === "json" ? "sm:col-span-2" : ""}>
                 <span className="mb-1 flex items-center justify-between gap-2 text-xs text-admin-muted">
@@ -3470,6 +3745,7 @@ function ResourceFormModal({
                     </span>
                   ) : null}
                 </span>
+                {jsonAssistant}
                 {field.type === "boolean" ? (
                   <span className="flex h-10 items-center gap-2 rounded-md border border-admin-line bg-black/20 px-3 text-sm">
                     <input

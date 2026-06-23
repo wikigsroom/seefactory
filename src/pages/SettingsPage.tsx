@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Edit3, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Download, Edit3, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { apiRequest, type Paged } from "../lib/api";
 import { formatDate, formatNumber } from "../lib/utils";
 import { useAuthStore } from "../lib/authStore";
@@ -256,6 +256,28 @@ export function SettingsPage() {
     }
   };
 
+  const exportReadinessReport = () => {
+    if (!readiness && !health) {
+      notify({ title: "暂无可导出的健康报告", variant: "warning" });
+      return;
+    }
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      health,
+      readiness
+    };
+    const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `seefactory-readiness-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    notify({ title: "系统健康报告已导出", variant: "success" });
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-3 md:flex-row md:items-end">
@@ -364,8 +386,12 @@ export function SettingsPage() {
       </Card>
 
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <CardTitle>上线 Readiness</CardTitle>
+          <Button variant="secondary" size="sm" onClick={exportReadinessReport} disabled={readinessQuery.isLoading && healthQuery.isLoading}>
+            <Download size={14} />
+            导出健康报告
+          </Button>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-3 md:grid-cols-4">
