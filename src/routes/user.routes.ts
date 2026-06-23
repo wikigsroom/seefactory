@@ -412,15 +412,20 @@ function validateLinearWorkflowGraphShape(graphInput: any, policy: WorkflowPubli
 
 async function validateWorkflowDraftShape(graphInput: any, editorMode: string) {
   const graph = normalizedWorkflowGraph(graphInput);
+  const structure = validateWorkflowGraphStructure(graph);
   if (editorMode !== "linear" || graph.nodes.length === 0) {
-    return { valid: true, errors: [], warnings: [] };
+    return {
+      valid: structure.errors.length === 0,
+      errors: structure.errors,
+      warnings: structure.warnings
+    };
   }
   const policy = await getWorkflowPublishPolicy();
   const linear = validateLinearWorkflowGraphShape(graph, policy);
   return {
-    valid: linear.errors.length === 0,
-    errors: linear.errors,
-    warnings: linear.warnings
+    valid: structure.errors.length === 0 && linear.errors.length === 0,
+    errors: [...structure.errors, ...linear.errors],
+    warnings: [...structure.warnings, ...linear.warnings]
   };
 }
 
@@ -490,7 +495,43 @@ function validateWorkflowGraphStructure(graphInput: any) {
     }
     if (!nodeIds.has(source)) errors.push(`第 ${index + 1} 条连线的 source 不存在：${source}。`);
     if (!nodeIds.has(target)) errors.push(`第 ${index + 1} 条连线的 target 不存在：${target}。`);
+    if (source && target && source === target) errors.push(`第 ${index + 1} 条连线不能连接节点自身。`);
   });
+
+  const adjacency = new Map<string, string[]>();
+  for (const id of nodeIds) adjacency.set(id, []);
+  graph.edges.forEach((edge: any) => {
+    const source = String(edge?.source || edge?.from || edge?.sourceNodeId || "").trim();
+    const target = String(edge?.target || edge?.to || edge?.targetNodeId || "").trim();
+    if (!source || !target || source === target || !nodeIds.has(source) || !nodeIds.has(target)) return;
+    adjacency.get(source)?.push(target);
+  });
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const cycleStack: string[] = [];
+  const visit = (id: string): boolean => {
+    if (visiting.has(id)) {
+      cycleStack.push(id);
+      return true;
+    }
+    if (visited.has(id)) return false;
+    visiting.add(id);
+    for (const next of adjacency.get(id) || []) {
+      if (visit(next)) {
+        cycleStack.push(id);
+        return true;
+      }
+    }
+    visiting.delete(id);
+    visited.add(id);
+    return false;
+  };
+  for (const id of nodeIds) {
+    if (visit(id)) break;
+  }
+  if (cycleStack.length) {
+    errors.push(`Workflow 图结构必须是 DAG，当前存在循环依赖：${cycleStack.reverse().join(" -> ")}。`);
+  }
 
   const executableNodes = graph.nodes.filter((node: any) => workflowNodeToolKey(node));
   if (!graph.nodes.length) errors.push("Workflow 至少需要一个节点。");
