@@ -29,6 +29,7 @@ import {
   UserModel,
   WalletTransactionModel,
   WalletWithdrawalModel,
+  WorkFavoriteModel,
   WorkModel,
   WorkflowCreatorIncomeModel,
   WorkflowManifestModel,
@@ -1288,7 +1289,7 @@ function toPublicPlatformPaymentPayload(platformPayment: any) {
   };
 }
 
-function toPublicWorkPayload(work: any) {
+function toPublicWorkPayload(work: any, options: { favorited?: boolean } = {}) {
   const contentType = work.contentType || work.type || "image";
   return {
     id: String(work._id || work.id),
@@ -1323,19 +1324,46 @@ function toPublicWorkPayload(work: any) {
     isIntermediateOutput: Boolean(work.isIntermediateOutput),
     viewCount: work.viewCount ?? 0,
     likeCount: work.likeCount ?? 0,
+    favorited: Boolean(options.favorited),
     createdAt: work.createdAt,
     updatedAt: work.updatedAt
   };
 }
 
-function toPublicGalleryWorkPayload(work: any) {
+function toPublicGalleryWorkPayload(work: any, options: { favorited?: boolean } = {}) {
   return {
-    ...toPublicWorkPayload(work),
+    ...toPublicWorkPayload(work, options),
     author: {
       nickname: work.userId?.nickname || DEFAULT_AUTHOR_NAME,
       avatarUrl: work.userId?.avatarUrl || ""
     }
   };
+}
+
+async function favoriteWorkIdSet(userId: Types.ObjectId | undefined, workIds: unknown[]) {
+  if (!userId || !workIds.length) return new Set<string>();
+  const rows = await WorkFavoriteModel.find({
+    userId,
+    workId: { $in: workIds },
+    deletedAt: null
+  }).select("workId").lean();
+  return new Set(rows.map((row: any) => String(row.workId)));
+}
+
+function publicWorkFavoriteSource(req: Request): "library" | "gallery" | "share" {
+  if (String(req.originalUrl || "").includes("/gallery/")) return "gallery";
+  if (String(req.originalUrl || "").includes("/share/")) return "share";
+  return "library";
+}
+
+function workIsPubliclyCollectable(work: any) {
+  return Boolean(
+    work?.status === "success"
+    && work.galleryVisible
+    && work.galleryStatus === "published"
+    && !work.lockedUntilPurchase
+    && !work.deletedAt
+  );
 }
 
 function prunePublicWorkViewBuckets(now: number) {
@@ -2777,11 +2805,16 @@ userRouter.get("/works", requireAuth, asyncHandler(async (req, res) => {
   const query: Record<string, unknown> = { userId: req.auth!.objectId, deletedAt: null };
   if (req.query.status) query.status = req.query.status;
   if (req.query.toolKey) query.toolKey = req.query.toolKey;
+  if (req.query.favorited === "true") {
+    const favorites = await WorkFavoriteModel.find({ userId: req.auth!.objectId, deletedAt: null }).select("workId").lean();
+    query._id = { $in: favorites.map((favorite: any) => favorite.workId) };
+  }
   const [list, total] = await Promise.all([
     WorkModel.find(query).sort({ createdAt: -1 }).skip(skip).limit(pageSize).lean(),
     WorkModel.countDocuments(query)
   ]);
-  paged(res, list.map(toPublicWorkPayload), page, pageSize, total);
+  const favoriteSet = await favoriteWorkIdSet(req.auth!.objectId, list.map((work: any) => work._id));
+  paged(res, list.map((work: any) => toPublicWorkPayload(work, { favorited: favoriteSet.has(String(work._id)) })), page, pageSize, total);
 }));
 
 userRouter.get("/works/:id", requireAuth, asyncHandler(async (req, res) => {
@@ -2789,7 +2822,8 @@ userRouter.get("/works/:id", requireAuth, asyncHandler(async (req, res) => {
     await WorkModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, deletedAt: null }).lean(),
     "作品不存在"
   );
-  ok(res, toPublicWorkPayload(work));
+  const favorite = await WorkFavoriteModel.findOne({ userId: req.auth!.objectId, workId: (work as any)._id, deletedAt: null }).select("_id").lean();
+  ok(res, toPublicWorkPayload(work, { favorited: Boolean(favorite) }));
 }));
 
 userRouter.delete("/works/:id", requireAuth, asyncHandler(async (req, res) => {
@@ -2828,7 +2862,72 @@ userRouter.get("/works/share/:ticket", optionalAuth, asyncHandler(async (req, re
     await WorkModel.updateOne({ _id: work._id }, { $inc: { viewCount: 1 } });
     work.viewCount = Number(work.viewCount || 0) + 1;
   }
-  ok(res, toPublicGalleryWorkPayload(work));
+  const favorite = req.auth
+    ? await WorkFavoriteModel.findOne({ userId: req.auth.objectId, workId: work._id, deletedAt: null }).select("_id").lean()
+    : null;
+  ok(res, toPublicGalleryWorkPayload(work, { favorited: Boolean(favorite) }));
+}));
+
+userRouter.post("/works/:id/favorite", requireAuth, asyncHandler(async (req, res) => {
+  const work = assertFound(
+    await WorkModel.findOne({ _id: req.params.id, deletedAt: null }),
+    "Work is not available."
+  ) as any;
+  const isOwner = String(work.userId) === req.auth!.userId;
+  if (!isOwner && !workIsPubliclyCollectable(work)) {
+    throw new ApiError(403, "WORK_FAVORITE_FORBIDDEN", "该作品暂不支持收藏");
+  }
+  const existing = await WorkFavoriteModel.findOne({
+    userId: req.auth!.objectId,
+    workId: work._id
+  });
+  let changed = false;
+  if (existing) {
+    if (existing.deletedAt) {
+      existing.deletedAt = null;
+      existing.deletedBy = null;
+      existing.workOwnerUserId = work.userId;
+      existing.source = publicWorkFavoriteSource(req);
+      await existing.save();
+      changed = true;
+    }
+  } else {
+    await WorkFavoriteModel.create({
+      userId: req.auth!.objectId,
+      workId: work._id,
+      workOwnerUserId: work.userId,
+      source: publicWorkFavoriteSource(req)
+    });
+    changed = true;
+  }
+  const previousLikeCount = Number(work.likeCount || 0);
+  const likeCount = await WorkFavoriteModel.countDocuments({ workId: work._id, deletedAt: null });
+  work.likeCount = likeCount;
+  if (changed || previousLikeCount !== likeCount) await work.save();
+  await syncWorkCaseContent(work);
+  ok(res, toPublicWorkPayload(work, { favorited: true }));
+}));
+
+userRouter.delete("/works/:id/favorite", requireAuth, asyncHandler(async (req, res) => {
+  const work = assertFound(
+    await WorkModel.findOne({ _id: req.params.id, deletedAt: null }),
+    "Work is not available."
+  ) as any;
+  const favorite = await WorkFavoriteModel.findOne({
+    userId: req.auth!.objectId,
+    workId: work._id,
+    deletedAt: null
+  });
+  if (favorite) {
+    favorite.deletedAt = new Date();
+    favorite.deletedBy = req.auth!.objectId;
+    await favorite.save();
+  }
+  const likeCount = await WorkFavoriteModel.countDocuments({ workId: work._id, deletedAt: null });
+  work.likeCount = likeCount;
+  await work.save();
+  await syncWorkCaseContent(work);
+  ok(res, toPublicWorkPayload(work, { favorited: false }));
 }));
 
 userRouter.get("/works/:id/download-url", requireAuth, asyncHandler(async (req, res) => {
@@ -2872,7 +2971,8 @@ userRouter.post("/works/:id/publish-gallery", requireAuth, asyncHandler(async (r
   work.gallerySummary = work.gallerySummary || work.prompt.slice(0, 120);
   await work.save();
   await syncWorkCaseContent(work);
-  ok(res, toPublicWorkPayload(work));
+  const favorite = await WorkFavoriteModel.findOne({ userId: req.auth!.objectId, workId: work._id, deletedAt: null }).select("_id").lean();
+  ok(res, toPublicWorkPayload(work, { favorited: Boolean(favorite) }));
 }));
 
 userRouter.post("/works/:id/unpublish-gallery", requireAuth, asyncHandler(async (req, res) => {
@@ -2881,7 +2981,8 @@ userRouter.post("/works/:id/unpublish-gallery", requireAuth, asyncHandler(async 
   work.galleryStatus = "private";
   await work.save();
   await syncWorkCaseContent(work);
-  ok(res, toPublicWorkPayload(work));
+  const favorite = await WorkFavoriteModel.findOne({ userId: req.auth!.objectId, workId: work._id, deletedAt: null }).select("_id").lean();
+  ok(res, toPublicWorkPayload(work, { favorited: Boolean(favorite) }));
 }));
 
 userRouter.get("/gallery/works", optionalAuth, asyncHandler(async (req, res) => {
@@ -2894,7 +2995,8 @@ userRouter.get("/gallery/works", optionalAuth, asyncHandler(async (req, res) => 
     WorkModel.find(query).sort({ galleryFeatured: -1, gallerySort: -1, galleryPublishedAt: -1 }).skip(skip).limit(pageSize).populate("userId", "nickname avatarUrl").lean(),
     WorkModel.countDocuments(query)
   ]);
-  const list = works.map((work: any) => toPublicGalleryWorkPayload(work));
+  const favoriteSet = await favoriteWorkIdSet(req.auth?.objectId, works.map((work: any) => work._id));
+  const list = works.map((work: any) => toPublicGalleryWorkPayload(work, { favorited: favoriteSet.has(String(work._id)) }));
   paged(res, list, page, pageSize, total);
 }));
 
@@ -2909,7 +3011,10 @@ userRouter.get("/gallery/works/:id", optionalAuth, asyncHandler(async (req, res)
     await WorkModel.updateOne({ _id: work._id }, { $inc: { viewCount: 1 } });
     work.viewCount = Number(work.viewCount || 0) + 1;
   }
-  ok(res, toPublicGalleryWorkPayload(work));
+  const favorite = req.auth
+    ? await WorkFavoriteModel.findOne({ userId: req.auth.objectId, workId: work._id, deletedAt: null }).select("_id").lean()
+    : null;
+  ok(res, toPublicGalleryWorkPayload(work, { favorited: Boolean(favorite) }));
 }));
 
 userRouter.get("/credits/balance", requireAuth, asyncHandler(async (req, res) => {

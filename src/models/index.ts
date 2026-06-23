@@ -416,6 +416,16 @@ const workSchema = withBase(
     .index({ galleryVisible: 1, galleryStatus: 1, galleryFeatured: -1, gallerySort: -1, galleryPublishedAt: -1 })
 );
 
+const workFavoriteSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    workId: { type: objectId, ref: "Work", required: true, index: true },
+    workOwnerUserId: { type: objectId, ref: "User", required: true, index: true },
+    source: { type: String, enum: ["library", "gallery", "share"], default: "library", index: true }
+  }).index({ userId: 1, workId: 1 }, { unique: true })
+    .index({ userId: 1, deletedAt: 1, createdAt: -1 })
+);
+
 const workflowSchema = withBase(
   new Schema({
     userId: { type: objectId, ref: "User", required: true, index: true },
@@ -912,6 +922,7 @@ export const ProviderJobModel = modelOf("ProviderJob", providerJobSchema);
 export const GenerationTaskModel = modelOf("GenerationTask", generationTaskSchema);
 export const GenerationProviderConfigModel = modelOf("GenerationProviderConfig", providerConfigSchema);
 export const WorkModel = modelOf("Work", workSchema);
+export const WorkFavoriteModel = modelOf("WorkFavorite", workFavoriteSchema);
 export const WorkflowModel = modelOf("Workflow", workflowSchema);
 export const WorkflowVersionModel = modelOf("WorkflowVersion", workflowVersionSchema);
 export const WorkflowRunModel = modelOf("WorkflowRun", workflowRunSchema);

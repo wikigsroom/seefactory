@@ -570,7 +570,7 @@ function assertWorksOpenApiContract() {
     "AuthorSummary:",
     "required: [nickname, avatarUrl]",
     "Work:",
-    "required: [id, toolKey, title, prompt, params, type, contentType, resultUrls, coverUrl, status, failureReason, downloadEnabled, galleryVisible, galleryStatus, galleryTitle, gallerySummary, galleryFeatured, gallerySort, viewCount, likeCount]",
+    "required: [id, toolKey, title, prompt, params, type, contentType, resultUrls, coverUrl, status, failureReason, downloadEnabled, galleryVisible, galleryStatus, galleryTitle, gallerySummary, galleryFeatured, gallerySort, viewCount, likeCount, favorited]",
     "不暴露 userId、deletedAt、deletedBy 或内部用户对象。",
     "contentType:",
     "enum: [queued, processing, success, failed, canceled]",
@@ -580,6 +580,7 @@ function assertWorksOpenApiContract() {
     "galleryStatus:",
     "viewCount:",
     "likeCount:",
+    "favorited:",
     "GalleryWork:",
     "required: [author]"
   ]) {

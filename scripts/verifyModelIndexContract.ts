@@ -15,6 +15,7 @@ import {
   TelegramStarsPaymentModel,
   UserModel,
   WalletTransactionModel,
+  WorkFavoriteModel,
   WorkModel
 } from "../src/models/index.js";
 
@@ -69,6 +70,8 @@ assertIndex(WorkModel, { userId: 1, deletedAt: 1, createdAt: -1 });
 assertIndex(WorkModel, { userId: 1, toolKey: 1, createdAt: -1 });
 assertIndex(WorkModel, { shareTicket: 1 }, { unique: true, sparse: true });
 assertIndex(WorkModel, { galleryVisible: 1, galleryStatus: 1, galleryFeatured: -1, gallerySort: -1, galleryPublishedAt: -1 });
+assertIndex(WorkFavoriteModel, { userId: 1, workId: 1 }, { unique: true });
+assertIndex(WorkFavoriteModel, { userId: 1, deletedAt: 1, createdAt: -1 });
 
 assertIndex(WalletTransactionModel, { refType: 1, refId: 1, type: 1 }, { unique: true, sparse: true });
 
@@ -104,7 +107,7 @@ console.log(JSON.stringify({
     "auth identity and session uniqueness",
     "OAuth state one-time and TTL indexes",
     "prompt case list and text search indexes",
-    "work owner list, tool filter, share ticket and gallery indexes",
+    "work owner list, tool filter, share ticket, gallery and favorite indexes",
     "wallet transaction idempotency index",
     "payment order list and callback lookup indexes",
     "crypto and Telegram payment idempotency indexes",
