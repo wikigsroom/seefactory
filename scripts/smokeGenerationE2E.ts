@@ -7,6 +7,7 @@ import {
   CreditTransactionModel,
   GenerationTaskModel,
   ModelCapabilityModel,
+  ProviderJobModel,
   ToolModel,
   UserModel,
   WorkModel
@@ -255,6 +256,7 @@ async function waitForTask(taskId: Types.ObjectId) {
 async function cleanup(context: { userId?: Types.ObjectId; taskIds: Types.ObjectId[]; workIds: Types.ObjectId[]; assetIds: Types.ObjectId[] }) {
   if (keepRecords || !context.userId) return;
   const now = new Date();
+  if (context.taskIds.length) await ProviderJobModel.updateMany({ localRefId: { $in: context.taskIds } }, { deletedAt: now });
   if (context.taskIds.length) await GenerationTaskModel.updateMany({ _id: { $in: context.taskIds } }, { deletedAt: now });
   if (context.workIds.length) await WorkModel.updateMany({ _id: { $in: context.workIds } }, { galleryVisible: false, galleryStatus: "private", deletedAt: now });
   if (context.assetIds.length) await AssetModel.updateMany({ _id: { $in: context.assetIds } }, { deletedAt: now });
