@@ -9,6 +9,7 @@ const apiTaskTimeoutMs = 60000;
 const staticSiteTaskTimeoutMs = 150000;
 const defaultSiteAssetBudgetMs = 60000;
 const largeSiteAssetBudgetMs = 120000;
+const siteAssetFetchConcurrency = 8;
 const forbiddenRuntimeMarkers: RegExp[] = [
   /127\.0\.0\.1/,
   /localhost(?::|\/)/,
@@ -173,20 +174,31 @@ async function fetchSiteBundle(origin: string): Promise<SiteBundle> {
   const pending = assetUrls(html, origin);
   const visited = new Set<string>();
   const fetchedAssets: SiteBundle["assets"] = [];
-  for (let index = 0; index < pending.length; index += 1) {
+  let index = 0;
+  while (index < pending.length) {
     assert.ok(Date.now() - startedAt <= siteAssetBudgetMs, `${origin} asset fetch exceeded ${siteAssetBudgetMs}ms budget.`);
-    const url = pending[index];
-    if (!url || visited.has(url)) continue;
-    visited.add(url);
-    let text: string;
-    try {
-      ({ text } = await fetchText(url, { attempts: 2, timeoutMs: siteAssetTimeoutMs }));
-    } catch (error) {
-      throw new Error(`Failed while fetching ${origin} asset ${url}: ${errorMessage(error)}`);
+    const batch: string[] = [];
+    while (index < pending.length && batch.length < siteAssetFetchConcurrency) {
+      const url = pending[index];
+      index += 1;
+      if (!url || visited.has(url)) continue;
+      visited.add(url);
+      batch.push(url);
     }
-    fetchedAssets.push({ url, text });
-    for (const nextUrl of assetUrlsFromText(text, origin)) {
-      if (!visited.has(nextUrl) && !pending.includes(nextUrl)) pending.push(nextUrl);
+    if (!batch.length) continue;
+    const assets = await Promise.all(batch.map(async (url) => {
+      try {
+        const { text } = await fetchText(url, { attempts: 2, timeoutMs: siteAssetTimeoutMs });
+        return { url, text };
+      } catch (error) {
+        throw new Error(`Failed while fetching ${origin} asset ${url}: ${errorMessage(error)}`);
+      }
+    }));
+    for (const asset of assets) {
+      fetchedAssets.push(asset);
+      for (const nextUrl of assetUrlsFromText(asset.text, origin)) {
+        if (!visited.has(nextUrl) && !pending.includes(nextUrl)) pending.push(nextUrl);
+      }
     }
     assert.ok(pending.length <= 120, `${origin} asset graph must stay bounded.`);
   }
