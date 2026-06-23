@@ -47,7 +47,9 @@ for (const pattern of [
 
 for (const pattern of [
   "caseType: { type: String, enum: [\"prompt\", \"work\", \"workflow\"]",
-  ".index({ caseType: 1, sourceId: 1 }, { unique: true, sparse: true })"
+  ".index({ caseType: 1, sourceId: 1 }, { unique: true, sparse: true })",
+  "const caseFavoriteSchema = withBase",
+  "export const CaseFavoriteModel = modelOf(\"CaseFavorite\", caseFavoriteSchema)"
 ]) {
   assertIncludes(modelSource, pattern, `CaseContent model must support unified source indexing: ${pattern}.`);
 }
@@ -79,7 +81,11 @@ for (const pattern of [
   "import { syncPromptCaseContent, syncWorkCaseContent } from \"../services/case-content.service.js\"",
   "prompt: caseContent.prompt || \"\"",
   "params: caseContent.params || {}",
+  "favorited: Boolean(options.favorited)",
   "{ title: keyword }, { summary: keyword }, { tags: keyword }, { prompt: keyword }",
+  "CaseFavoriteModel.find({",
+  "userRouter.post(\"/case-contents/:id/favorite\"",
+  "userRouter.delete(\"/case-contents/:id/favorite\"",
   "await syncPromptCaseContent(promptCase)",
   "await syncPromptCaseContent(updatedPromptCase)",
   "await syncWorkCaseContent(work)"

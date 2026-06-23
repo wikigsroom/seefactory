@@ -545,6 +545,16 @@ const workflowCreatorIncomeSchema = withBase(
   }).index({ creatorUserId: 1, status: 1, createdAt: -1 })
 );
 
+const caseFavoriteSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    caseContentId: { type: objectId, ref: "CaseContent", required: true, index: true },
+    caseType: { type: String, enum: ["prompt", "work", "workflow"], required: true, index: true },
+    sourceId: { type: objectId, index: true }
+  }).index({ userId: 1, caseContentId: 1 }, { unique: true })
+    .index({ userId: 1, caseType: 1, deletedAt: 1, createdAt: -1 })
+);
+
 const workflowRunSchema = withBase(
   new Schema({
     userId: { type: objectId, ref: "User", required: true, index: true },
@@ -908,6 +918,7 @@ export const WorkflowRunModel = modelOf("WorkflowRun", workflowRunSchema);
 export const WorkflowRunNodeModel = modelOf("WorkflowRunNode", workflowRunNodeSchema);
 export const WorkflowManifestModel = modelOf("WorkflowManifest", workflowManifestSchema);
 export const CaseContentModel = modelOf("CaseContent", caseContentSchema);
+export const CaseFavoriteModel = modelOf("CaseFavorite", caseFavoriteSchema);
 export const WorkflowPurchaseModel = modelOf("WorkflowPurchase", workflowPurchaseSchema);
 export const WorkflowCreatorIncomeModel = modelOf("WorkflowCreatorIncome", workflowCreatorIncomeSchema);
 export const CreditTransactionModel = modelOf("CreditTransaction", creditTransactionSchema);

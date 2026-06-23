@@ -14,6 +14,7 @@ import {
   AppConfigModel,
   AssetModel,
   CaseContentModel,
+  CaseFavoriteModel,
   ComponentDefinitionModel,
   CreditTransactionModel,
   CryptoPaymentModel,
@@ -718,7 +719,7 @@ function workflowCaseAccessState(
   };
 }
 
-function toCaseContentPayload(caseContent: any, options: { includeGraph?: boolean; version?: any; purchase?: any; trialUsed?: number } = {}) {
+function toCaseContentPayload(caseContent: any, options: { includeGraph?: boolean; version?: any; purchase?: any; trialUsed?: number; favorited?: boolean } = {}) {
   const includeGraph = Boolean(options.includeGraph);
   const version = options.version;
   const canExposeGraph = includeGraph && caseContent.licenseMode === "open_free";
@@ -764,6 +765,7 @@ function toCaseContentPayload(caseContent: any, options: { includeGraph?: boolea
     trialRunCount: caseContent.trialRunCount ?? 0,
     cloneCount: caseContent.cloneCount ?? 0,
     favoriteCount: caseContent.favoriteCount ?? 0,
+    favorited: Boolean(options.favorited),
     purchased: access.purchased,
     graph: canExposeGraph && version ? normalizedWorkflowGraph(version.graph) : undefined,
     runForm: version?.runForm || {},
@@ -1631,13 +1633,27 @@ userRouter.get("/case-contents", optionalAuth, asyncHandler(async (req, res) => 
     CaseContentModel.countDocuments(query)
   ]);
   const workflowVersionIds = rows.map((row: any) => row.workflowVersionId).filter(Boolean);
-  const versions = workflowVersionIds.length
-    ? await WorkflowVersionModel.find({ _id: { $in: workflowVersionIds } }).lean()
-    : [];
+  const caseContentIds = rows.map((row: any) => row._id).filter(Boolean);
+  const [versions, favorites] = await Promise.all([
+    workflowVersionIds.length
+      ? WorkflowVersionModel.find({ _id: { $in: workflowVersionIds } }).lean()
+      : Promise.resolve([]),
+    req.auth && caseContentIds.length
+      ? CaseFavoriteModel.find({
+        userId: req.auth.objectId,
+        caseContentId: { $in: caseContentIds },
+        deletedAt: null
+      }).select("caseContentId").lean()
+      : Promise.resolve([])
+  ]);
   const versionMap = new Map(versions.map((version: any) => [String(version._id), version]));
+  const favoriteSet = new Set(favorites.map((favorite: any) => String(favorite.caseContentId)));
   paged(res, rows.map((row: any) => toCaseContentPayload(
     row,
-    row.workflowVersionId ? { version: versionMap.get(String(row.workflowVersionId)) || null } : {}
+    {
+      ...(row.workflowVersionId ? { version: versionMap.get(String(row.workflowVersionId)) || null } : {}),
+      favorited: favoriteSet.has(String(row._id))
+    }
   )), page, pageSize, total);
 }));
 
@@ -1655,12 +1671,72 @@ userRouter.get("/case-contents/:id", optionalAuth, asyncHandler(async (req, res)
   const trialUsed = req.auth
     ? await WorkflowRunModel.countDocuments({ caseContentId: caseContent._id, userId: req.auth.objectId, isTrial: true, deletedAt: null })
     : 0;
+  const favorite = req.auth
+    ? await CaseFavoriteModel.findOne({ caseContentId: caseContent._id, userId: req.auth.objectId, deletedAt: null }).select("_id").lean()
+    : null;
   ok(res, toCaseContentPayload(caseContent, {
     includeGraph: caseContent.licenseMode === "open_free",
     version,
     purchase,
-    trialUsed
+    trialUsed,
+    favorited: Boolean(favorite)
   }));
+}));
+
+userRouter.post("/case-contents/:id/favorite", requireAuth, asyncHandler(async (req, res) => {
+  const caseContent = assertFound(
+    await CaseContentModel.findOne({ _id: req.params.id, public: true, visibility: "listed", deletedAt: null, deletedByAuthorAt: { $exists: false } }),
+    "Case content is not available."
+  ) as any;
+  const existing = await CaseFavoriteModel.findOne({
+    userId: req.auth!.objectId,
+    caseContentId: caseContent._id
+  });
+  let changed = false;
+  if (existing) {
+    if (existing.deletedAt) {
+      existing.deletedAt = null;
+      existing.deletedBy = null;
+      existing.caseType = caseContent.caseType;
+      existing.sourceId = caseContent.sourceId;
+      await existing.save();
+      changed = true;
+    }
+  } else {
+    await CaseFavoriteModel.create({
+      userId: req.auth!.objectId,
+      caseContentId: caseContent._id,
+      caseType: caseContent.caseType,
+      sourceId: caseContent.sourceId
+    });
+    changed = true;
+  }
+  const previousFavoriteCount = Number(caseContent.favoriteCount || 0);
+  const favoriteCount = await CaseFavoriteModel.countDocuments({ caseContentId: caseContent._id, deletedAt: null });
+  caseContent.favoriteCount = favoriteCount;
+  if (changed || previousFavoriteCount !== favoriteCount) await caseContent.save();
+  ok(res, toCaseContentPayload(caseContent, { favorited: true }));
+}));
+
+userRouter.delete("/case-contents/:id/favorite", requireAuth, asyncHandler(async (req, res) => {
+  const caseContent = assertFound(
+    await CaseContentModel.findOne({ _id: req.params.id, public: true, visibility: "listed", deletedAt: null, deletedByAuthorAt: { $exists: false } }),
+    "Case content is not available."
+  ) as any;
+  const favorite = await CaseFavoriteModel.findOne({
+    userId: req.auth!.objectId,
+    caseContentId: caseContent._id,
+    deletedAt: null
+  });
+  if (favorite) {
+    favorite.deletedAt = new Date();
+    favorite.deletedBy = req.auth!.objectId;
+    await favorite.save();
+  }
+  const favoriteCount = await CaseFavoriteModel.countDocuments({ caseContentId: caseContent._id, deletedAt: null });
+  caseContent.favoriteCount = favoriteCount;
+  await caseContent.save();
+  ok(res, toCaseContentPayload(caseContent, { favorited: false }));
 }));
 
 userRouter.get("/workflow-cases", optionalAuth, asyncHandler(async (req, res) => {
