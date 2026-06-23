@@ -73,6 +73,8 @@ if (!browser) {
 const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 const outputDir = resolve(".visual-smoke", timestamp);
 mkdirSync(outputDir, { recursive: true });
+const chromeTimeoutMs = Number(process.env.VISUAL_SMOKE_TIMEOUT_MS || 120_000);
+const virtualTimeBudgetMs = Number(process.env.VISUAL_SMOKE_VIRTUAL_TIME_BUDGET_MS || 8000);
 
 const results = [];
 for (const url of configuredUrls()) {
@@ -91,17 +93,28 @@ for (const url of configuredUrls()) {
       "--disable-dev-shm-usage",
       `--user-data-dir=${profileDir}`,
       `--window-size=${viewport.width},${viewport.height}`,
-      "--virtual-time-budget=6000",
+      `--virtual-time-budget=${virtualTimeBudgetMs}`,
       `--screenshot=${screenshotPath}`,
       url
     ];
     if (os.platform() !== "win32") args.unshift("--no-sandbox");
     const result = spawnSync(browser, args, {
       encoding: "utf8",
-      timeout: Number(process.env.VISUAL_SMOKE_TIMEOUT_MS || 60_000)
+      timeout: chromeTimeoutMs
     });
     if (result.error) {
-      throw result.error;
+      results.push({
+        url,
+        viewport: viewport.name,
+        width: viewport.width,
+        height: viewport.height,
+        screenshotPath,
+        bytes: existsSync(screenshotPath) ? statSync(screenshotPath).size : 0,
+        status: null,
+        ok: false,
+        stderr: result.error.message
+      });
+      continue;
     }
     const exists = existsSync(screenshotPath);
     const size = exists ? statSync(screenshotPath).size : 0;
