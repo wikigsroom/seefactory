@@ -3277,6 +3277,106 @@ function ResourceFormModal({
     }
   };
 
+  const jsonTemplateForField = (field: FieldConfig) => {
+    if (resource === "tools" && field.key === "options") {
+      return {
+        ratios: ["1:1", "3:4", "4:3", "9:16", "16:9"],
+        resolutions: ["512x512", "1024x1024"],
+        ratioResolutionMap: {
+          "1:1": ["512x512", "1024x1024"],
+          "9:16": ["720x1280", "1080x1920"],
+          "16:9": ["1280x720", "1920x1080"]
+        },
+        qualities: ["480P", "720P", "1080P"],
+        models: ["请从平台模型列表选择 modelKey 后替换"]
+      };
+    }
+    if (resource === "tools" && field.key === "modes") {
+      return [
+        {
+          modeKey: "text_to_image",
+          label: "文生图",
+          outputType: "image",
+          fields: ["prompt", "style", "ratio", "resolution", "model"],
+          assetSlots: [],
+          allowedModels: []
+        }
+      ];
+    }
+    if (resource === "tools" && field.key === "assetSlots") {
+      return [
+        {
+          slotKey: "reference_image",
+          label: "参考图",
+          type: "image",
+          required: true,
+          minCount: 1,
+          maxCount: 1,
+          acceptTypes: ["image"]
+        }
+      ];
+    }
+    if (resource === "components" && field.key === "ratioResolutionMap") {
+      return {
+        "1:1": ["512x512", "1024x1024"],
+        "3:4": ["768x1024", "1080x1440"],
+        "4:3": ["1024x768", "1440x1080"],
+        "9:16": ["720x1280", "1080x1920"],
+        "16:9": ["1280x720", "1920x1080"]
+      };
+    }
+    if (resource === "components" && field.key === "retryPolicy") {
+      return { maxRetries: 1, retryOn: ["provider_timeout", "provider_failed"], backoffMs: 1500 };
+    }
+    if (resource === "components" && field.key === "inputSchema") {
+      return {
+        type: "object",
+        properties: {
+          prompt: { type: "string" },
+          ratio: { type: "string", enum: ["1:1", "9:16", "16:9"] },
+          resolution: { type: "string", enum: ["1024x1024"] }
+        },
+        required: ["prompt"]
+      };
+    }
+    if (resource === "components" && field.key === "outputSchema") {
+      return { type: "object", outputModalities: ["image"], properties: { resultUrls: { type: "array" } } };
+    }
+    if (resource === "components" && field.key === "uiSchema") {
+      return {
+        fields: [
+          { key: "prompt", label: "提示词", type: "textarea", required: true },
+          { key: "ratio", label: "比例", type: "select" },
+          { key: "resolution", label: "分辨率", type: "select" }
+        ]
+      };
+    }
+    if (resource === "workflow-versions" && field.key === "runForm") {
+      return {
+        schemaVersion: "seeFactory.runForm.v1",
+        fields: [
+          { key: "prompt", label: "提示词", type: "textarea", required: true },
+          { key: "ratio", label: "比例", type: "select", options: ["1:1", "9:16", "16:9"] }
+        ]
+      };
+    }
+    if (resource === "workflow-versions" && field.key === "replacementPolicy") {
+      return {
+        map: {
+          "原平台模型modelKey": "替代平台模型modelKey"
+        },
+        fallbackModelKey: "兜底平台模型modelKey"
+      };
+    }
+    return null;
+  };
+
+  const applyJsonTemplate = (field: FieldConfig) => {
+    const template = jsonTemplateForField(field);
+    if (!template) return;
+    update(field.key, JSON.stringify(template, null, 2));
+  };
+
   const submit = async () => {
     const nextErrors: Record<string, string> = {};
     const payload: Row = {};
@@ -3344,18 +3444,30 @@ function ResourceFormModal({
             const fieldOptions = mergeCurrentOptions([...(field.options || []), ...optionSource], String(form[field.key] || ""));
             const selectedValues = compactValues(String(form[field.key] || "").split(","));
             const isLoadingOptions = Boolean(field.source && optionQuery.isLoading);
+            const jsonTemplate = field.type === "json" ? jsonTemplateForField(field) : null;
             return (
               <label key={field.key} className={field.type === "textarea" || field.type === "json" ? "sm:col-span-2" : ""}>
                 <span className="mb-1 flex items-center justify-between gap-2 text-xs text-admin-muted">
                   <span>{field.label}</span>
                   {field.type === "json" ? (
-                    <button
-                      type="button"
-                      className="focus-ring rounded px-2 py-1 text-admin-cyan transition hover:bg-white/10"
-                      onClick={() => formatJson(field.key)}
-                    >
-                      格式化 JSON
-                    </button>
+                    <span className="flex flex-wrap justify-end gap-2">
+                      {jsonTemplate ? (
+                        <button
+                          type="button"
+                          className="focus-ring rounded px-2 py-1 text-admin-cyan transition hover:bg-white/10"
+                          onClick={() => applyJsonTemplate(field)}
+                        >
+                          套用模板
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="focus-ring rounded px-2 py-1 text-admin-cyan transition hover:bg-white/10"
+                        onClick={() => formatJson(field.key)}
+                      >
+                        格式化 JSON
+                      </button>
+                    </span>
                   ) : null}
                 </span>
                 {field.type === "boolean" ? (
