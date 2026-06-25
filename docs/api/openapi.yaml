@@ -123,6 +123,52 @@ paths:
         "200":
           $ref: "#/components/responses/AuthResponse"
 
+  /auth/h5/google/authorize-url:
+    get:
+      tags: [Auth]
+      security: []
+      summary: APK Google OAuth authorize URL
+      parameters:
+        - $ref: "#/components/parameters/CodeChallenge"
+        - name: redirectUri
+          in: query
+          schema:
+            type: string
+            format: uri
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+
+  /auth/h5/telegram-bridge:
+    get:
+      tags: [Auth]
+      security: []
+      summary: APK Telegram Login Widget bridge page
+      parameters:
+        - name: returnTo
+          in: query
+          schema:
+            type: string
+            format: uri
+      responses:
+        "200":
+          description: Telegram login bridge HTML
+
+  /auth/h5/telegram-callback:
+    get:
+      tags: [Auth]
+      security: []
+      summary: APK Telegram Login Widget callback page
+      parameters:
+        - name: returnTo
+          in: query
+          schema:
+            type: string
+            format: uri
+      responses:
+        "200":
+          description: APK deep link redirect HTML
+
   /auth/h5/telegram-login:
     post:
       tags: [Auth]
