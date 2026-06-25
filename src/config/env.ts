@@ -20,6 +20,7 @@ const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().default(10087),
   API_PREFIX: z.string().default("/api/v1"),
+  PUBLIC_API_BASE_URL: z.string().optional(),
   MONGODB_URI: z.string().default("mongodb://127.0.0.1:27017/seefactory"),
   JWT_ACCESS_SECRET: z.string().default("dev-access-secret-change-me"),
   JWT_REFRESH_SECRET: z.string().default("dev-refresh-secret-change-me"),
@@ -37,6 +38,7 @@ const schema = z.object({
   SUPER_ADMIN_NICKNAME: z.string().default("超级管理员"),
   SUPER_ADMIN_BOOTSTRAP_TOKEN: z.string().optional(),
   TELEGRAM_BOT_TOKEN: z.string().optional(),
+  TELEGRAM_BOT_USERNAME: z.string().default("seefactory_bot"),
   TELEGRAM_AUTH_MAX_AGE_SECONDS: z.coerce.number().default(86400),
   WECHAT_MINIAPP_APP_ID: z.string().optional(),
   WECHAT_MINIAPP_APP_SECRET: z.string().optional(),
@@ -49,6 +51,7 @@ const schema = z.object({
   QQ_MINIAPP_APP_ID: z.string().optional(),
   QQ_MINIAPP_APP_SECRET: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_REDIRECT_URI: z.string().optional(),
   X_CLIENT_ID: z.string().optional(),
   X_CLIENT_SECRET: z.string().optional(),
   X_REDIRECT_URI: z.string().optional(),
@@ -176,7 +179,14 @@ function validateProductionEnv(runtimeEnv: RuntimeEnv) {
     hasProductionCredential(runtimeEnv.TELEGRAM_BOT_TOKEN),
     "TELEGRAM_BOT_TOKEN must be configured in production."
   );
+  assertProduction(
+    hasProductionCredential(runtimeEnv.TELEGRAM_BOT_USERNAME),
+    "TELEGRAM_BOT_USERNAME must be configured in production."
+  );
   assertProduction(runtimeEnv.TELEGRAM_AUTH_MAX_AGE_SECONDS > 0, "TELEGRAM_AUTH_MAX_AGE_SECONDS must be greater than 0.");
+  if (hasText(runtimeEnv.PUBLIC_API_BASE_URL)) {
+    assertProduction(isValidHttpsUrl(runtimeEnv.PUBLIC_API_BASE_URL!), "PUBLIC_API_BASE_URL must be a valid https URL.");
+  }
   assertProduction(
     hasProductionCredential(runtimeEnv.WECHAT_MINIAPP_APP_ID),
     "WECHAT_MINIAPP_APP_ID must be configured in production."

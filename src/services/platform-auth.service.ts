@@ -39,6 +39,8 @@ export type VerifiedPlatformIdentity = {
   email?: string;
 };
 
+type OAuthProvider = Extract<PlatformProvider, "h5-google" | "h5-x">;
+
 function requireConfig(value: string | undefined, key: string) {
   if (!value) {
     throw new ApiError(500, "PLATFORM_AUTH_NOT_CONFIGURED", `${key} 尚未配置，无法完成平台登录`);
@@ -303,7 +305,7 @@ async function verifyQq(payload: PlatformLoginPayload): Promise<VerifiedPlatform
   };
 }
 
-async function verifyGoogle(payload: PlatformLoginPayload): Promise<VerifiedPlatformIdentity> {
+async function verifyGoogleIdToken(payload: PlatformLoginPayload): Promise<VerifiedPlatformIdentity> {
   const idToken = requireCredential(payload.idToken, "请提交 Google ID Token");
   const url = new URL("https://oauth2.googleapis.com/tokeninfo");
   url.searchParams.set("id_token", idToken);
@@ -343,7 +345,7 @@ function oauthStateHash(value: string) {
   return crypto.createHash("sha256").update(value).digest("base64url");
 }
 
-export function createOAuthState(provider: "h5-x", extra: Record<string, unknown> = {}) {
+export function createOAuthState(provider: OAuthProvider, extra: Record<string, unknown> = {}) {
   const payload = Buffer.from(JSON.stringify({
     provider,
     exp: Date.now() + 10 * 60 * 1000,
@@ -353,7 +355,7 @@ export function createOAuthState(provider: "h5-x", extra: Record<string, unknown
   return `${payload}.${hmacState(payload)}`;
 }
 
-function parseOAuthState(provider: "h5-x", state?: string) {
+function parseOAuthState(provider: OAuthProvider, state?: string) {
   const raw = requireCredential(state, "请提交 OAuth state");
   const [payload, signature] = raw.split(".");
   if (!payload || !signature || hmacState(payload) !== signature) {
@@ -366,7 +368,7 @@ function parseOAuthState(provider: "h5-x", state?: string) {
   return parsed;
 }
 
-async function consumeOAuthState(provider: "h5-x", state: string, redirectUri?: string) {
+async function consumeOAuthState(provider: OAuthProvider, state: string, redirectUri?: string) {
   const parsed = parseOAuthState(provider, state);
   const stateHash = oauthStateHash(state);
   const consumed = await AuthOAuthStateModel.findOneAndUpdate(
@@ -389,6 +391,74 @@ async function consumeOAuthState(provider: "h5-x", state: string, redirectUri?: 
   return parsed;
 }
 
+async function storeOAuthState(provider: OAuthProvider, state: string, redirectUri: string) {
+  const parsed = parseOAuthState(provider, state);
+  await AuthOAuthStateModel.findOneAndUpdate(
+    { stateHash: oauthStateHash(state) },
+    {
+      $setOnInsert: {
+        provider,
+        stateHash: oauthStateHash(state),
+        redirectUri,
+        expiresAt: new Date(parsed.exp!),
+        usedAt: null
+      }
+    },
+    { upsert: true, new: true }
+  );
+}
+
+export async function createGoogleAuthorizeUrl(options: {
+  codeChallenge?: string;
+  redirectUri?: string;
+  state?: string;
+}) {
+  const clientId = requireConfig(env.GOOGLE_CLIENT_ID, "GOOGLE_CLIENT_ID");
+  const redirectUri = options.redirectUri || requireConfig(env.GOOGLE_REDIRECT_URI, "GOOGLE_REDIRECT_URI");
+  const codeChallenge = requireCredential(options.codeChallenge, "Google OAuth PKCE codeChallenge is required");
+  const state = options.state || createOAuthState("h5-google", { redirectUri });
+  await storeOAuthState("h5-google", state, redirectUri);
+  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("redirect_uri", redirectUri);
+  url.searchParams.set("scope", "openid email profile");
+  url.searchParams.set("state", state);
+  url.searchParams.set("code_challenge", codeChallenge);
+  url.searchParams.set("code_challenge_method", "S256");
+  url.searchParams.set("prompt", "select_account");
+  return { authorizeUrl: url.toString(), state };
+}
+
+async function verifyGoogle(payload: PlatformLoginPayload): Promise<VerifiedPlatformIdentity> {
+  if (payload.idToken) return verifyGoogleIdToken(payload);
+
+  const code = requireCredential(payload.code, "Google OAuth code is required");
+  const codeVerifier = requireCredential(payload.codeVerifier, "Google OAuth PKCE codeVerifier is required");
+  const clientId = requireConfig(env.GOOGLE_CLIENT_ID, "GOOGLE_CLIENT_ID");
+  const redirectUri = payload.redirectUri || requireConfig(env.GOOGLE_REDIRECT_URI, "GOOGLE_REDIRECT_URI");
+  await consumeOAuthState("h5-google", requireCredential(payload.state, "OAuth state is required"), redirectUri);
+  const body = new URLSearchParams({
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: redirectUri,
+    code_verifier: codeVerifier,
+    client_id: clientId
+  });
+  const tokenJson = await readJsonResponse<{ id_token?: string; error_description?: string }>(
+    await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body
+    }),
+    "h5-google"
+  );
+  if (!tokenJson.id_token) {
+    throw new ApiError(401, "GOOGLE_TOKEN_EXCHANGE_FAILED", tokenJson.error_description || "Google OAuth code exchange failed");
+  }
+  return verifyGoogleIdToken({ ...payload, idToken: tokenJson.id_token });
+}
+
 export async function createXAuthorizeUrl(options: {
   codeChallenge?: string;
   redirectUri?: string;
@@ -398,20 +468,7 @@ export async function createXAuthorizeUrl(options: {
   const redirectUri = options.redirectUri || requireConfig(env.X_REDIRECT_URI, "X_REDIRECT_URI");
   const codeChallenge = requireCredential(options.codeChallenge, "请提交 X OAuth PKCE codeChallenge");
   const state = options.state || createOAuthState("h5-x", { redirectUri });
-  const parsed = parseOAuthState("h5-x", state);
-  await AuthOAuthStateModel.findOneAndUpdate(
-    { stateHash: oauthStateHash(state) },
-    {
-      $setOnInsert: {
-        provider: "h5-x",
-        stateHash: oauthStateHash(state),
-        redirectUri,
-        expiresAt: new Date(parsed.exp!),
-        usedAt: null
-      }
-    },
-    { upsert: true, new: true }
-  );
+  await storeOAuthState("h5-x", state, redirectUri);
   const url = new URL("https://x.com/i/oauth2/authorize");
   url.searchParams.set("response_type", "code");
   url.searchParams.set("client_id", clientId);

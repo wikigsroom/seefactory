@@ -40,7 +40,7 @@ import {
 } from "../models/index.js";
 import { loginByProvider, refreshAuthSession, requireUser, revokeAuthSession } from "../services/auth.service.js";
 import { assertAppFeatureEnabled, isAppFeatureEnabled } from "../services/app-config.service.js";
-import { createXAuthorizeUrl, verifyPlatformLogin, type PlatformProvider } from "../services/platform-auth.service.js";
+import { createGoogleAuthorizeUrl, createXAuthorizeUrl, verifyPlatformLogin, type PlatformProvider } from "../services/platform-auth.service.js";
 import { createGenerationTask, publicGenerationToolOptions, quoteGenerationCost, retryGenerationTask, rollbackTask } from "../services/generation.service.js";
 import {
   cancelWorkflowRun,
@@ -1549,6 +1549,85 @@ function extractInviteCode(input: {
   return text;
 }
 
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function normalizeTelegramBotUsername() {
+  return env.TELEGRAM_BOT_USERNAME.replace(/^@/, "").trim();
+}
+
+function publicApiBase(req: Request) {
+  if (env.PUBLIC_API_BASE_URL) return env.PUBLIC_API_BASE_URL.replace(/\/+$/, "");
+  const forwardedProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim();
+  const protocol = forwardedProto || req.protocol;
+  return `${protocol}://${req.get("host")}${env.API_PREFIX}`.replace(/\/+$/, "");
+}
+
+function safeTelegramReturnTo(raw?: string) {
+  const fallback = "seefactory://auth/telegram/callback";
+  if (!raw) return fallback;
+  try {
+    const url = new URL(raw);
+    if (url.protocol === "seefactory:" && url.hostname === "auth" && url.pathname === "/telegram/callback") {
+      return url.toString();
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
+}
+
+function telegramBridgeHtml(botUsername: string, authUrl: string) {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>seeFactory Telegram 登录</title>
+  <style>
+    :root { color-scheme: dark; background: #05070d; color: #f7fbff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: radial-gradient(circle at 50% 0%, #123344 0, #05070d 52%); }
+    main { width: min(88vw, 360px); padding: 28px 22px; border: 1px solid rgba(128, 231, 255, .26); border-radius: 22px; background: rgba(8, 13, 24, .78); box-shadow: 0 24px 80px rgba(0, 0, 0, .38); text-align: center; }
+    h1 { margin: 0 0 10px; font-size: 22px; }
+    p { margin: 0 0 22px; color: rgba(247, 251, 255, .68); line-height: 1.6; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>seeFactory</h1>
+    <p>请使用 Telegram 完成账户授权，授权成功后将自动返回应用。</p>
+    <script async src="https://telegram.org/js/telegram-widget.js?22"
+      data-telegram-login="${escapeHtml(botUsername)}"
+      data-size="large"
+      data-userpic="true"
+      data-request-access="write"
+      data-auth-url="${escapeHtml(authUrl)}"></script>
+  </main>
+</body>
+</html>`;
+}
+
+function telegramCallbackHtml(targetUrl: string) {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>正在返回 seeFactory</title>
+</head>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#05070d;color:#f7fbff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+  <p>正在返回 seeFactory...</p>
+  <script>location.replace(${JSON.stringify(targetUrl)});</script>
+</body>
+</html>`;
+}
+
 function publicLogin(provider: PlatformProvider) {
   return asyncHandler(async (req, res) => {
     const body = z
@@ -1590,7 +1669,40 @@ userRouter.post("/auth/wechat-miniapp-login", authRateLimit, publicLogin("wechat
 userRouter.post("/auth/alipay-miniapp-login", authRateLimit, publicLogin("alipay-miniapp"));
 userRouter.post("/auth/douyin-miniapp-login", authRateLimit, publicLogin("douyin-miniapp"));
 userRouter.post("/auth/qq-miniapp-login", authRateLimit, publicLogin("qq-miniapp"));
+userRouter.get("/auth/h5/google/authorize-url", authRateLimit, asyncHandler(async (req, res) => {
+  const query = z.object({
+    codeChallenge: z.string(),
+    redirectUri: z.string().url().optional()
+  }).parse(req.query);
+  ok(res, await createGoogleAuthorizeUrl(query));
+}));
 userRouter.post("/auth/h5/google-login", authRateLimit, publicLogin("h5-google"));
+userRouter.get("/auth/h5/telegram-bridge", authRateLimit, asyncHandler(async (req, res) => {
+  const returnTo = safeTelegramReturnTo(String(req.query.returnTo || ""));
+  const authUrl = new URL(`${publicApiBase(req)}/auth/h5/telegram-callback`);
+  authUrl.searchParams.set("returnTo", returnTo);
+  const botUsername = normalizeTelegramBotUsername();
+  if (!botUsername) {
+    throw new ApiError(500, "TELEGRAM_BOT_USERNAME_MISSING", "TELEGRAM_BOT_USERNAME is required.");
+  }
+  res.setHeader("content-type", "text/html; charset=utf-8");
+  res.setHeader(
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' https://telegram.org; frame-src https://oauth.telegram.org https://telegram.org; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; object-src 'none'"
+  );
+  res.send(telegramBridgeHtml(botUsername, authUrl.toString()));
+}));
+userRouter.get("/auth/h5/telegram-callback", authRateLimit, asyncHandler(async (req, res) => {
+  const returnTo = safeTelegramReturnTo(String(req.query.returnTo || ""));
+  const target = new URL(returnTo);
+  for (const key of ["id", "first_name", "last_name", "username", "photo_url", "auth_date", "hash"]) {
+    const value = req.query[key];
+    if (typeof value === "string" && value) target.searchParams.set(key, value);
+  }
+  res.setHeader("content-type", "text/html; charset=utf-8");
+  res.setHeader("content-security-policy", "default-src 'self'; script-src 'unsafe-inline'; base-uri 'none'; object-src 'none'");
+  res.send(telegramCallbackHtml(target.toString()));
+}));
 userRouter.post("/auth/h5/telegram-login", authRateLimit, publicLogin("h5-telegram"));
 userRouter.get("/auth/h5/x/authorize-url", authRateLimit, asyncHandler(async (req, res) => {
   const query = z.object({
