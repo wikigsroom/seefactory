@@ -1628,6 +1628,31 @@ function telegramCallbackHtml(targetUrl: string) {
 </html>`;
 }
 
+function oauthAppCallbackUrl(provider: "google" | "x", query: Request["query"]) {
+  const target = new URL(`seefactory://auth/${provider}/callback`);
+  target.searchParams.set("authProvider", provider);
+  for (const key of ["code", "state", "error", "error_description"]) {
+    const value = query[key];
+    if (typeof value === "string" && value) target.searchParams.set(key, value);
+  }
+  return target.toString();
+}
+
+function oauthCallbackHtml(targetUrl: string) {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>正在返回 seeFactory</title>
+</head>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#05070d;color:#f7fbff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+  <p>正在返回 seeFactory...</p>
+  <script>location.replace(${JSON.stringify(targetUrl)});</script>
+</body>
+</html>`;
+}
+
 function publicLogin(provider: PlatformProvider) {
   return asyncHandler(async (req, res) => {
     const body = z
@@ -1676,6 +1701,11 @@ userRouter.get("/auth/h5/google/authorize-url", authRateLimit, asyncHandler(asyn
   }).parse(req.query);
   ok(res, await createGoogleAuthorizeUrl(query));
 }));
+userRouter.get("/auth/h5/google-callback", authRateLimit, asyncHandler(async (req, res) => {
+  res.setHeader("content-type", "text/html; charset=utf-8");
+  res.setHeader("content-security-policy", "default-src 'self'; script-src 'unsafe-inline'; base-uri 'none'; object-src 'none'");
+  res.send(oauthCallbackHtml(oauthAppCallbackUrl("google", req.query)));
+}));
 userRouter.post("/auth/h5/google-login", authRateLimit, publicLogin("h5-google"));
 userRouter.get("/auth/h5/telegram-bridge", authRateLimit, asyncHandler(async (req, res) => {
   const returnTo = safeTelegramReturnTo(String(req.query.returnTo || ""));
@@ -1710,6 +1740,11 @@ userRouter.get("/auth/h5/x/authorize-url", authRateLimit, asyncHandler(async (re
     redirectUri: z.string().url().optional()
   }).parse(req.query);
   ok(res, await createXAuthorizeUrl(query));
+}));
+userRouter.get("/auth/h5/x-callback", authRateLimit, asyncHandler(async (req, res) => {
+  res.setHeader("content-type", "text/html; charset=utf-8");
+  res.setHeader("content-security-policy", "default-src 'self'; script-src 'unsafe-inline'; base-uri 'none'; object-src 'none'");
+  res.send(oauthCallbackHtml(oauthAppCallbackUrl("x", req.query)));
 }));
 userRouter.post("/auth/h5/x-login", authRateLimit, publicLogin("h5-x"));
 userRouter.post(

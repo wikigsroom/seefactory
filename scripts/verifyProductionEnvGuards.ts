@@ -31,7 +31,7 @@ const validProductionEnv: Record<string, string> = {
   QQ_MINIAPP_APP_ID: "qqMiniappProdId000000",
   QQ_MINIAPP_APP_SECRET: "qqMiniappProdSecret000000",
   GOOGLE_CLIENT_ID: "googleClientIdProdValue000000",
-  GOOGLE_REDIRECT_URI: "seefactory://auth/google/callback",
+  GOOGLE_REDIRECT_URI: "https://api.seefactory.xyz/api/v1/auth/h5/google-callback",
   X_CLIENT_ID: "xClientIdProdValue000000",
   X_CLIENT_SECRET: "xClientSecretProdValue000000",
   X_REDIRECT_URI: "https://h5.seefactory.ai/oauth/x/callback",
@@ -218,6 +218,14 @@ assertFail("google client id missing", {
 assertFail("google client id placeholder", {
   GOOGLE_CLIENT_ID: "your-google-client-id"
 }, "GOOGLE_CLIENT_ID must be configured in production.");
+
+assertFail("google redirect missing", {
+  GOOGLE_REDIRECT_URI: ""
+}, "GOOGLE_REDIRECT_URI must be configured in production.");
+
+assertFail("google redirect must be https", {
+  GOOGLE_REDIRECT_URI: "seefactory://auth/google/callback"
+}, "GOOGLE_REDIRECT_URI must be a valid https URL.");
 
 assertFail("x client id missing", {
   X_CLIENT_ID: ""

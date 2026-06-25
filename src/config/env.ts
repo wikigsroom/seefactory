@@ -226,6 +226,14 @@ function validateProductionEnv(runtimeEnv: RuntimeEnv) {
     "GOOGLE_CLIENT_ID must be configured in production."
   );
   assertProduction(
+    hasProductionCredential(runtimeEnv.GOOGLE_REDIRECT_URI),
+    "GOOGLE_REDIRECT_URI must be configured in production."
+  );
+  assertProduction(
+    isValidHttpsUrl(runtimeEnv.GOOGLE_REDIRECT_URI || ""),
+    "GOOGLE_REDIRECT_URI must be a valid https URL."
+  );
+  assertProduction(
     hasProductionCredential(runtimeEnv.X_CLIENT_ID),
     "X_CLIENT_ID must be configured in production."
   );
