@@ -1631,14 +1631,15 @@ function telegramCallbackHtml(targetUrl: string) {
 function oauthAppCallbackUrl(provider: "google" | "x", query: Request["query"]) {
   const target = new URL(`seefactory://auth/${provider}/callback`);
   target.searchParams.set("authProvider", provider);
-  for (const key of ["code", "state", "error", "error_description"]) {
+  for (const key of ["code", "state", "error", "error_description", "id_token", "idToken"]) {
     const value = query[key];
-    if (typeof value === "string" && value) target.searchParams.set(key, value);
+    if (typeof value === "string" && value) target.searchParams.set(key === "id_token" ? "idToken" : key, value);
   }
   return target.toString();
 }
 
-function oauthCallbackHtml(targetUrl: string) {
+function oauthCallbackHtml(targetUrl: string, options: { forwardHash?: boolean } = {}) {
+  const forwardHash = options.forwardHash === true;
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -1648,7 +1649,20 @@ function oauthCallbackHtml(targetUrl: string) {
 </head>
 <body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#05070d;color:#f7fbff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
   <p>正在返回 seeFactory...</p>
-  <script>location.replace(${JSON.stringify(targetUrl)});</script>
+  <script>
+    (function () {
+      var target = new URL(${JSON.stringify(targetUrl)});
+      if (${JSON.stringify(forwardHash)}) {
+        var hash = window.location.hash || "";
+        if (hash.charAt(0) === "#") hash = hash.slice(1);
+        var hashParams = new URLSearchParams(hash);
+        hashParams.forEach(function (value, key) {
+          target.searchParams.set(key === "id_token" ? "idToken" : key, value);
+        });
+      }
+      location.replace(target.toString());
+    })();
+  </script>
 </body>
 </html>`;
 }
@@ -1696,15 +1710,16 @@ userRouter.post("/auth/douyin-miniapp-login", authRateLimit, publicLogin("douyin
 userRouter.post("/auth/qq-miniapp-login", authRateLimit, publicLogin("qq-miniapp"));
 userRouter.get("/auth/h5/google/authorize-url", authRateLimit, asyncHandler(async (req, res) => {
   const query = z.object({
-    codeChallenge: z.string(),
-    redirectUri: z.string().url().optional()
+    codeChallenge: z.string().optional(),
+    redirectUri: z.string().url().optional(),
+    responseType: z.enum(["code", "id_token"]).optional()
   }).parse(req.query);
   ok(res, await createGoogleAuthorizeUrl(query));
 }));
 userRouter.get("/auth/h5/google-callback", authRateLimit, asyncHandler(async (req, res) => {
   res.setHeader("content-type", "text/html; charset=utf-8");
   res.setHeader("content-security-policy", "default-src 'self'; script-src 'unsafe-inline'; base-uri 'none'; object-src 'none'");
-  res.send(oauthCallbackHtml(oauthAppCallbackUrl("google", req.query)));
+  res.send(oauthCallbackHtml(oauthAppCallbackUrl("google", req.query), { forwardHash: true }));
 }));
 userRouter.post("/auth/h5/google-login", authRateLimit, publicLogin("h5-google"));
 userRouter.get("/auth/h5/telegram-bridge", authRateLimit, asyncHandler(async (req, res) => {

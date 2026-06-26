@@ -412,26 +412,39 @@ export async function createGoogleAuthorizeUrl(options: {
   codeChallenge?: string;
   redirectUri?: string;
   state?: string;
+  responseType?: "code" | "id_token";
 }) {
   const clientId = requireConfig(env.GOOGLE_CLIENT_ID, "GOOGLE_CLIENT_ID");
   const redirectUri = options.redirectUri || requireConfig(env.GOOGLE_REDIRECT_URI, "GOOGLE_REDIRECT_URI");
-  const codeChallenge = requireCredential(options.codeChallenge, "Google OAuth PKCE codeChallenge is required");
-  const state = options.state || createOAuthState("h5-google", { redirectUri });
+  const responseType = options.responseType === "id_token" ? "id_token" : "code";
+  const state = options.state || createOAuthState("h5-google", { redirectUri, responseType });
   await storeOAuthState("h5-google", state, redirectUri);
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  url.searchParams.set("response_type", "code");
+  url.searchParams.set("response_type", responseType);
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
   url.searchParams.set("scope", "openid email profile");
   url.searchParams.set("state", state);
-  url.searchParams.set("code_challenge", codeChallenge);
-  url.searchParams.set("code_challenge_method", "S256");
   url.searchParams.set("prompt", "select_account");
-  return { authorizeUrl: url.toString(), state };
+  if (responseType === "code") {
+    const codeChallenge = requireCredential(options.codeChallenge, "Google OAuth PKCE codeChallenge is required");
+    url.searchParams.set("code_challenge", codeChallenge);
+    url.searchParams.set("code_challenge_method", "S256");
+    return { authorizeUrl: url.toString(), state, responseType };
+  }
+  const nonce = crypto.randomBytes(16).toString("base64url");
+  url.searchParams.set("nonce", nonce);
+  return { authorizeUrl: url.toString(), state, responseType, nonce };
 }
 
 async function verifyGoogle(payload: PlatformLoginPayload): Promise<VerifiedPlatformIdentity> {
-  if (payload.idToken) return verifyGoogleIdToken(payload);
+  if (payload.idToken) {
+    if (payload.state) {
+      const redirectUri = payload.redirectUri || requireConfig(env.GOOGLE_REDIRECT_URI, "GOOGLE_REDIRECT_URI");
+      await consumeOAuthState("h5-google", payload.state, redirectUri);
+    }
+    return verifyGoogleIdToken(payload);
+  }
 
   const code = requireCredential(payload.code, "Google OAuth code is required");
   const codeVerifier = requireCredential(payload.codeVerifier, "Google OAuth PKCE codeVerifier is required");
