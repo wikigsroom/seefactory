@@ -54,7 +54,7 @@
 - 钱包页支持选择支付链和支付代币，路线来自后端 `CRYPTO_RECHARGE_OPTIONS`，不在前端固定 TRON/USDT。
 - 钱包页支持展示 Crypto 支付地址、支付金额、订单状态、过期时间和点数流水。
 - 钱包页支持 `GET /payments/crypto-orders/:id` 同步订单状态，到账后刷新点数余额和流水。
-- 固定点数汇率已统一为 `1 CNY = 7 点`，Admin 展示、后端入账计算和生成直付反算均按该规则处理。
+- 固定点数汇率已统一为 `1 CNY = 1 点`、`1 USD/USDT/USDC = 7 点`、`2 Stars = 1 点`，Admin 展示、后端入账计算和生成直付反算均按该规则处理。
 - 普通创作工具页已从入口卡片升级为真实 PC 创作台，支持工具选择、模式切换、动态参数表单、素材上传、生成提交、任务轮询、结果预览、下载和发布/取消发布广场。
 - 普通创作工具页复用后端 `/tools` 返回的 `fields`、`modes`、`assetSlots` 和 `options`，不在 Dashboard 写死工具、模型、比例、分辨率或风格枚举。
 - 后端 `/tools` 公开 payload 已补齐有效生成选项：当工具字段需要风格、比例、分辨率、时长或模型时，由后端按生成服务规则返回可选项，避免前端补业务兜底。
@@ -225,7 +225,7 @@ Admin: index-Dz05zkpJ.css
 - JS 包包含 `["works","我的作品","gallery"]` 导航入口。
 - JS 包包含 `["showcase","公开广场","gallery"]` 导航入口。
 - JS 包不包含 `localhost`、`127.0.0.1` 或 `43.165.167.179`。
-- 公网 `/api/v1/credits/recharge-settings` 返回 `pointRate=7`、`minAmountCents=100`、`maxAmountCents=999900`、`allowCustomAmount=true`、`allowPayPerGeneration=true`。
+- 公网 `/api/v1/credits/recharge-settings` 返回 `pointRate=1`、`minAmountCents=100`、`maxAmountCents=999900`、`allowCustomAmount=true`、`allowPayPerGeneration=true`。
 - 公网 `/api/v1/credits/balance` 未登录返回 `401 AUTH_REQUIRED`，鉴权保护正常。
 - 公网 `/api/v1/components?pageSize=1` 返回成功，组件总数为 `70`。
 - 公网 `/api/v1/workflow-cases?pageSize=1` 返回成功。

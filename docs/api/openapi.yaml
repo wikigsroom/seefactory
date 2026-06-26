@@ -139,6 +139,32 @@ paths:
         "200":
           $ref: "#/components/responses/DataResponse"
 
+  /auth/h5/google-callback:
+    get:
+      tags: [Auth]
+      security: []
+      summary: APK Google OAuth HTTPS callback bridge page
+      parameters:
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: error
+          in: query
+          schema:
+            type: string
+        - name: error_description
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: APK deep link redirect HTML
+
   /auth/h5/telegram-bridge:
     get:
       tags: [Auth]
@@ -195,6 +221,32 @@ paths:
       responses:
         "200":
           $ref: "#/components/responses/DataResponse"
+
+  /auth/h5/x-callback:
+    get:
+      tags: [Auth]
+      security: []
+      summary: APK X OAuth HTTPS callback bridge page
+      parameters:
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: error
+          in: query
+          schema:
+            type: string
+        - name: error_description
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: APK deep link redirect HTML
 
   /auth/h5/x-login:
     post:
@@ -4344,7 +4396,7 @@ components:
     TelegramStarsPayment:
       type: object
       description: 用户端 Telegram Stars 支付订单字段白名单；平台回调载荷和入账流水等内部信息不在本结构内。
-      required: [id, paymentOrderId, configured, currency, amountCents, starsAmount, invoiceLink, status]
+      required: [id, paymentOrderId, configured, currency, amountCents, starsAmount, starsPerPoint, invoiceLink, status]
       properties:
         id:
           type: string
@@ -4359,6 +4411,9 @@ components:
           type: integer
         starsAmount:
           type: integer
+        starsPerPoint:
+          type: integer
+          example: 2
         invoiceLink:
           type: string
           format: uri

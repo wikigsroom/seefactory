@@ -33,7 +33,7 @@ C:\dev\sandbox\seeFactoryMiniApp\backend
 - 后台状态刷新采用手动刷新，不做自动轮询。
 - 支付渠道支持微信支付、支付宝支付、抖音支付、QQ 支付、Telegram Stars、Crypto bridge。
 - 支付渠道按端固定：微信小程序走微信支付，支付宝小程序走支付宝支付，抖音小程序走抖音支付，QQ 小程序走 QQ 支付，Telegram Mini App 优先走 Telegram Stars 并可配置 Crypto bridge，H5 走 Crypto bridge。
-- 点数充值与生成直接支付按人民币 CNY 计价，固定按 `1 CNY = 7 点` 换算；Crypto 钱包充值按 `WALLET_CURRENCY` 记账，默认 `USD`。
+- 点数充值与生成直接支付按支付单位执行固定换算：`1 CNY = 1 点`、`1 USD/USDT/USDC = 7 点`、`2 Stars = 1 点`；Crypto 钱包充值按 `WALLET_CURRENCY` 记账，默认 `USD`。
 - Crypto bridge 默认使用 `crypto_bridge` provider；订单创建调用 bridge `/api/v2/create`，订单完成以 bridge `/api/v2/order` 返回 `DONE` 为准。
 - 不开放支付退款、点数退款、代理提现；用户平台钱包提现必须开放并由 Admin 审核。
 - NewAPI 不设主从，按渠道循环轮换；当前渠道失败就尝试下一个，单任务最多 5 次。
@@ -636,7 +636,7 @@ X-Client-Version: 2026061901
   "enabled": true,
   "value": {
     "currency": "CNY",
-    "pointRate": 7,
+    "pointRate": 1,
     "newUserGrantPoints": 70,
     "generationFailureRollback": true,
     "allowPayPerGeneration": true
@@ -675,7 +675,7 @@ X-Client-Version: 2026061901
   "enabled": true,
   "value": {
     "currency": "CNY",
-    "pointRate": 7,
+    "pointRate": 1,
     "minAmountCents": 100,
     "maxAmountCents": 999900,
     "allowCustomAmount": true,
@@ -934,7 +934,7 @@ Telegram Stars 订单列表。
 - 用户。
 - 人民币标价金额。
 - Stars 数量。
-- Stars/CNY 折算快照。
+- Stars/点折算快照。
 - invoice link。
 - payload。
 - Telegram payment charge id。
