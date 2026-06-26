@@ -467,9 +467,9 @@ export const initialPaymentProviders = [
     configEncrypted: {
       appId: "alipay_app_id",
       privateKey: "APP_PRIVATE_KEY",
+      alipayPublicKey: "change_me",
       gatewayUrl: "https://openapi.alipay.com/gateway.do",
-      notifyUrl: "https://api.example.com/api/v1/payments/callback/alipay",
-      callbackSecret: "change_me"
+      notifyUrl: "https://api.example.com/api/v1/payments/callback/alipay"
     }
   },
   {
@@ -526,7 +526,7 @@ export const initialCreditRules = [
     key: "default",
     value: {
       currency: "CNY",
-      pointRate: 7,
+      pointRate: 1,
       newUserGrantPoints: 70,
       generationFailureRollback: true,
       allowPayPerGeneration: true
@@ -540,7 +540,7 @@ export const initialRechargeSettings = [
     key: "default",
     value: {
       currency: "CNY",
-      pointRate: 7,
+      pointRate: 1,
       minAmountCents: 100,
       maxAmountCents: 999900,
       allowCustomAmount: true,

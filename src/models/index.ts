@@ -798,6 +798,7 @@ const telegramStarsPaymentSchema = withBase(
     paymentOrderId: { type: objectId, ref: "PaymentOrder", required: true, unique: true },
     amountCents: { type: Number, required: true },
     starsAmount: { type: Number, required: true },
+    starsPerPoint: { type: Number },
     starCnyRate: { type: Number },
     points: { type: Number, default: 0 },
     sourceCurrency: { type: String },

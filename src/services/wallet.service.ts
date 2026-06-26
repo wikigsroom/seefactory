@@ -185,7 +185,7 @@ export async function applyCryptoPaymentCredit(paymentId: string, bridgeStatus: 
       payment.rawStatusResponse = {
         providerStatus: raw,
         walletCreditDisabled: true,
-        walletCreditDisabledReason: "fixed_point_economy_20260622"
+        walletCreditDisabledReason: "fixed_point_economy_20260625"
       };
       payment.paidAt = new Date();
       await payment.save({ session });

@@ -65,7 +65,7 @@ import {
   walletPaymentMessages
 } from "../services/wallet.service.js";
 import { getCreditPolicy, getRechargePolicy } from "../services/credit-config.service.js";
-import { cnyCentsForPoints } from "../services/economy.service.js";
+import { cnyCentsForPoints, TELEGRAM_STARS_PER_POINT } from "../services/economy.service.js";
 import { createUploadPolicy, getLocalStoredObject, resolveDownloadUrl, validateUploadedAssetRecord } from "../providers/storage.provider.js";
 import { ApiError, assertFound } from "../utils/apiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -91,6 +91,16 @@ const generationRateLimit = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   max: env.RATE_LIMIT_GENERATION_MAX
 });
+
+function assertTelegramWebhookSecret(req: Request) {
+  const expected = env.TELEGRAM_WEBHOOK_SECRET?.trim();
+  if (!expected) return;
+  const raw = req.headers["x-telegram-bot-api-secret-token"];
+  const actual = Array.isArray(raw) ? raw[0] : raw;
+  if (actual !== expected) {
+    throw new ApiError(401, "TELEGRAM_WEBHOOK_SECRET_INVALID", "Telegram webhook secret 校验失败");
+  }
+}
 
 const generationAssetIdSchema = z.string().refine((id) => Types.ObjectId.isValid(id), "Invalid asset id.");
 const generationInputAssetEntrySchema = z.object({
@@ -1412,6 +1422,7 @@ function toPublicTelegramStarsPaymentPayload(stars: any) {
     currency: "XTR",
     amountCents: stars.amountCents ?? 0,
     starsAmount: stars.starsAmount ?? 0,
+    starsPerPoint: stars.starsPerPoint ?? TELEGRAM_STARS_PER_POINT,
     points: stars.points ?? stars.creditedPoints ?? 0,
     sourceCurrency: stars.sourceCurrency,
     sourceAmount: stars.sourceAmount,
@@ -3621,15 +3632,21 @@ userRouter.post("/payments/callback/:provider", asyncHandler(async (req, res) =>
     return;
   }
   if (["telegram-stars", "telegram"].includes(req.params.provider)) {
+    assertTelegramWebhookSecret(req);
     ok(res, await handleTelegramStarsUpdate(req.body));
     return;
   }
   if (["wechat-pay", "alipay", "douyin-pay", "qq-pay"].includes(req.params.provider)) {
-    ok(res, await applyPlatformPaymentCallback({
+    const result = await applyPlatformPaymentCallback({
       provider: req.params.provider,
       body: req.body,
       signature: req.headers["x-seefactory-pay-signature"]
-    }));
+    });
+    if (req.params.provider === "alipay") {
+      res.type("text/plain").send("success");
+      return;
+    }
+    ok(res, result);
     return;
   }
   throw new ApiError(400, "PAYMENT_PROVIDER_UNSUPPORTED", "不支持的支付回调渠道");

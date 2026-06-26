@@ -1,7 +1,7 @@
-import { createHmac } from "node:crypto";
-import mongoose, { Types } from "mongoose";
+import { createHmac, createVerify } from "node:crypto";
+import mongoose, { Types, type ClientSession } from "mongoose";
 import { PAYMENT_RUNTIME_PROVIDER } from "../config/business.js";
-import { isProduction } from "../config/env.js";
+import { env, isProduction } from "../config/env.js";
 import {
   AuthIdentityModel,
   CreditTransactionModel,
@@ -13,7 +13,7 @@ import {
 } from "../models/index.js";
 import { createBridgeOrder, fetchBridgeOrderStatus, findCryptoToken, mapBridgeStatus } from "../providers/crypto-bridge.provider.js";
 import { createPlatformPayment } from "../providers/platform-pay.provider.js";
-import { answerTelegramPreCheckoutQuery, createTelegramStarsInvoice } from "../providers/telegram-stars.provider.js";
+import { answerTelegramPreCheckoutQuery, createTelegramStarsInvoice, sendTelegramBotMessage } from "../providers/telegram-stars.provider.js";
 import { ApiError, assertFound } from "../utils/apiError.js";
 import { assertAppFeatureEnabled } from "./app-config.service.js";
 import { createAgentCommissionsForPaidOrder } from "./agent.service.js";
@@ -23,12 +23,87 @@ import {
   paymentRateSnapshot,
   pointsFromCnyCents,
   pointsFromTelegramStars,
+  TELEGRAM_STARS_PER_POINT,
   usdAmountForPoints
 } from "./economy.service.js";
 import { applyCryptoPaymentCredit } from "./wallet.service.js";
 
 const PLATFORM_PAYMENT_PROVIDERS = ["wechat-pay", "alipay", "douyin-pay", "qq-pay"] as const;
 type PlatformPaymentProvider = typeof PLATFORM_PAYMENT_PROVIDERS[number];
+const TELEGRAM_WEB_APP_URL = "https://tma.seefactory.xyz/";
+const TELEGRAM_SUPPORT_URL = "https://seefactory.xyz/help";
+const TELEGRAM_TERMS_URL = "https://seefactory.xyz/help";
+const TELEGRAM_PRIVACY_URL = "https://seefactory.xyz/help";
+
+function telegramReplyMarkup() {
+  return {
+    inline_keyboard: [
+      [{ text: "打开 seeFactory", web_app: { url: TELEGRAM_WEB_APP_URL } }],
+      [
+        { text: "支付与客服支持", url: TELEGRAM_SUPPORT_URL },
+        { text: "服务协议", url: TELEGRAM_TERMS_URL }
+      ]
+    ]
+  };
+}
+
+function telegramCommandName(text?: string) {
+  const match = String(text || "").trim().match(/^\/([a-z_]+)(?:@\w+)?(?:\s|$)/i);
+  return match?.[1]?.toLowerCase() || "";
+}
+
+function telegramCommandText(command: string) {
+  if (["start", "app"].includes(command)) {
+    return [
+      "欢迎使用 seeFactory。",
+      "",
+      "点下方按钮打开 Telegram Mini App。TMA 内支持点数充值和本次生成直接支付，Telegram Stars 固定按 2 Stars = 1 点入账。"
+    ].join("\n");
+  }
+  if (["paysupport", "support", "help"].includes(command)) {
+    return [
+      "seeFactory 支付支持",
+      "",
+      "1. Telegram Stars 可用于点数充值，也可用于本次生成直接支付。",
+      "2. 固定换算：2 Stars = 1 点。",
+      "3. 支付完成后，Telegram 会回调平台，系统自动入账；若页面未及时刷新，请回到 Mini App 手动刷新订单状态。",
+      "4. 暂不提供自助退款入口；支付异常、未到账或订单过期请通过客服入口联系人工处理。",
+      "",
+      `支持页面：${TELEGRAM_SUPPORT_URL}`
+    ].join("\n");
+  }
+  if (command === "terms") {
+    return [
+      "seeFactory 服务协议",
+      "",
+      "请在支持页面查看当前已发布的用户协议、创作条款和支付相关说明。",
+      TELEGRAM_TERMS_URL
+    ].join("\n");
+  }
+  if (command === "privacy") {
+    return [
+      "seeFactory 隐私政策",
+      "",
+      "请在支持页面查看当前已发布的隐私政策与数据处理说明。",
+      TELEGRAM_PRIVACY_URL
+    ].join("\n");
+  }
+  return "";
+}
+
+async function handleTelegramBotCommand(update: any) {
+  const message = update?.message;
+  const command = telegramCommandName(message?.text);
+  if (!command) return null;
+  const text = telegramCommandText(command);
+  if (!text || !message?.chat?.id) return { accepted: true, type: "bot_command_ignored", command };
+  const sent = await sendTelegramBotMessage({
+    chatId: message.chat.id,
+    text,
+    replyMarkup: telegramReplyMarkup()
+  });
+  return { accepted: true, type: "bot_command", command, sent };
+}
 
 export function allowedProvidersForRuntime(runtime: string) {
   const allowed = PAYMENT_RUNTIME_PROVIDER[runtime];
@@ -98,6 +173,14 @@ async function identityForRuntime(userId: Types.ObjectId, runtime: string) {
     provider: runtime,
     deletedAt: null
   }).sort({ createdAt: -1 }).lean();
+}
+
+function assertUsablePlatformIdentity(identity: any) {
+  if (!identity?.providerUserId || identity.appId === "development") {
+    throw new ApiError(401, "PLATFORM_IDENTITY_RELOGIN_REQUIRED", "请重新登录当前小程序后再发起支付", {
+      action: "login"
+    });
+  }
 }
 
 function normalizeCryptoChain(value: string) {
@@ -306,6 +389,7 @@ export async function createPlatformPaymentOrder(input: {
     "支付渠道配置不存在或未启用"
   ) as any;
   const identity = await identityForRuntime(input.userId, order.clientRuntime) as any;
+  assertUsablePlatformIdentity(identity);
   const payment = await createPlatformPayment({
     provider: order.provider as any,
     orderNo: order.orderNo,
@@ -368,6 +452,7 @@ export async function createTelegramStarsOrder(input: {
       points: existingStars.points,
       sourceCurrency: existingStars.sourceCurrency,
       sourceAmount: existingStars.sourceAmount,
+      starsPerPoint: existingStars.starsPerPoint ?? TELEGRAM_STARS_PER_POINT,
       pointRate: existingStars.pointRate,
       roundingMode: existingStars.roundingMode,
       creditedPoints: existingStars.creditedPoints,
@@ -398,6 +483,7 @@ export async function createTelegramStarsOrder(input: {
     paymentOrderId: order._id,
     amountCents: order.amount,
     starsAmount: invoice.starsAmount,
+    starsPerPoint: TELEGRAM_STARS_PER_POINT,
     points: starsPoints,
     ...starsRateSnapshot,
     invoiceLink: invoice.invoiceLink,
@@ -416,6 +502,7 @@ export async function createTelegramStarsOrder(input: {
     points: stars.points,
     sourceCurrency: stars.sourceCurrency,
     sourceAmount: stars.sourceAmount,
+    starsPerPoint: stars.starsPerPoint ?? TELEGRAM_STARS_PER_POINT,
     pointRate: stars.pointRate,
     roundingMode: stars.roundingMode,
     creditedPoints: stars.creditedPoints,
@@ -434,37 +521,54 @@ async function markPaymentOrderPaid(options: {
   operatorId?: Types.ObjectId;
   creditReason?: string;
 }) {
-  const session = await mongoose.startSession();
   let creditedTransactionId = options.creditedTransactionId;
+
+  const settlePaidOrder = async (session?: ClientSession) => {
+    const orderQuery = PaymentOrderModel.findById(options.paymentOrderId);
+    if (session) orderQuery.session(session);
+    const order = assertFound(
+      await orderQuery,
+      "支付订单不存在"
+    );
+
+    if (order.status !== "paid") {
+      order.status = "paid";
+      order.paidAt = new Date();
+      order.providerTradeNo = options.providerTradeNo || order.providerTradeNo;
+      await order.save(session ? { session } : undefined);
+    }
+
+    if (!creditedTransactionId && Number(order.points || 0) > 0) {
+      const creditType = order.payScene === "generation" ? "direct_pay_grant" : "recharge";
+      const transaction = await adjustCredits({
+        userId: order.userId,
+        type: creditType,
+        amount: order.points,
+        reason: options.creditReason || `${order.provider}_paid`,
+        relatedId: order._id,
+        operatorId: options.operatorId,
+        idempotencyKey: `${creditType}:${order._id.toString()}`,
+        session
+      });
+      creditedTransactionId = transaction._id;
+    }
+  };
+
+  const isTransactionUnsupported = (error: unknown) => {
+    const maybe = error as { code?: number; message?: string };
+    return maybe?.code === 20 && String(maybe.message || "").includes("Transaction numbers are only allowed");
+  };
+
+  const session = await mongoose.startSession();
   try {
-    await session.withTransaction(async () => {
-      const order = assertFound(
-        await PaymentOrderModel.findById(options.paymentOrderId).session(session),
-        "支付订单不存在"
-      );
-
-      if (order.status !== "paid") {
-        order.status = "paid";
-        order.paidAt = new Date();
-        order.providerTradeNo = options.providerTradeNo || order.providerTradeNo;
-        await order.save({ session });
-      }
-
-      if (!creditedTransactionId && Number(order.points || 0) > 0) {
-        const creditType = order.payScene === "generation" ? "direct_pay_grant" : "recharge";
-        const transaction = await adjustCredits({
-          userId: order.userId,
-          type: creditType,
-          amount: order.points,
-          reason: options.creditReason || `${order.provider}_paid`,
-          relatedId: order._id,
-          operatorId: options.operatorId,
-          idempotencyKey: `${creditType}:${order._id.toString()}`,
-          session
-        });
-        creditedTransactionId = transaction._id;
-      }
-    });
+    try {
+      await session.withTransaction(async () => {
+        await settlePaidOrder(session);
+      });
+    } catch (error) {
+      if (!isTransactionUnsupported(error)) throw error;
+      await settlePaidOrder();
+    }
   } finally {
     await session.endSession();
   }
@@ -541,6 +645,55 @@ function bodySignature(body: unknown, secret: string) {
   return createHmac("sha256", secret).update(JSON.stringify(body || {})).digest("hex");
 }
 
+function normalizedPublicKey(publicKey?: string) {
+  if (!publicKey) return "";
+  return publicKey.includes("BEGIN")
+    ? publicKey.replace(/\\n/g, "\n")
+    : `-----BEGIN PUBLIC KEY-----\n${publicKey.match(/.{1,64}/g)?.join("\n") || publicKey}\n-----END PUBLIC KEY-----`;
+}
+
+function firstCallbackValue(value: unknown) {
+  if (Array.isArray(value)) return value[0];
+  return value;
+}
+
+function alipaySignContent(body: Record<string, unknown>) {
+  return Object.keys(body || {})
+    .filter((key) => key !== "sign" && key !== "sign_type")
+    .filter((key) => firstCallbackValue(body[key]) !== undefined && firstCallbackValue(body[key]) !== "")
+    .sort()
+    .map((key) => `${key}=${String(firstCallbackValue(body[key]))}`)
+    .join("&");
+}
+
+function verifyAlipayCallbackSignature(body: Record<string, unknown>, config: Record<string, any>) {
+  const publicKey = normalizedPublicKey(config.alipayPublicKey || config.publicKey || env.ALIPAY_PUBLIC_KEY);
+  if (!publicKey) {
+    if (isProduction) {
+      throw new ApiError(503, "ALIPAY_PUBLIC_KEY_REQUIRED", "生产环境支付宝回调必须配置支付宝平台公钥");
+    }
+    return;
+  }
+
+  const signature = String(firstCallbackValue(body.sign) || "");
+  if (!signature) {
+    throw new ApiError(401, "ALIPAY_CALLBACK_SIGNATURE_MISSING", "支付宝回调缺少 sign");
+  }
+
+  const signType = String(firstCallbackValue(body.sign_type) || "RSA2").toUpperCase();
+  if (!["RSA", "RSA2"].includes(signType)) {
+    throw new ApiError(401, "ALIPAY_CALLBACK_SIGN_TYPE_UNSUPPORTED", "支付宝回调签名类型不支持");
+  }
+
+  const algorithm = signType === "RSA" ? "RSA-SHA1" : "RSA-SHA256";
+  const ok = createVerify(algorithm)
+    .update(alipaySignContent(body), "utf8")
+    .verify(publicKey, signature, "base64");
+  if (!ok) {
+    throw new ApiError(401, "ALIPAY_CALLBACK_SIGNATURE_INVALID", "支付宝回调签名无效");
+  }
+}
+
 function callbackOrderNo(body: any) {
   return String(
     body?.out_trade_no ||
@@ -584,6 +737,22 @@ function callbackPaid(provider: PlatformPaymentProvider, body: any) {
   return ["SUCCESS", "PAID", "COMPLETED", "TRADE_SUCCESS", "TRADE_FINISHED"].includes(status);
 }
 
+function assertAlipayCallbackMatchesOrder(body: any, order: any, config: Record<string, any>) {
+  const configuredAppId = String(config.appId || env.ALIPAY_APP_ID || "");
+  const callbackAppId = String(body?.app_id || body?.appId || "");
+  if (configuredAppId && callbackAppId && callbackAppId !== configuredAppId) {
+    throw new ApiError(401, "ALIPAY_CALLBACK_APP_ID_MISMATCH", "支付宝回调 AppID 与当前应用不一致");
+  }
+
+  const amountValue = body?.total_amount || body?.totalAmount;
+  if (amountValue !== undefined && amountValue !== "") {
+    const amountCents = Math.round(Number(amountValue) * 100);
+    if (!Number.isFinite(amountCents) || amountCents !== Number(order.amount || 0)) {
+      throw new ApiError(422, "ALIPAY_CALLBACK_AMOUNT_MISMATCH", "支付宝回调金额与订单金额不一致");
+    }
+  }
+}
+
 export async function applyPlatformPaymentCallback(input: {
   provider: string;
   body: unknown;
@@ -598,9 +767,12 @@ export async function applyPlatformPaymentCallback(input: {
     enabled: true,
     deletedAt: null
   }).sort({ sort: 1 }).lean() as any;
-  const secret = (providerConfig?.configEncrypted as any)?.callbackSecret;
+  const providerConfigPayload = (providerConfig?.configEncrypted as any) || {};
+  const secret = providerConfigPayload.callbackSecret;
   const signature = Array.isArray(input.signature) ? input.signature[0] : input.signature;
-  if (secret) {
+  if (provider === "alipay") {
+    verifyAlipayCallbackSignature(input.body as Record<string, unknown>, providerConfigPayload);
+  } else if (secret) {
     const expected = bodySignature(input.body, secret);
     if (!signature || signature !== expected) {
       throw new ApiError(401, "PAYMENT_CALLBACK_SIGNATURE_INVALID", "支付回调签名无效");
@@ -618,6 +790,9 @@ export async function applyPlatformPaymentCallback(input: {
     await PaymentOrderModel.findOne({ orderNo, provider, deletedAt: null }),
     "支付订单不存在"
   );
+  if (provider === "alipay") {
+    assertAlipayCallbackMatchesOrder(body, order, providerConfigPayload);
+  }
   order.providerPayload = {
     ...(order.providerPayload as any || {}),
     lastCallbackAt: new Date(),
@@ -733,6 +908,9 @@ export async function syncPendingCryptoPaymentOrders(limit = 50) {
 }
 
 export async function handleTelegramStarsUpdate(update: any) {
+  const commandResult = await handleTelegramBotCommand(update);
+  if (commandResult) return commandResult;
+
   const preCheckout = update?.pre_checkout_query;
   if (preCheckout?.id) {
     const stars = await TelegramStarsPaymentModel.findOne({ payload: preCheckout.invoice_payload, deletedAt: null });

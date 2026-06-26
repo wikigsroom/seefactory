@@ -69,6 +69,7 @@ for (const requiredKey of [
   "TELEGRAM_BOT_TOKEN",
   "WECHAT_MINIAPP_APP_ID",
   "ALIPAY_APP_PRIVATE_KEY",
+  "ALIPAY_PUBLIC_KEY",
   "DOUYIN_MINIAPP_APP_ID",
   "QQ_MINIAPP_APP_ID",
   "GOOGLE_CLIENT_ID",
@@ -92,7 +93,7 @@ assert.equal(exampleMap.get("CRYPTO_PAYMENT_PROVIDER"), "crypto_bridge", "CRYPTO
 assert.equal(exampleMap.get("ALLOW_PRODUCTION_MOCK_RECHARGE"), "false", "Production mock recharge must be disabled in .env.example.");
 assert.equal(exampleMap.get("CRYPTO_PAYMENT_POLLER_ENABLED"), "true", "Crypto payment poller must be enabled in .env.example.");
 assert.equal(exampleMap.get("BRIDGE_API_BASE_URL"), "https://ff.io", "Bridge base URL example must match the required provider.");
-assert.equal(exampleMap.get("CNY_USD_RATE"), "7", "CNY_USD_RATE example must keep the 1:7 fixed conversion.");
+assert.equal(exampleMap.get("CNY_USD_RATE"), "7", "CNY_USD_RATE example must keep the 1 USD = 7 CNY reference rate.");
 assertNoRealBridgeKey(exampleMap.get("BRIDGE_API_KEYS") || "");
 
 for (const forbiddenKey of [

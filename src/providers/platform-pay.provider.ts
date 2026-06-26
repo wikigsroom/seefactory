@@ -13,6 +13,8 @@ type PlatformPayConfig = {
   certificateSerialNo?: string;
   notifyUrl?: string;
   gatewayUrl?: string;
+  opAppId?: string;
+  productCode?: string;
   createOrderUrl?: string;
   method?: string;
   headers?: Record<string, string>;
@@ -61,6 +63,16 @@ function signRsaSha256(message: string, privateKey?: string) {
 function formatAlipayTimestamp(date = new Date()) {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function applyAlipayBuyerIdentity(bizContent: Record<string, unknown>, buyerIdentifier?: string) {
+  const normalized = String(buyerIdentifier || "").trim();
+  if (!normalized) return;
+  if (/^\d{16,20}$/.test(normalized)) {
+    bizContent.buyer_id = normalized;
+    return;
+  }
+  bizContent.buyer_open_id = normalized;
 }
 
 function sortedQuery(params: Record<string, string>) {
@@ -227,11 +239,11 @@ async function createAlipay(input: PlatformPayInput): Promise<PlatformPayResult>
   const bizContent: Record<string, unknown> = {
     out_trade_no: input.orderNo,
     total_amount: (input.amountCents / 100).toFixed(2),
-    subject: input.subject
+    subject: input.subject,
+    product_code: config.productCode || "JSAPI_PAY",
+    op_app_id: config.opAppId || resolvedAppId
   };
-  if (input.openId) {
-    bizContent.buyer_id = input.openId;
-  }
+  applyAlipayBuyerIdentity(bizContent, input.openId);
   const params: Record<string, string> = {
     app_id: resolvedAppId,
     method: "alipay.trade.create",

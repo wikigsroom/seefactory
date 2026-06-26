@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 import { env, isProduction } from "../config/env.js";
-import { telegramStarsForPoints } from "../services/economy.service.js";
+import { pointsFromCnyCents, telegramStarsForPoints } from "../services/economy.service.js";
 import { ApiError } from "../utils/apiError.js";
 
 export type TelegramStarsInvoiceInput = {
@@ -28,8 +28,42 @@ function requireTelegramBotToken() {
   return env.TELEGRAM_BOT_TOKEN;
 }
 
+async function callTelegramBot(method: string, body: Record<string, unknown>) {
+  const token = requireTelegramBotToken();
+  if (!token) return { ok: false, description: "Telegram Bot Token is not configured" };
+  const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const json = await response.json().catch(() => ({})) as {
+    ok?: boolean;
+    description?: string;
+    result?: unknown;
+  };
+  return {
+    ...json,
+    ok: Boolean(response.ok && json.ok),
+    statusCode: response.status
+  };
+}
+
+export async function sendTelegramBotMessage(input: {
+  chatId: number | string;
+  text: string;
+  replyMarkup?: Record<string, unknown>;
+}) {
+  const result = await callTelegramBot("sendMessage", {
+    chat_id: input.chatId,
+    text: input.text,
+    disable_web_page_preview: true,
+    ...(input.replyMarkup ? { reply_markup: input.replyMarkup } : {})
+  });
+  return Boolean(result.ok);
+}
+
 export async function createTelegramStarsInvoice(input: TelegramStarsInvoiceInput): Promise<TelegramStarsInvoice> {
-  const starsAmount = telegramStarsForPoints(input.points ?? Math.ceil(input.amountCents / 100));
+  const starsAmount = telegramStarsForPoints(input.points ?? pointsFromCnyCents(input.amountCents));
   const token = requireTelegramBotToken();
   const configured = Boolean(token);
   const payload = `sf_stars_${input.orderNo}_${nanoid(8)}`;

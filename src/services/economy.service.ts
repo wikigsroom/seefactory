@@ -1,16 +1,18 @@
 import { Decimal } from "decimal.js";
 import { ApiError } from "../utils/apiError.js";
 
-export const ECONOMY_RATE_VERSION = "20260622-fixed-v1";
+export const ECONOMY_RATE_VERSION = "20260625-fixed-v2";
 export const ECONOMY_ROUNDING_MODE = "floor";
 
 export const ECONOMY_POINT_RATES = {
-  CNY: 7,
+  CNY: 1,
   USD: 7,
   USDT: 7,
   USDC: 7,
-  TELEGRAM_STARS: 0.1
+  TELEGRAM_STARS: 0.5
 } as const;
+
+export const TELEGRAM_STARS_PER_POINT = 2;
 
 export type EconomyCurrency = keyof typeof ECONOMY_POINT_RATES;
 
@@ -27,13 +29,13 @@ export function pointsFromStableAmount(amount: number | string, currency: "USD" 
 }
 
 export function pointsFromTelegramStars(starsAmount: number) {
-  if (!Number.isInteger(starsAmount) || starsAmount <= 0 || starsAmount % 10 !== 0) {
-    throw new ApiError(422, "TELEGRAM_STARS_AMOUNT_INVALID", "Telegram Stars 数量必须是 10 的整数倍", {
-      fieldErrors: { starsAmount: "Stars 数量必须是 10 的整数倍" },
+  if (!Number.isInteger(starsAmount) || starsAmount <= 0 || starsAmount % TELEGRAM_STARS_PER_POINT !== 0) {
+    throw new ApiError(422, "TELEGRAM_STARS_AMOUNT_INVALID", "Telegram Stars 数量必须是 2 的整数倍", {
+      fieldErrors: { starsAmount: "Stars 数量必须是 2 的整数倍" },
       action: "fix_form"
     });
   }
-  return starsAmount / 10;
+  return starsAmount / TELEGRAM_STARS_PER_POINT;
 }
 
 export function telegramStarsForPoints(points: number) {
@@ -44,7 +46,7 @@ export function telegramStarsForPoints(points: number) {
       action: "fix_form"
     });
   }
-  return normalized * 10;
+  return normalized * TELEGRAM_STARS_PER_POINT;
 }
 
 export function cnyCentsForPoints(points: number) {

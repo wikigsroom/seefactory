@@ -291,7 +291,7 @@ assertIncludes(paymentServiceSource, "markPaymentOrderPaid", "Payment orders mus
 assertIncludes(paymentServiceSource, "idempotencyKey: `${creditType}:${order._id.toString()}`", "Point settlement must be idempotent.");
 assertIncludes(paymentServiceSource, "applyCryptoPaymentCredit", "Manual crypto sync must route legacy wallet crypto orders through the closed-wallet handler.");
 assertIncludes(walletServiceSource, "walletCreditDisabled: true", "Legacy wallet crypto orders must not create new wallet balance after withdrawals are closed.");
-assertIncludes(walletServiceSource, "fixed_point_economy_20260622", "Legacy wallet crypto orders must keep an explicit closed-wallet audit marker.");
+assertIncludes(walletServiceSource, "fixed_point_economy_20260625", "Legacy wallet crypto orders must keep an explicit closed-wallet audit marker.");
 assertNotIncludes(walletServiceSource, "totalRecharged: moneyNumber(payment.amount)", "Closed wallet crypto settlement must not increase withdrawable wallet totals.");
 assertIncludes(paymentProviderTestSource, 'readString({}, [], env.BRIDGE_API_KEYS)', "Crypto bridge payment provider testing must read Bridge keys from environment only.");
 assertIncludes(paymentProviderTestSource, 'readString({}, [], env.BRIDGE_API_BASE_URL, "default")', "Crypto bridge payment provider testing must read Bridge base URL from environment only.");

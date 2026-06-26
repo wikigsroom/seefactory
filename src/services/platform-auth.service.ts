@@ -233,15 +233,36 @@ async function verifyAlipay(payload: PlatformLoginPayload): Promise<VerifiedPlat
     body: new URLSearchParams(params)
   });
   const json = await readJsonResponse<{
-    alipay_system_oauth_token_response?: { code?: string; msg?: string; sub_msg?: string; user_id?: string };
+    alipay_system_oauth_token_response?: {
+      code?: string;
+      msg?: string;
+      sub_code?: string;
+      sub_msg?: string;
+      user_id?: string;
+      open_id?: string;
+    };
+    error_response?: { code?: string; msg?: string; sub_code?: string; sub_msg?: string };
   }>(response, "alipay-miniapp");
   const result = json.alipay_system_oauth_token_response;
-  if (!result?.user_id || result.code !== "10000") {
-    throw new ApiError(401, "ALIPAY_AUTH_CODE_INVALID", result?.sub_msg || result?.msg || "支付宝授权码校验失败");
+  const errorResult = json.error_response;
+  const providerUserId = result?.user_id || result?.open_id;
+  const success = Boolean(providerUserId) && (!result?.code || result.code === "10000");
+  if (!success) {
+    console.warn("[alipay-miniapp-login-failed]", {
+      responseKeys: Object.keys(json || {}),
+      resultKeys: Object.keys(result || {}),
+      hasUserId: Boolean(result?.user_id),
+      hasOpenId: Boolean(result?.open_id),
+      code: result?.code || errorResult?.code,
+      msg: result?.msg || errorResult?.msg,
+      subCode: result?.sub_code || errorResult?.sub_code,
+      subMsg: result?.sub_msg || errorResult?.sub_msg
+    });
+    throw new ApiError(401, "ALIPAY_AUTH_CODE_INVALID", result?.sub_msg || errorResult?.sub_msg || result?.msg || errorResult?.msg || "支付宝授权码校验失败");
   }
   return {
     provider: "alipay-miniapp",
-    providerUserId: result.user_id,
+    providerUserId: providerUserId!,
     appId,
     nickname: payload.nickname,
     avatarUrl: payload.avatarUrl

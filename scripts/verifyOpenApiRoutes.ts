@@ -518,7 +518,8 @@ function assertPaymentOrdersOpenApiContract() {
     "PlatformPayment:",
     "required: [paymentOrderId, orderNo, provider, clientRuntime, configured, invokeType, payParams]",
     "TelegramStarsPayment:",
-    "required: [id, paymentOrderId, configured, currency, amountCents, starsAmount, invoiceLink, status]"
+    "required: [id, paymentOrderId, configured, currency, amountCents, starsAmount, starsPerPoint, invoiceLink, status]",
+    "starsPerPoint:"
   ]) {
     assertIncludes(openApiSource, pattern, `OpenAPI payment order typed contract must include ${pattern}.`);
   }

@@ -40,10 +40,12 @@ const schema = z.object({
   TELEGRAM_BOT_TOKEN: z.string().optional(),
   TELEGRAM_BOT_USERNAME: z.string().default("seefactory_bot"),
   TELEGRAM_AUTH_MAX_AGE_SECONDS: z.coerce.number().default(86400),
+  TELEGRAM_WEBHOOK_SECRET: z.string().optional(),
   WECHAT_MINIAPP_APP_ID: z.string().optional(),
   WECHAT_MINIAPP_APP_SECRET: z.string().optional(),
   ALIPAY_APP_ID: z.string().optional(),
   ALIPAY_APP_PRIVATE_KEY: z.string().optional(),
+  ALIPAY_PUBLIC_KEY: z.string().optional(),
   ALIPAY_GATEWAY_URL: z.string().default("https://openapi.alipay.com/gateway.do"),
   DOUYIN_MINIAPP_APP_ID: z.string().optional(),
   DOUYIN_MINIAPP_APP_SECRET: z.string().optional(),
@@ -184,6 +186,10 @@ function validateProductionEnv(runtimeEnv: RuntimeEnv) {
     "TELEGRAM_BOT_USERNAME must be configured in production."
   );
   assertProduction(runtimeEnv.TELEGRAM_AUTH_MAX_AGE_SECONDS > 0, "TELEGRAM_AUTH_MAX_AGE_SECONDS must be greater than 0.");
+  assertProduction(
+    hasProductionCredential(runtimeEnv.TELEGRAM_WEBHOOK_SECRET) && runtimeEnv.TELEGRAM_WEBHOOK_SECRET!.trim().length >= 16,
+    "TELEGRAM_WEBHOOK_SECRET must be configured in production."
+  );
   if (hasText(runtimeEnv.PUBLIC_API_BASE_URL)) {
     assertProduction(isValidHttpsUrl(runtimeEnv.PUBLIC_API_BASE_URL!), "PUBLIC_API_BASE_URL must be a valid https URL.");
   }
@@ -199,6 +205,10 @@ function validateProductionEnv(runtimeEnv: RuntimeEnv) {
   assertProduction(
     hasProductionCredential(runtimeEnv.ALIPAY_APP_PRIVATE_KEY),
     "ALIPAY_APP_PRIVATE_KEY must be configured in production."
+  );
+  assertProduction(
+    hasProductionCredential(runtimeEnv.ALIPAY_PUBLIC_KEY),
+    "ALIPAY_PUBLIC_KEY must be configured in production."
   );
   assertProduction(isValidHttpsUrl(runtimeEnv.ALIPAY_GATEWAY_URL), "ALIPAY_GATEWAY_URL must be a valid https URL.");
   assertProduction(

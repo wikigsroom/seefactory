@@ -5,6 +5,8 @@ type PaymentProviderConfig = {
   mchId?: string;
   merchantId?: string;
   privateKey?: string;
+  alipayPublicKey?: string;
+  publicKey?: string;
   certificateSerialNo?: string;
   notifyUrl?: string;
   callbackSecret?: string;
@@ -176,7 +178,7 @@ function buildPreview(provider: string, config: PaymentProviderConfig) {
       ...base,
       invokeType: "telegram-stars-invoice",
       currency: "XTR",
-      starsPointRate: "10 Stars = 1 point"
+      starsPointRate: "2 Stars = 1 point"
     };
   }
   if (provider === "crypto_bridge") {
@@ -204,9 +206,9 @@ function checksForProvider(provider: string, config: PaymentProviderConfig) {
   } else if (provider === "alipay") {
     makeCheck(checks, "appId", "支付宝 AppID", readString(config, ["appId"], env.ALIPAY_APP_ID));
     makeCheck(checks, "privateKey", "支付宝应用私钥", readString(config, ["privateKey"], env.ALIPAY_APP_PRIVATE_KEY));
+    makeCheck(checks, "alipayPublicKey", "支付宝平台公钥", readString(config, ["alipayPublicKey", "publicKey"], env.ALIPAY_PUBLIC_KEY));
     makeCheck(checks, "gatewayUrl", "支付宝网关地址", readString(config, ["gatewayUrl"], env.ALIPAY_GATEWAY_URL, "default"));
     makeCheck(checks, "notifyUrl", "支付宝回调地址", readString(config, ["notifyUrl"]));
-    makeCheck(checks, "callbackSecret", "平台回调转发密钥", readString(config, ["callbackSecret"]));
   } else if (provider === "douyin-pay" || provider === "qq-pay") {
     makeCheck(checks, "createOrderUrl", "预下单接口地址", readString(config, ["createOrderUrl"]));
     makeObjectCheck(checks, "requestTemplate", "预下单请求模板", config.requestTemplate);
@@ -221,7 +223,7 @@ function checksForProvider(provider: string, config: PaymentProviderConfig) {
       ok: true,
       required: true,
       source: "derived",
-      message: "10 Telegram Stars = 1 点"
+      message: "2 Telegram Stars = 1 点"
     });
   } else if (provider === "crypto_bridge") {
     makeCheck(checks, "bridgeApiKeys", "Bridge API Keys", readString({}, [], env.BRIDGE_API_KEYS));

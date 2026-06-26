@@ -20,10 +20,12 @@ const validProductionEnv: Record<string, string> = {
   TELEGRAM_BOT_TOKEN: "prodTelegramBotTokenValue0000000000",
   TELEGRAM_BOT_USERNAME: "seefactory_bot",
   TELEGRAM_AUTH_MAX_AGE_SECONDS: "86400",
+  TELEGRAM_WEBHOOK_SECRET: "prodTelegramWebhookSecret000000",
   WECHAT_MINIAPP_APP_ID: "wechatMiniappProdId000000",
   WECHAT_MINIAPP_APP_SECRET: "wechatMiniappProdSecret000000",
   ALIPAY_APP_ID: "alipayProdAppId000000",
   ALIPAY_APP_PRIVATE_KEY: "alipayPrivateKeyProdValue000000",
+  ALIPAY_PUBLIC_KEY: "alipayPublicKeyProdValue000000",
   ALIPAY_GATEWAY_URL: "https://openapi.alipay.com/gateway.do",
   DOUYIN_MINIAPP_APP_ID: "douyinMiniappProdId000000",
   DOUYIN_MINIAPP_APP_SECRET: "douyinMiniappProdSecret000000",
@@ -171,6 +173,10 @@ assertFail("telegram auth age positive", {
   TELEGRAM_AUTH_MAX_AGE_SECONDS: "0"
 }, "TELEGRAM_AUTH_MAX_AGE_SECONDS must be greater than 0.");
 
+assertFail("telegram webhook secret missing", {
+  TELEGRAM_WEBHOOK_SECRET: ""
+}, "TELEGRAM_WEBHOOK_SECRET must be configured in production.");
+
 assertFail("wechat app id missing", {
   WECHAT_MINIAPP_APP_ID: ""
 }, "WECHAT_MINIAPP_APP_ID must be configured in production.");
@@ -186,6 +192,14 @@ assertFail("alipay app id missing", {
 assertFail("alipay private key placeholder", {
   ALIPAY_APP_PRIVATE_KEY: "your_alipay_private_key"
 }, "ALIPAY_APP_PRIVATE_KEY must be configured in production.");
+
+assertFail("alipay public key missing", {
+  ALIPAY_PUBLIC_KEY: ""
+}, "ALIPAY_PUBLIC_KEY must be configured in production.");
+
+assertFail("alipay public key placeholder", {
+  ALIPAY_PUBLIC_KEY: "your_alipay_public_key"
+}, "ALIPAY_PUBLIC_KEY must be configured in production.");
 
 assertFail("alipay gateway must be https", {
   ALIPAY_GATEWAY_URL: "http://openapi.alipay.com/gateway.do"
