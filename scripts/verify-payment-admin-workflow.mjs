@@ -60,7 +60,7 @@ assertIncludes(
 );
 assertIncludes(
   resourcePageSource,
-  "20260622-fixed-v1",
+  "20260625-fixed-v2",
   "Fixed economy rules panel must show the active rate version."
 );
 assertIncludes(

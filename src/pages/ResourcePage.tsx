@@ -1610,10 +1610,10 @@ const workflowOpsResources = new Set([
 ]);
 
 const economyRateCards = [
-  { label: "人民币支付", value: "1 CNY = 7 点" },
+  { label: "人民币支付", value: "1 CNY = 1 点" },
   { label: "USD 支付", value: "1 USD = 7 点" },
   { label: "USDT/USDC 支付", value: "1 USDT/USDC = 7 点" },
-  { label: "Telegram Stars", value: "10 Stars = 1 点" }
+  { label: "Telegram Stars", value: "2 Stars = 1 点" }
 ];
 
 const modelAccessSteps = [
@@ -1734,7 +1734,7 @@ function EconomyRulesPanel({ activeResource }: { activeResource: string }) {
             新充值统一购买点数，提现通道关闭。汇率由系统固定实现，Admin 仅展示订单快照与入账结果，不提供汇率修改入口。
           </p>
         </div>
-        <Badge>rateVersion: 20260622-fixed-v1</Badge>
+        <Badge>rateVersion: 20260625-fixed-v2</Badge>
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {economyRateCards.map((card) => (
@@ -1745,7 +1745,7 @@ function EconomyRulesPanel({ activeResource }: { activeResource: string }) {
         ))}
       </div>
       <p className="mt-3 text-xs leading-5 text-admin-muted">
-        非 Stars 支付按 floor(amount * rate) 入账，到账点数低于 1 的订单不得创建；Stars 必须按 10 的整数倍创建和入账。
+        非 Stars 支付按 floor(amount * rate) 入账，到账点数低于 1 的订单不得创建；Stars 必须按 2 的整数倍创建和入账。
       </p>
     </section>
   );
@@ -2436,6 +2436,7 @@ export function ResourcePage({
       return [
         { key: "amountCents", label: "金额/分" },
         { key: "starsAmount", label: "Stars" },
+        { key: "starsPerPoint", label: "Stars/点" },
         { key: "points", label: "订单点数" },
         { key: "creditedPoints", label: "入账点数" },
         { key: "rateVersion", label: "汇率版本" },
