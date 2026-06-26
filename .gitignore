@@ -47,5 +47,6 @@ coverage/
 .visual-smoke/
 
 # Runtime caches
+.tmp/
 __pycache__/
 *.pyc
