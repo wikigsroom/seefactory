@@ -23,6 +23,9 @@ assertIncludes(newApiProvider, '"/v1/video/generations"', "NewAPI video create/p
 assertIncludes(newApiProvider, "pending: true", "NewAPI async pending result");
 assertIncludes(newApiProvider, "pollNewApiGenerationJob", "NewAPI async polling function");
 assertIncludes(newApiProvider, "video_url", "video result url extraction");
+assertIncludes(newApiProvider, "directResultUrlKeys", "direct media url priority list");
+assertIncludes(newApiProvider, "scoreResultUrl", "result url scoring must avoid proxy content urls");
+assertIncludes(newApiProvider, "\\/v1\\/videos\\/", "NewAPI proxy content url de-prioritization");
 assertIncludes(newApiProvider, "resultDownloadFailed", "NewAPI result download failure contract");
 assertIncludes(newApiProvider, "resultSourceUrl", "NewAPI result source URL persistence");
 assertIncludes(newApiProvider, "fetchGeneratedUrlForUpload", "NewAPI result download retry helper");

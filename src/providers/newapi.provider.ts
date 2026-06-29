@@ -381,38 +381,79 @@ function valueAtPath(source: unknown, path?: string): unknown {
   }, source as any);
 }
 
-function findFirstUrl(value: unknown): string | undefined {
+const directResultUrlKeys = ["video_url", "image_url", "file_url", "download_url", "output_url", "url"];
+const fallbackResultUrlKeys = ["result_url", "cover_url", "coverUrl"];
+
+function normalizeExtractedUrl(value: string) {
+  const normalized = value.trim()
+    .replace(/&amp;/g, "&")
+    .replace(/&#38;/g, "&")
+    .replace(/&quot;/g, "\"");
+  return /^https?:\/\//.test(normalized) ? normalized : undefined;
+}
+
+function scoreResultUrl(url: string, keyHint?: string, depth = 0) {
+  const key = String(keyHint || "").toLowerCase();
+  const lowerUrl = url.toLowerCase();
+  let score = 0;
+
+  if (key === "video_url") score += 1000;
+  else if (key === "image_url") score += 950;
+  else if (key === "file_url" || key === "download_url" || key === "output_url") score += 900;
+  else if (key === "url") score += 800;
+  else if (key === "result_url") score += 350;
+  else if (key === "cover_url" || key === "coverurl") score += 120;
+  else score += 500;
+
+  if (/\.(mp4|mov|webm)(\?|#|$)/.test(lowerUrl) || lowerUrl.includes("mime_type=video_")) score += 220;
+  if (/\.(png|jpg|jpeg|webp|gif)(\?|#|$)/.test(lowerUrl)) score += 180;
+  if (/\/v1\/videos\/[^/]+\/content(\?|#|$)?/.test(lowerUrl)) score -= 650;
+  if (key === "result_url" && /\/content(\?|#|$)?/.test(lowerUrl)) score -= 250;
+  return score - depth * 5;
+}
+
+function collectUrlCandidates(
+  value: unknown,
+  candidates: Array<{ url: string; score: number; order: number }>,
+  keyHint?: string,
+  depth = 0
+) {
   if (!value) return undefined;
-  if (typeof value === "string" && /^https?:\/\//.test(value)) return value;
+  if (typeof value === "string") {
+    const url = normalizeExtractedUrl(value);
+    if (url) {
+      candidates.push({
+        url,
+        score: scoreResultUrl(url, keyHint, depth),
+        order: candidates.length
+      });
+    }
+    return undefined;
+  }
   if (Array.isArray(value)) {
     for (const item of value) {
-      const found = findFirstUrl(item);
-      if (found) return found;
+      collectUrlCandidates(item, candidates, keyHint, depth + 1);
     }
     return undefined;
   }
   if (typeof value === "object") {
     const object = value as Record<string, unknown>;
-    for (const key of [
-      "url",
-      "image_url",
-      "video_url",
-      "output_url",
-      "result_url",
-      "download_url",
-      "file_url",
-      "coverUrl",
-      "cover_url"
-    ]) {
-      const found = findFirstUrl(object[key]);
-      if (found) return found;
+    for (const key of [...directResultUrlKeys, ...fallbackResultUrlKeys]) {
+      collectUrlCandidates(object[key], candidates, key, depth + 1);
     }
-    for (const item of Object.values(object)) {
-      const found = findFirstUrl(item);
-      if (found) return found;
+    for (const [key, item] of Object.entries(object)) {
+      if (directResultUrlKeys.includes(key) || fallbackResultUrlKeys.includes(key)) continue;
+      collectUrlCandidates(item, candidates, key, depth + 1);
     }
   }
   return undefined;
+}
+
+function findFirstUrl(value: unknown): string | undefined {
+  const candidates: Array<{ url: string; score: number; order: number }> = [];
+  collectUrlCandidates(value, candidates);
+  candidates.sort((left, right) => right.score - left.score || left.order - right.order);
+  return candidates[0]?.url;
 }
 
 function findFirstBase64(value: unknown): string | undefined {
