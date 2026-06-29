@@ -327,10 +327,15 @@ const providerJobSchema = withBase(
     pollingUrl: { type: String },
     requestPayload: { type: Schema.Types.Mixed, default: {} },
     responsePayload: { type: Schema.Types.Mixed, default: {} },
+    upstreamStatus: { type: String },
+    resultUrl: { type: String },
+    resultDownloadAttempts: { type: Number, default: 0 },
+    nextResultDownloadAt: { type: Date },
     errorMessage: { type: String },
     lastPolledAt: { type: Date },
     finishedAt: { type: Date }
   }).index({ status: 1, updatedAt: 1 })
+    .index({ status: 1, nextResultDownloadAt: 1, lastPolledAt: 1 })
     .index({ localRefType: 1, localRefId: 1 })
 );
 

@@ -33,6 +33,27 @@ const ASSET_LIMITS: Record<string, { label: string; maxSize: number }> = {
   file: { label: "文件", maxSize: 100 * 1024 * 1024 }
 };
 
+const RESULT_DOWNLOAD_MAX_ATTEMPTS = 6;
+const RESULT_DOWNLOAD_RETRY_DELAYS_MS = [
+  30 * 1000,
+  60 * 1000,
+  2 * 60 * 1000,
+  5 * 60 * 1000,
+  10 * 60 * 1000,
+  15 * 60 * 1000
+];
+
+function resultDownloadRetryDelay(attempts: number) {
+  return RESULT_DOWNLOAD_RETRY_DELAYS_MS[
+    Math.min(Math.max(0, attempts - 1), RESULT_DOWNLOAD_RETRY_DELAYS_MS.length - 1)
+  ];
+}
+
+function resultDownloadFailureReason(error: unknown, attempts: number) {
+  const message = String(error || "生成结果下载失败").trim();
+  return `生成结果下载失败（已重试 ${attempts} 次）：${message}`;
+}
+
 function isTransactionUnsupported(error: unknown) {
   const value = error as { code?: number; codeName?: string; message?: string };
   return (
@@ -987,7 +1008,8 @@ async function failProcessingTask(task: any, input: {
           status: "failed",
           errorMessage: failedTask.failureReason,
           finishedAt: new Date()
-        }
+        },
+        $unset: { nextResultDownloadAt: 1 }
       }
     );
   }
@@ -1018,6 +1040,12 @@ async function createProviderJobRecord(task: any, result: any, status: "processi
     pollingUrl: result.pollingUrl,
     requestPayload: result.requestPayload || {},
     responsePayload: result.responsePayload || {},
+    upstreamStatus: result.upstreamStatus,
+    resultUrl: result.resultSourceUrl || result.resultUrls?.[0],
+    resultDownloadAttempts: result.resultDownloadFailed ? 1 : 0,
+    nextResultDownloadAt: result.resultDownloadFailed
+      ? new Date(Date.now() + resultDownloadRetryDelay(1))
+      : undefined,
     errorMessage: result.error,
     lastPolledAt: result.providerMode === "async" ? new Date() : undefined,
     finishedAt: status === "processing" ? undefined : new Date()
@@ -1089,9 +1117,11 @@ async function completeProcessingTask(task: any, result: any) {
           $set: {
             status: "succeeded",
             responsePayload: result.responsePayload || {},
+            upstreamStatus: result.upstreamStatus,
+            resultUrl: result.resultSourceUrl || result.resultUrls?.[0],
             finishedAt: new Date()
           },
-          $unset: { errorMessage: 1 }
+          $unset: { errorMessage: 1, nextResultDownloadAt: 1 }
         },
         writeOptions(session)
       );
@@ -1148,15 +1178,27 @@ async function completeProcessingTask(task: any, result: any) {
 }
 
 export async function pollPendingGenerationProviderJobs(limit = 10, minAgeMs = 5000) {
+  const now = new Date();
   const before = new Date(Date.now() - minAgeMs);
   const jobs = await ProviderJobModel.find({
     localRefType: "generation_task",
     status: { $in: ["queued", "processing"] },
     deletedAt: null,
-    $or: [
-      { lastPolledAt: { $exists: false } },
-      { lastPolledAt: null },
-      { lastPolledAt: { $lt: before } }
+    $and: [
+      {
+        $or: [
+          { lastPolledAt: { $exists: false } },
+          { lastPolledAt: null },
+          { lastPolledAt: { $lt: before } }
+        ]
+      },
+      {
+        $or: [
+          { nextResultDownloadAt: { $exists: false } },
+          { nextResultDownloadAt: null },
+          { nextResultDownloadAt: { $lte: now } }
+        ]
+      }
     ]
   })
     .sort({ updatedAt: 1 })
@@ -1200,7 +1242,35 @@ export async function pollPendingGenerationProviderJobs(limit = 10, minAgeMs = 5
 
     if (result.pending) {
       job.responsePayload = result.responsePayload || job.responsePayload || {};
+      job.upstreamStatus = result.upstreamStatus || job.upstreamStatus;
+      if (result.resultSourceUrl) {
+        job.resultUrl = result.resultSourceUrl;
+      }
       job.errorMessage = result.error;
+      if (result.resultDownloadFailed) {
+        const attempts = Number(job.resultDownloadAttempts || 0) + 1;
+        job.resultDownloadAttempts = attempts;
+        if (attempts >= RESULT_DOWNLOAD_MAX_ATTEMPTS) {
+          const failureReason = resultDownloadFailureReason(result.error, attempts);
+          job.status = "failed";
+          job.errorMessage = failureReason;
+          job.finishedAt = new Date();
+          job.nextResultDownloadAt = undefined;
+          await job.save();
+          results.push(await failProcessingTask(task, {
+            failureReason,
+            rollbackReason: "generation_result_download_failed",
+            providerAttempts: task.providerAttempts || result.attempt,
+            providerKey: result.providerKey || job.providerKey,
+            newApiModel: result.model || job.upstreamModelName,
+            providerRequestId: result.requestId || result.upstreamJobId || job.upstreamJobId
+          }));
+          continue;
+        }
+        job.nextResultDownloadAt = new Date(Date.now() + resultDownloadRetryDelay(attempts));
+      } else {
+        job.nextResultDownloadAt = undefined;
+      }
       await job.save();
       results.push(job);
       continue;
@@ -1213,8 +1283,13 @@ export async function pollPendingGenerationProviderJobs(limit = 10, minAgeMs = 5
 
     job.status = "failed";
     job.responsePayload = result.responsePayload || job.responsePayload || {};
+    job.upstreamStatus = result.upstreamStatus || job.upstreamStatus;
+    if (result.resultSourceUrl) {
+      job.resultUrl = result.resultSourceUrl;
+    }
     job.errorMessage = result.error || "ProviderJob failed";
     job.finishedAt = new Date();
+    job.nextResultDownloadAt = undefined;
     await job.save();
     results.push(await failProcessingTask(task, {
       failureReason: result.error || "ProviderJob failed",

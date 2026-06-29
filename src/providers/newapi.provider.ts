@@ -36,6 +36,9 @@ export type NewApiAttemptResult = {
   requestPayload?: unknown;
   responsePayload?: unknown;
   upstreamStatus?: string;
+  resultSourceUrl?: string;
+  resultDownloadFailed?: boolean;
+  retryable?: boolean;
   resultUrls?: string[];
   resultFiles?: Array<{
     url: string;
@@ -78,6 +81,11 @@ type ProviderConfig = {
 type GeneratedPayload = {
   bytes: Buffer;
   contentType: string;
+};
+
+type ResultDownloadOptions = {
+  authorizationHeader?: string;
+  baseUrl?: string;
 };
 
 const MAX_NEWAPI_ATTEMPTS = 5;
@@ -470,8 +478,44 @@ function extFromContentType(contentType: string) {
   if (contentType.includes("webp")) return "webp";
   if (contentType.includes("gif")) return "gif";
   if (contentType.includes("mp4")) return "mp4";
+  if (contentType.includes("quicktime")) return "mov";
   if (contentType.includes("webm")) return "webm";
   return "jpg";
+}
+
+function inferContentTypeFromUrl(url: string) {
+  const pathname = (() => {
+    try {
+      return new URL(url).pathname.toLowerCase();
+    } catch {
+      return url.toLowerCase();
+    }
+  })();
+  if (pathname.endsWith(".png")) return "image/png";
+  if (pathname.endsWith(".webp")) return "image/webp";
+  if (pathname.endsWith(".gif")) return "image/gif";
+  if (pathname.endsWith(".mp4")) return "video/mp4";
+  if (pathname.endsWith(".mov")) return "video/quicktime";
+  if (pathname.endsWith(".webm")) return "video/webm";
+  if (pathname.endsWith(".jpg") || pathname.endsWith(".jpeg")) return "image/jpeg";
+  return "application/octet-stream";
+}
+
+function normalizeResultContentType(contentType: string | null, url: string) {
+  const normalized = String(contentType || "").split(";")[0].trim().toLowerCase();
+  if (!normalized || normalized === "application/octet-stream" || normalized === "binary/octet-stream") {
+    return inferContentTypeFromUrl(url);
+  }
+  return normalized;
+}
+
+function sameOrigin(url: string, baseUrl?: string) {
+  if (!baseUrl) return false;
+  try {
+    return new URL(url).origin === new URL(baseUrl).origin;
+  } catch {
+    return false;
+  }
 }
 
 function assetTypeFromContentType(contentType: string): "image" | "video" | "audio" | "file" {
@@ -491,6 +535,32 @@ async function fetchGeneratedUrl(url: string): Promise<GeneratedPayload> {
   return { bytes, contentType };
 }
 
+async function fetchGeneratedUrlForUpload(url: string, options: ResultDownloadOptions = {}): Promise<GeneratedPayload> {
+  const attempts: Array<Record<string, string> | undefined> = [undefined];
+  if (options.authorizationHeader && sameOrigin(url, options.baseUrl)) {
+    attempts.push({ authorization: options.authorizationHeader });
+  }
+
+  let lastStatus = 0;
+  let lastStatusText = "";
+  for (const headers of attempts) {
+    const response = await fetch(url, headers ? { headers } : undefined);
+    lastStatus = response.status;
+    lastStatusText = response.statusText;
+    if (!response.ok) continue;
+    const contentType = normalizeResultContentType(response.headers.get("content-type"), url);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    return { bytes, contentType };
+  }
+
+  throw new ApiError(
+    502,
+    "NEWAPI_RESULT_DOWNLOAD_FAILED",
+    `生成结果下载失败：HTTP ${lastStatus || "unknown"} ${lastStatusText}`.trim(),
+    { retryable: true, action: "retry" }
+  );
+}
+
 function decodeGeneratedBase64(base64: string): GeneratedPayload {
   const normalized = base64.includes(",") ? base64.split(",").pop() || "" : base64;
   const dataUrlType = base64.match(/^data:([^;]+);base64,/)?.[1];
@@ -504,9 +574,12 @@ async function buildUploadedResult(input: {
   taskId: string;
   resultUrl?: string;
   base64?: string;
+  downloadOptions?: ResultDownloadOptions;
 }) {
   if (!input.resultUrl && !input.base64) return undefined;
-  const generated = input.resultUrl ? await fetchGeneratedUrl(input.resultUrl) : decodeGeneratedBase64(input.base64!);
+  const generated = input.resultUrl
+    ? await fetchGeneratedUrlForUpload(input.resultUrl, input.downloadOptions)
+    : decodeGeneratedBase64(input.base64!);
   const ossKey = createGenerationObjectKey(input.taskId, 0, extFromContentType(generated.contentType));
   const uploaded = await putObjectToOss(ossKey, generated.bytes, generated.contentType);
   return {
@@ -519,6 +592,36 @@ async function buildUploadedResult(input: {
       type: assetTypeFromContentType(generated.contentType)
     }],
     coverUrl: uploaded.publicUrl
+  };
+}
+
+function resultDownloadFailureResult(input: {
+  providerKey: string;
+  requestId?: string;
+  model: string;
+  upstreamJobId?: string;
+  upstreamStatus?: string;
+  responsePayload: unknown;
+  resultUrl?: string;
+  error: unknown;
+}): NewApiAttemptResult {
+  const message = input.error instanceof Error ? input.error.message : "生成结果下载失败";
+  const retryable = input.error instanceof ApiError ? input.error.retryable !== false : true;
+  return {
+    ok: false,
+    pending: retryable,
+    providerMode: "async",
+    providerKey: input.providerKey,
+    requestId: input.requestId || input.upstreamJobId,
+    model: input.model,
+    attempt: 1,
+    upstreamJobId: input.upstreamJobId,
+    upstreamStatus: input.upstreamStatus,
+    responsePayload: input.responsePayload,
+    resultSourceUrl: input.resultUrl,
+    resultDownloadFailed: true,
+    retryable,
+    error: message
   };
 }
 
@@ -581,10 +684,41 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
     const configuredUrl = valueAtPath(json, config.responseUrlPath || config.resultUrlPath);
     const resultUrl = findFirstUrl(configuredUrl) || findFirstUrl(json);
     const base64 = findFirstBase64(configuredUrl) || findFirstBase64(json);
+    const downloadOptions = { authorizationHeader: `Bearer ${apiKey}`, baseUrl };
     if (generationMode === "async_polling") {
       const upstreamJobId = extractTaskId(json, config);
       const upstreamStatus = extractStatus(json, config);
-      const uploaded = await buildUploadedResult({ taskId: input.taskId, resultUrl, base64 });
+      let uploaded;
+      try {
+        uploaded = await buildUploadedResult({ taskId: input.taskId, resultUrl, base64, downloadOptions });
+      } catch (error) {
+        if (upstreamJobId) {
+          return resultDownloadFailureResult({
+            providerKey: provider.key,
+            requestId: requestId || upstreamJobId,
+            model,
+            upstreamJobId,
+            upstreamStatus,
+            responsePayload: json,
+            resultUrl,
+            error
+          });
+        }
+        return {
+          ok: false,
+          providerMode: "async",
+          providerKey: provider.key,
+          requestId,
+          model,
+          attempt,
+          upstreamStatus,
+          responsePayload: json,
+          resultSourceUrl: resultUrl,
+          resultDownloadFailed: true,
+          retryable: error instanceof ApiError ? error.retryable !== false : true,
+          error: error instanceof Error ? error.message : "生成结果下载失败"
+        };
+      }
       if (uploaded) {
         return {
           ok: true,
@@ -659,7 +793,23 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
         error: "NewAPI 响应中未找到生成结果"
       };
     }
-    const uploaded = await buildUploadedResult({ taskId: input.taskId, resultUrl, base64 });
+    let uploaded;
+    try {
+      uploaded = await buildUploadedResult({ taskId: input.taskId, resultUrl, base64, downloadOptions });
+    } catch (error) {
+      return {
+        ok: false,
+        providerKey: provider.key,
+        requestId,
+        model,
+        attempt,
+        responsePayload: json,
+        resultSourceUrl: resultUrl,
+        resultDownloadFailed: true,
+        retryable: error instanceof ApiError ? error.retryable !== false : true,
+        error: error instanceof Error ? error.message : "生成结果下载失败"
+      };
+    }
     return {
       ok: true,
       providerMode: "sync",
@@ -851,6 +1001,7 @@ export async function pollNewApiGenerationJob(provider: any, job: any): Promise<
     const configuredUrl = valueAtPath(json, config.responseUrlPath || config.resultUrlPath);
     const resultUrl = findFirstUrl(configuredUrl) || findFirstUrl(json);
     const base64 = findFirstBase64(configuredUrl) || findFirstBase64(json);
+    const downloadOptions = { authorizationHeader: `Bearer ${apiKey}`, baseUrl };
     if (failedStatuses(config).includes(upstreamStatus)) {
       return {
         ok: false,
@@ -867,7 +1018,21 @@ export async function pollNewApiGenerationJob(provider: any, job: any): Promise<
     }
 
     if (resultUrl || base64) {
-      const uploaded = await buildUploadedResult({ taskId, resultUrl, base64 });
+      let uploaded;
+      try {
+        uploaded = await buildUploadedResult({ taskId, resultUrl, base64, downloadOptions });
+      } catch (error) {
+        return resultDownloadFailureResult({
+          providerKey: provider.key,
+          requestId,
+          model,
+          upstreamJobId,
+          upstreamStatus,
+          responsePayload: json,
+          resultUrl,
+          error
+        });
+      }
       if (uploaded) {
         return {
           ok: true,

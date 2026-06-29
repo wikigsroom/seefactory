@@ -23,6 +23,9 @@ assertIncludes(newApiProvider, '"/v1/video/generations"', "NewAPI video create/p
 assertIncludes(newApiProvider, "pending: true", "NewAPI async pending result");
 assertIncludes(newApiProvider, "pollNewApiGenerationJob", "NewAPI async polling function");
 assertIncludes(newApiProvider, "video_url", "video result url extraction");
+assertIncludes(newApiProvider, "resultDownloadFailed", "NewAPI result download failure contract");
+assertIncludes(newApiProvider, "resultSourceUrl", "NewAPI result source URL persistence");
+assertIncludes(newApiProvider, "fetchGeneratedUrlForUpload", "NewAPI result download retry helper");
 
 assertIncludes(providerService, "generationRuntimeDefaults", "platform model runtime defaults");
 assertIncludes(providerService, 'generationMode: "async_polling"', "video model async runtime default");
@@ -33,6 +36,8 @@ assertIncludes(generationService, "attachPendingProviderJob", "pending provider 
 assertIncludes(generationService, "completeProcessingTask", "shared completion lifecycle");
 assertIncludes(generationService, "pollPendingGenerationProviderJobs", "provider job poller");
 assertIncludes(generationService, "{ providerJobId: { $exists: false } }", "async tasks excluded from stale requeue");
+assertIncludes(generationService, "RESULT_DOWNLOAD_MAX_ATTEMPTS", "result download retry ceiling");
+assertIncludes(generationService, "nextResultDownloadAt", "result download retry scheduling");
 
 assertIncludes(generationWorker, "pollPendingGenerationProviderJobs", "generation worker provider job polling");
 assertIncludes(catalog, 'generationMode: "async_polling"', "catalog video model runtime schema");
