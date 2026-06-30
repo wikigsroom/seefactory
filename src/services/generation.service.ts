@@ -303,6 +303,28 @@ function inferAcceptedAssetTypes(tool: any, fields: string[]) {
   return ["image"];
 }
 
+function allowsOptionalReferenceAssets(tool: any, mode: any) {
+  const options = toolOptions(tool);
+  if (options.allowReferenceUpload === false) return false;
+  const outputTypes = asStringList(tool.outputTypes || tool.outputType).map((item) => item.toLowerCase());
+  const text = [
+    tool.toolKey,
+    tool.category,
+    tool.name,
+    mode?.modeKey,
+    mode?.outputType,
+    ...outputTypes
+  ].map((item) => String(item || "").toLowerCase()).join(" ");
+  return (
+    text.includes("image") ||
+    text.includes("video") ||
+    text.includes("图像") ||
+    text.includes("图片") ||
+    text.includes("生图") ||
+    text.includes("视频")
+  );
+}
+
 function labelForField(field: "style" | "ratio" | "resolution" | "duration" | "model") {
   if (field === "ratio") return "画面比例";
   if (field === "resolution") return "分辨率";
@@ -616,6 +638,7 @@ async function validateGenerationInput(options: {
   const requiresUpload = fields.includes("upload") || fields.includes("multiUpload");
   const rawAssetIds = options.inputAssetIds || [];
   const uniqueAssetIds = [...new Map(rawAssetIds.map((id) => [id.toString(), id])).values()];
+  const optionalReferenceUpload = !requiresUpload && uniqueAssetIds.length > 0 && allowsOptionalReferenceAssets(activeTool, selectedMode);
   if (uniqueAssetIds.length !== rawAssetIds.length) {
     fieldErrors.inputAssetIds = "素材不能重复选择";
   }
@@ -625,19 +648,21 @@ async function validateGenerationInput(options: {
     : fields.includes("upload")
       ? numberOption(activeTool, ["uploadMin", "minUploadCount", "minAssetCount"], 1)
       : 0;
-  const maxAssets = fields.includes("multiUpload")
+  const maxAssets = optionalReferenceUpload
+    ? numberOption(activeTool, ["referenceUploadMax", "maxReferenceUploadCount"], 1)
+    : fields.includes("multiUpload")
     ? numberOption(activeTool, ["uploadMax", "maxUploadCount", "maxAssetCount"], 6)
     : fields.includes("upload")
       ? numberOption(activeTool, ["uploadMax", "maxUploadCount", "maxAssetCount"], 1)
       : 0;
 
-  if (!requiresUpload && uniqueAssetIds.length) {
+  if (!requiresUpload && uniqueAssetIds.length && !optionalReferenceUpload) {
     fieldErrors.inputAssetIds = "当前工具不需要上传素材";
   }
   if (requiresUpload && uniqueAssetIds.length < minAssets) {
     fieldErrors.inputAssetIds = `请至少上传 ${minAssets} 个有效素材`;
   }
-  if (requiresUpload && uniqueAssetIds.length > maxAssets) {
+  if ((requiresUpload || optionalReferenceUpload) && uniqueAssetIds.length > maxAssets) {
     fieldErrors.inputAssetIds = `最多上传 ${maxAssets} 个素材`;
   }
 
@@ -653,11 +678,13 @@ async function validateGenerationInput(options: {
     }
   }
 
-  if (requiresUpload && assets.length) {
+  if ((requiresUpload || optionalReferenceUpload) && assets.length) {
     const acceptedTypes = stringListOption(
       activeTool,
-      ["acceptAssetTypes", "assetTypes", "uploadTypes"],
-      inferAcceptedAssetTypes(activeTool, fields)
+      optionalReferenceUpload
+        ? ["referenceAcceptAssetTypes", "referenceAssetTypes"]
+        : ["acceptAssetTypes", "assetTypes", "uploadTypes"],
+      optionalReferenceUpload ? ["image"] : inferAcceptedAssetTypes(activeTool, fields)
     );
     const invalidAsset = assets.find((asset) => !acceptedTypes.includes(asset.type));
     if (invalidAsset) {
