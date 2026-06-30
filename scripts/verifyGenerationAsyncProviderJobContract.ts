@@ -26,6 +26,11 @@ assertIncludes(newApiProvider, "video_url", "video result url extraction");
 assertIncludes(newApiProvider, "directResultUrlKeys", "direct media url priority list");
 assertIncludes(newApiProvider, "scoreResultUrl", "result url scoring must avoid proxy content urls");
 assertIncludes(newApiProvider, "\\/v1\\/videos\\/", "NewAPI proxy content url de-prioritization");
+assertIncludes(newApiProvider, "isLikelyNonResultUrlKey", "NewAPI result URL extraction must ignore chat and polling URLs");
+assertIncludes(newApiProvider, "expectedAssetTypeFromConfig", "NewAPI result downloads must validate expected media type");
+assertIncludes(newApiProvider, "NEWAPI_RESULT_CONTENT_TYPE_MISMATCH", "NewAPI result downloads must reject HTML or wrong media types");
+assertIncludes(newApiProvider, "extractPollingEndpoint", "NewAPI async jobs must honor provider returned poll_url");
+assertIncludes(newApiProvider, "pendingStatuses(config).includes(upstreamStatus)", "NewAPI async jobs must keep pending tasks polling before result download");
 assertIncludes(newApiProvider, "resultDownloadFailed", "NewAPI result download failure contract");
 assertIncludes(newApiProvider, "resultSourceUrl", "NewAPI result source URL persistence");
 assertIncludes(newApiProvider, "fetchGeneratedUrlForUpload", "NewAPI result download retry helper");
@@ -41,6 +46,7 @@ assertIncludes(generationService, "pollPendingGenerationProviderJobs", "provider
 assertIncludes(generationService, "{ providerJobId: { $exists: false } }", "async tasks excluded from stale requeue");
 assertIncludes(generationService, "RESULT_DOWNLOAD_MAX_ATTEMPTS", "result download retry ceiling");
 assertIncludes(generationService, "nextResultDownloadAt", "result download retry scheduling");
+assertIncludes(generationService, "job.pollingUrl = result.pollingUrl", "provider returned polling URL must be persisted across poll ticks");
 
 assertIncludes(generationWorker, "pollPendingGenerationProviderJobs", "generation worker provider job polling");
 assertIncludes(catalog, 'generationMode: "async_polling"', "catalog video model runtime schema");

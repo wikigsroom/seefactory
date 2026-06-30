@@ -1273,6 +1273,9 @@ export async function pollPendingGenerationProviderJobs(limit = 10, minAgeMs = 5
       if (result.resultSourceUrl) {
         job.resultUrl = result.resultSourceUrl;
       }
+      if (result.pollingUrl) {
+        job.pollingUrl = result.pollingUrl;
+      }
       job.errorMessage = result.error;
       if (result.resultDownloadFailed) {
         const attempts = Number(job.resultDownloadAttempts || 0) + 1;

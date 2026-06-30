@@ -66,6 +66,7 @@ type ProviderConfig = {
   resultUrlPath?: string;
   createEndpoint?: string;
   pollEndpoint?: string;
+  pollUrlPath?: string;
   generationMode?: "sync_result" | "async_polling";
   taskIdPath?: string;
   statusPath?: string;
@@ -383,6 +384,19 @@ function valueAtPath(source: unknown, path?: string): unknown {
 
 const directResultUrlKeys = ["video_url", "image_url", "file_url", "download_url", "output_url", "url"];
 const fallbackResultUrlKeys = ["result_url", "cover_url", "coverUrl"];
+const nonResultUrlKeyFragments = [
+  "conversation",
+  "chat",
+  "poll",
+  "callback",
+  "redirect",
+  "webhook",
+  "login",
+  "auth",
+  "homepage",
+  "dashboard",
+  "browser"
+];
 
 function normalizeExtractedUrl(value: string) {
   const normalized = value.trim()
@@ -390,6 +404,27 @@ function normalizeExtractedUrl(value: string) {
     .replace(/&#38;/g, "&")
     .replace(/&quot;/g, "\"");
   return /^https?:\/\//.test(normalized) ? normalized : undefined;
+}
+
+function isLikelyNonResultUrlKey(keyHint?: string) {
+  const key = String(keyHint || "").toLowerCase();
+  if (!key) return false;
+  if (key === "download_url" || key === "output_url" || key === "file_url" || key === "video_url" || key === "image_url") {
+    return false;
+  }
+  return nonResultUrlKeyFragments.some((fragment) => key.includes(fragment));
+}
+
+function isLikelyNonResultUrl(url: string) {
+  const lowerUrl = url.toLowerCase();
+  return (
+    /\/chat(\/|\?|#|$)/.test(lowerUrl) ||
+    /\/conversation(\/|\?|#|$)/.test(lowerUrl) ||
+    lowerUrl.includes("conversation_url") ||
+    lowerUrl.includes("poll_url") ||
+    lowerUrl.includes("callback_url") ||
+    lowerUrl.includes("redirect_uri")
+  );
 }
 
 function scoreResultUrl(url: string, keyHint?: string, depth = 0) {
@@ -420,8 +455,9 @@ function collectUrlCandidates(
 ) {
   if (!value) return undefined;
   if (typeof value === "string") {
+    if (isLikelyNonResultUrlKey(keyHint)) return undefined;
     const url = normalizeExtractedUrl(value);
-    if (url) {
+    if (url && !isLikelyNonResultUrl(url)) {
       candidates.push({
         url,
         score: scoreResultUrl(url, keyHint, depth),
@@ -454,6 +490,31 @@ function findFirstUrl(value: unknown): string | undefined {
   collectUrlCandidates(value, candidates);
   candidates.sort((left, right) => right.score - left.score || left.order - right.order);
   return candidates[0]?.url;
+}
+
+function normalizePollingEndpoint(value: unknown) {
+  const text = String(value || "").trim().replace(/&amp;/g, "&").replace(/&#38;/g, "&");
+  if (!text) return "";
+  if (/^https?:\/\//.test(text) || text.startsWith("/")) return text;
+  return "";
+}
+
+function pollingUrl(baseUrl: string, endpoint: string) {
+  return /^https?:\/\//.test(endpoint) ? endpoint : joinUrl(baseUrl, endpoint);
+}
+
+function extractPollingEndpoint(json: any, config: ProviderConfig) {
+  return normalizePollingEndpoint(firstString(
+    valueAtPath(json, config.pollUrlPath),
+    json?.poll_url,
+    json?.pollUrl,
+    json?.data?.poll_url,
+    json?.data?.pollUrl,
+    json?.data?.data?.poll_url,
+    json?.data?.data?.pollUrl,
+    json?.result?.poll_url,
+    json?.result?.pollUrl
+  ));
 }
 
 function findFirstBase64(value: unknown): string | undefined {
@@ -566,6 +627,29 @@ function assetTypeFromContentType(contentType: string): "image" | "video" | "aud
   return "file";
 }
 
+function expectedAssetTypeFromConfig(config: ProviderConfig): "image" | "video" | "audio" | "file" {
+  const modality = String(config.modality || "").toLowerCase();
+  const nodeType = String(config.nodeType || "").toLowerCase();
+  const capabilityKey = String(config.capabilityKey || "").toLowerCase();
+  const text = `${modality} ${nodeType} ${capabilityKey}`;
+  if (text.includes("video")) return "video";
+  if (text.includes("audio")) return "audio";
+  if (text.includes("image") || text.includes("vision")) return "image";
+  return "image";
+}
+
+function assertExpectedResultContentType(contentType: string, expectedType: "image" | "video" | "audio" | "file") {
+  if (expectedType === "file") return;
+  const actualType = assetTypeFromContentType(contentType);
+  if (actualType === expectedType) return;
+  throw new ApiError(
+    502,
+    "NEWAPI_RESULT_CONTENT_TYPE_MISMATCH",
+    `NewAPI result content type mismatch: expected ${expectedType}, got ${contentType || "unknown"}`,
+    { retryable: true, action: "retry" }
+  );
+}
+
 async function fetchGeneratedUrl(url: string): Promise<GeneratedPayload> {
   const response = await fetch(url);
   if (!response.ok) {
@@ -616,11 +700,13 @@ async function buildUploadedResult(input: {
   resultUrl?: string;
   base64?: string;
   downloadOptions?: ResultDownloadOptions;
+  expectedType?: "image" | "video" | "audio" | "file";
 }) {
   if (!input.resultUrl && !input.base64) return undefined;
   const generated = input.resultUrl
     ? await fetchGeneratedUrlForUpload(input.resultUrl, input.downloadOptions)
     : decodeGeneratedBase64(input.base64!);
+  assertExpectedResultContentType(generated.contentType, input.expectedType || "image");
   const ossKey = createGenerationObjectKey(input.taskId, 0, extFromContentType(generated.contentType));
   const uploaded = await putObjectToOss(ossKey, generated.bytes, generated.contentType);
   return {
@@ -726,12 +812,71 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
     const resultUrl = findFirstUrl(configuredUrl) || findFirstUrl(json);
     const base64 = findFirstBase64(configuredUrl) || findFirstBase64(json);
     const downloadOptions = { authorizationHeader: `Bearer ${apiKey}`, baseUrl };
+    const expectedType = expectedAssetTypeFromConfig(config);
     if (generationMode === "async_polling") {
       const upstreamJobId = extractTaskId(json, config);
       const upstreamStatus = extractStatus(json, config);
+      const providerPollingEndpoint = extractPollingEndpoint(json, config);
+      const fallbackPollingEndpoint = upstreamJobId
+        ? renderEndpointTemplate(resolvePollEndpoint(config), {
+          task_id: upstreamJobId,
+          taskId: upstreamJobId,
+          id: upstreamJobId
+        })
+        : "";
+      const resolvedPollingUrl = providerPollingEndpoint
+        ? pollingUrl(baseUrl, providerPollingEndpoint)
+        : fallbackPollingEndpoint
+          ? pollingUrl(baseUrl, fallbackPollingEndpoint)
+          : undefined;
+      if (failedStatuses(config).includes(upstreamStatus)) {
+        return {
+          ok: false,
+          providerMode: "async",
+          providerKey: provider.key,
+          requestId: requestId || upstreamJobId,
+          model,
+          attempt,
+          upstreamJobId,
+          upstreamStatus,
+          requestPayload: body,
+          responsePayload: json,
+          error: json?.error?.message || json?.message || `NewAPI async task failed: ${upstreamStatus}`
+        };
+      }
+      if (upstreamStatus && pendingStatuses(config).includes(upstreamStatus)) {
+        if (!upstreamJobId && !resolvedPollingUrl) {
+          return {
+            ok: false,
+            providerMode: "async",
+            providerKey: provider.key,
+            requestId,
+            model,
+            attempt,
+            requestPayload: body,
+            responsePayload: json,
+            upstreamStatus,
+            error: "NewAPI async response missing task_id"
+          };
+        }
+        return {
+          ok: false,
+          pending: true,
+          providerMode: "async",
+          providerKey: provider.key,
+          requestId: requestId || upstreamJobId,
+          model,
+          attempt,
+          upstreamJobId,
+          upstreamStatus,
+          pollingUrl: resolvedPollingUrl,
+          requestPayload: body,
+          responsePayload: json
+        };
+      }
       let uploaded;
       try {
-        uploaded = await buildUploadedResult({ taskId: input.taskId, resultUrl, base64, downloadOptions });
+        uploaded = await buildUploadedResult({ taskId: input.taskId, resultUrl, base64, downloadOptions, expectedType });
       } catch (error) {
         if (upstreamJobId) {
           return resultDownloadFailureResult({
@@ -775,6 +920,21 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
           ...uploaded
         };
       }
+      if (successStatuses(config).includes(upstreamStatus)) {
+        return {
+          ok: false,
+          providerMode: "async",
+          providerKey: provider.key,
+          requestId: requestId || upstreamJobId,
+          model,
+          attempt,
+          upstreamJobId,
+          upstreamStatus,
+          requestPayload: body,
+          responsePayload: json,
+          error: "NewAPI async task completed without result url"
+        };
+      }
       if (!upstreamJobId) {
         return {
           ok: false,
@@ -789,26 +949,6 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
           error: "NewAPI async response missing task_id"
         };
       }
-      if (failedStatuses(config).includes(upstreamStatus)) {
-        return {
-          ok: false,
-          providerMode: "async",
-          providerKey: provider.key,
-          requestId: requestId || upstreamJobId,
-          model,
-          attempt,
-          upstreamJobId,
-          upstreamStatus,
-          requestPayload: body,
-          responsePayload: json,
-          error: json?.error?.message || json?.message || `NewAPI async task failed: ${upstreamStatus}`
-        };
-      }
-      const pollingEndpoint = renderEndpointTemplate(resolvePollEndpoint(config), {
-        task_id: upstreamJobId,
-        taskId: upstreamJobId,
-        id: upstreamJobId
-      });
       return {
         ok: false,
         pending: true,
@@ -819,7 +959,7 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
         attempt,
         upstreamJobId,
         upstreamStatus,
-        pollingUrl: joinUrl(baseUrl, pollingEndpoint),
+        pollingUrl: resolvedPollingUrl,
         requestPayload: body,
         responsePayload: json
       };
@@ -836,7 +976,7 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
     }
     let uploaded;
     try {
-      uploaded = await buildUploadedResult({ taskId: input.taskId, resultUrl, base64, downloadOptions });
+      uploaded = await buildUploadedResult({ taskId: input.taskId, resultUrl, base64, downloadOptions, expectedType });
     } catch (error) {
       return {
         ok: false,
@@ -996,10 +1136,14 @@ export async function pollNewApiGenerationJob(provider: any, job: any): Promise<
     taskId: upstreamJobId,
     id: upstreamJobId
   });
+  const configuredPollingEndpoint = normalizePollingEndpoint(job.pollingUrl);
+  const activePollingUrl = configuredPollingEndpoint
+    ? pollingUrl(baseUrl, configuredPollingEndpoint)
+    : pollingUrl(baseUrl, pollEndpoint);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), Math.min(config.timeoutMs || 120000, 30000));
   try {
-    const response = await fetch(joinUrl(baseUrl, pollEndpoint), {
+    const response = await fetch(activePollingUrl, {
       method: "GET",
       headers: {
         authorization: `Bearer ${apiKey}`,
@@ -1043,6 +1187,11 @@ export async function pollNewApiGenerationJob(provider: any, job: any): Promise<
     const resultUrl = findFirstUrl(configuredUrl) || findFirstUrl(json);
     const base64 = findFirstBase64(configuredUrl) || findFirstBase64(json);
     const downloadOptions = { authorizationHeader: `Bearer ${apiKey}`, baseUrl };
+    const expectedType = expectedAssetTypeFromConfig(config);
+    const providerPollingEndpoint = extractPollingEndpoint(json, config);
+    const nextPollingUrl = providerPollingEndpoint
+      ? pollingUrl(baseUrl, providerPollingEndpoint)
+      : activePollingUrl;
     if (failedStatuses(config).includes(upstreamStatus)) {
       return {
         ok: false,
@@ -1058,10 +1207,26 @@ export async function pollNewApiGenerationJob(provider: any, job: any): Promise<
       };
     }
 
+    if (upstreamStatus && pendingStatuses(config).includes(upstreamStatus)) {
+      return {
+        ok: false,
+        pending: true,
+        providerMode: "async",
+        providerKey: provider.key,
+        requestId,
+        model,
+        attempt: 1,
+        upstreamJobId,
+        upstreamStatus,
+        pollingUrl: nextPollingUrl,
+        responsePayload: json
+      };
+    }
+
     if (resultUrl || base64) {
       let uploaded;
       try {
-        uploaded = await buildUploadedResult({ taskId, resultUrl, base64, downloadOptions });
+        uploaded = await buildUploadedResult({ taskId, resultUrl, base64, downloadOptions, expectedType });
       } catch (error) {
         return resultDownloadFailureResult({
           providerKey: provider.key,
@@ -1114,6 +1279,7 @@ export async function pollNewApiGenerationJob(provider: any, job: any): Promise<
       attempt: 1,
       upstreamJobId,
       upstreamStatus,
+      pollingUrl: nextPollingUrl,
       responsePayload: json
     };
   } catch (error) {
