@@ -30,6 +30,9 @@ assertIncludes(newApiProvider, "isLikelyNonResultUrlKey", "NewAPI result URL ext
 assertIncludes(newApiProvider, "expectedAssetTypeFromConfig", "NewAPI result downloads must validate expected media type");
 assertIncludes(newApiProvider, "NEWAPI_RESULT_CONTENT_TYPE_MISMATCH", "NewAPI result downloads must reject HTML or wrong media types");
 assertIncludes(newApiProvider, "extractPollingEndpoint", "NewAPI async jobs must honor provider returned poll_url");
+assertIncludes(newApiProvider, "resolvePollingUrlForJob", "NewAPI async jobs must normalize polling endpoint selection");
+assertIncludes(newApiProvider, "pollingEndpointMatchesJob(providerEndpoint", "NewAPI async jobs must reject mismatched provider poll_url when task endpoint exists");
+assertIncludes(newApiProvider, "fallbackEndpoint", "NewAPI async jobs must fall back to configured task polling endpoint");
 assertIncludes(newApiProvider, "pendingStatuses(config).includes(upstreamStatus)", "NewAPI async jobs must keep pending tasks polling before result download");
 assertIncludes(newApiProvider, "resultDownloadFailed", "NewAPI result download failure contract");
 assertIncludes(newApiProvider, "resultSourceUrl", "NewAPI result source URL persistence");

@@ -503,6 +503,41 @@ function pollingUrl(baseUrl: string, endpoint: string) {
   return /^https?:\/\//.test(endpoint) ? endpoint : joinUrl(baseUrl, endpoint);
 }
 
+function hasExplicitPollUrlPath(config: ProviderConfig) {
+  return Boolean(String(config.pollUrlPath || "").trim());
+}
+
+function pollingEndpointMatchesJob(endpoint: unknown, upstreamJobId: unknown) {
+  const id = String(upstreamJobId || "").trim();
+  if (!id) return false;
+  const text = String(endpoint || "");
+  if (text.includes(id)) return true;
+  try {
+    return decodeURIComponent(text).includes(id);
+  } catch {
+    return false;
+  }
+}
+
+function resolvePollingUrlForJob(input: {
+  baseUrl: string;
+  config: ProviderConfig;
+  providerEndpoint?: string;
+  fallbackEndpoint?: string;
+  upstreamJobId?: string;
+}) {
+  const providerEndpoint = normalizePollingEndpoint(input.providerEndpoint);
+  const fallbackEndpoint = normalizePollingEndpoint(input.fallbackEndpoint);
+  if (
+    providerEndpoint &&
+    (hasExplicitPollUrlPath(input.config) || pollingEndpointMatchesJob(providerEndpoint, input.upstreamJobId) || !fallbackEndpoint)
+  ) {
+    return pollingUrl(input.baseUrl, providerEndpoint);
+  }
+  if (fallbackEndpoint) return pollingUrl(input.baseUrl, fallbackEndpoint);
+  return providerEndpoint ? pollingUrl(input.baseUrl, providerEndpoint) : undefined;
+}
+
 function extractPollingEndpoint(json: any, config: ProviderConfig) {
   return normalizePollingEndpoint(firstString(
     valueAtPath(json, config.pollUrlPath),
@@ -824,11 +859,13 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
           id: upstreamJobId
         })
         : "";
-      const resolvedPollingUrl = providerPollingEndpoint
-        ? pollingUrl(baseUrl, providerPollingEndpoint)
-        : fallbackPollingEndpoint
-          ? pollingUrl(baseUrl, fallbackPollingEndpoint)
-          : undefined;
+      const resolvedPollingUrl = resolvePollingUrlForJob({
+        baseUrl,
+        config,
+        providerEndpoint: providerPollingEndpoint,
+        fallbackEndpoint: fallbackPollingEndpoint,
+        upstreamJobId
+      });
       if (failedStatuses(config).includes(upstreamStatus)) {
         return {
           ok: false,
@@ -1137,9 +1174,13 @@ export async function pollNewApiGenerationJob(provider: any, job: any): Promise<
     id: upstreamJobId
   });
   const configuredPollingEndpoint = normalizePollingEndpoint(job.pollingUrl);
-  const activePollingUrl = configuredPollingEndpoint
-    ? pollingUrl(baseUrl, configuredPollingEndpoint)
-    : pollingUrl(baseUrl, pollEndpoint);
+  const activePollingUrl = resolvePollingUrlForJob({
+    baseUrl,
+    config,
+    providerEndpoint: configuredPollingEndpoint,
+    fallbackEndpoint: pollEndpoint,
+    upstreamJobId
+  }) || pollingUrl(baseUrl, pollEndpoint);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), Math.min(config.timeoutMs || 120000, 30000));
   try {
@@ -1189,9 +1230,13 @@ export async function pollNewApiGenerationJob(provider: any, job: any): Promise<
     const downloadOptions = { authorizationHeader: `Bearer ${apiKey}`, baseUrl };
     const expectedType = expectedAssetTypeFromConfig(config);
     const providerPollingEndpoint = extractPollingEndpoint(json, config);
-    const nextPollingUrl = providerPollingEndpoint
-      ? pollingUrl(baseUrl, providerPollingEndpoint)
-      : activePollingUrl;
+    const nextPollingUrl = resolvePollingUrlForJob({
+      baseUrl,
+      config,
+      providerEndpoint: providerPollingEndpoint,
+      fallbackEndpoint: activePollingUrl,
+      upstreamJobId
+    }) || activePollingUrl;
     if (failedStatuses(config).includes(upstreamStatus)) {
       return {
         ok: false,
