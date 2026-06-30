@@ -21,10 +21,16 @@ type BulkActionResult = {
   items?: unknown[];
 };
 
+type AdminUploadPolicy = {
+  uploadUrl: string;
+  publicUrl: string;
+  fields: Record<string, string | number | boolean>;
+};
+
 type FieldConfig = {
   key: string;
   label: string;
-  type?: "text" | "number" | "boolean" | "textarea" | "json" | "array" | "select" | "multi-select";
+  type?: "text" | "number" | "boolean" | "textarea" | "json" | "array" | "select" | "multi-select" | "logo-upload";
   placeholder?: string;
   options?: FieldOption[];
   source?: FieldSourceKey;
@@ -395,6 +401,7 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "providerKey", label: "供应方标识" },
     { key: "name", label: "名称" },
     { key: "endpointBaseUrl", label: "接口地址" },
+    { key: "logoUrl", label: "渠道 Logo", type: "logo-upload", placeholder: "上传渠道 Logo，未填则用户端显示默认图标" },
     { key: "apiKey", label: "接口密钥", placeholder: "编辑时留空则不修改" },
     { key: "status", label: "状态", type: "select", options: enabledStatusOptions },
     { key: "weight", label: "权重", type: "number" },
@@ -406,6 +413,7 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "status", label: "状态", type: "select", options: providerModelStatusFieldOptions },
     { key: "modelKey", label: "模型标识", readOnly: true, helperText: "按供应方和上游模型自动生成，避免手填错误。" },
     { key: "name", label: "模型名称" },
+    { key: "logoUrl", label: "模型 Logo", type: "logo-upload", placeholder: "可选，留空继承渠道 Logo" },
     { key: "nodeType", label: "基础节点类型", type: "select", options: nodeTypeOptions },
     { key: "capabilityKey", label: "能力标识", type: "select", options: capabilityOptions },
     { key: "modality", label: "输出模态", type: "select", options: modalityOptions },
@@ -416,6 +424,7 @@ const resourceFields: Record<string, FieldConfig[]> = {
   models: [
     { key: "modelKey", label: "模型标识" },
     { key: "name", label: "模型名称" },
+    { key: "logoUrl", label: "模型 Logo", type: "logo-upload", placeholder: "可选，留空继承渠道 Logo；没有渠道 Logo 时用户端显示默认图标" },
     { key: "modality", label: "输出模态", type: "select", options: modalityOptions },
     { key: "provider", label: "供应方", type: "select", source: "providers" },
     { key: "upstreamModelName", label: "上游模型", type: "select", source: "provider-models" },
@@ -1023,6 +1032,7 @@ function keywordPlaceholder(resource: string) {
 function fieldPlaceholder(resource: string, field: FieldConfig) {
   const explicit = resourceFieldPlaceholders[resource]?.[field.key] || field.placeholder;
   if (explicit) return explicit;
+  if (field.type === "logo-upload") return "输入图片 URL，或上传 JPG / PNG / WebP 后自动填入";
   if (field.type === "json") return `填写${field.label} JSON，例如 {}`;
   if (field.type === "array") return `用英文逗号分隔多个${field.label}`;
   if (field.type === "multi-select") return `请选择一个或多个${field.label}`;
@@ -1415,6 +1425,7 @@ function providerModelFormValue(row: Row, field: FieldConfig) {
     status: firstText(row, ["mappedCapabilityStatus", "mapped_capability_status"]) || (row.status === "disabled" ? "offline" : "online"),
     modelKey: firstText(row, ["mappedModelKey", "mapped_model_key"]) || safeModelKey(`${providerKey}.${upstreamModelName}`),
     name: firstText(row, ["mappedName", "mapped_name"]) || upstreamModelName,
+    logoUrl: firstText(row, ["mappedLogoUrl", "mapped_logo_url", "logoUrl", "logo_url"]),
     nodeType,
     capabilityKey: schema.capabilityKey || defaults.capabilityKey,
     modality: firstText(row, ["mappedModality", "mapped_modality"]) || defaults.modality,
@@ -3221,6 +3232,7 @@ function ResourceFormModal({
     staleTime: 60_000
   });
   const [localFieldErrors, setLocalFieldErrors] = useState<Record<string, string>>({});
+  const [uploadingField, setUploadingField] = useState("");
   const [form, setForm] = useState<Record<string, string | boolean>>(() => {
     const initial: Record<string, string | boolean> = {};
     for (const field of fields) {
@@ -3270,6 +3282,49 @@ function ResourceFormModal({
       ? selected.filter((value) => value !== optionValue)
       : [...selected, optionValue];
     update(key, next.join(","));
+  };
+
+  const uploadLogoFile = async (key: string, file?: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setLocalFieldErrors((current) => ({ ...current, [key]: "请上传 JPG、PNG 或 WebP 图片" }));
+      return;
+    }
+    setUploadingField(key);
+    setLocalFieldErrors((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+    try {
+      const policy = await apiRequest<AdminUploadPolicy>("/assets/upload-token", {
+        method: "POST",
+        body: JSON.stringify({
+          purpose: "logo",
+          type: "image",
+          filename: file.name,
+          mimeType: file.type,
+          size: file.size
+        })
+      });
+      const body = new FormData();
+      Object.entries(policy.fields || {}).forEach(([fieldKey, value]) => {
+        body.append(fieldKey, String(value));
+      });
+      body.append("file", file);
+      const response = await fetch(policy.uploadUrl, {
+        method: "POST",
+        body
+      });
+      if (!response.ok) {
+        throw new Error("Logo 上传失败，请稍后再试");
+      }
+      update(key, policy.publicUrl);
+    } catch (error) {
+      setLocalFieldErrors((current) => ({ ...current, [key]: errorMessage(error, "Logo 上传失败，请稍后再试") }));
+    } finally {
+      setUploadingField("");
+    }
   };
 
   const fieldError = (key: string) => {
@@ -3795,6 +3850,43 @@ function ResourceFormModal({
                     ) : (
                       <p className="px-1 py-1 text-xs text-admin-muted">暂无可选项</p>
                     )}
+                  </div>
+                ) : field.type === "logo-upload" ? (
+                  <div className="rounded-md border border-admin-line bg-black/20 p-2">
+                    <Input
+                      type="text"
+                      value={String(form[field.key] || "")}
+                      placeholder={placeholder}
+                      readOnly={field.readOnly}
+                      className={field.readOnly ? "cursor-not-allowed opacity-75" : undefined}
+                      onChange={(event) => update(field.key, event.target.value)}
+                    />
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        disabled={field.readOnly || uploadingField === field.key}
+                        className="block max-w-full text-xs text-admin-muted file:mr-3 file:rounded-md file:border-0 file:bg-admin-cyan/15 file:px-3 file:py-1.5 file:text-admin-cyan hover:file:bg-admin-cyan/25 disabled:cursor-not-allowed disabled:opacity-60"
+                        onChange={(event) => {
+                          const file = event.target.files?.[0] || null;
+                          void uploadLogoFile(field.key, file);
+                          event.target.value = "";
+                        }}
+                      />
+                      {uploadingField === field.key ? (
+                        <span className="text-xs text-admin-cyan">上传中...</span>
+                      ) : null}
+                      {String(form[field.key] || "").trim() ? (
+                        <a
+                          className="text-xs text-admin-cyan hover:underline"
+                          href={String(form[field.key])}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          查看 Logo
+                        </a>
+                      ) : null}
+                    </div>
                   </div>
                 ) : field.type === "textarea" || field.type === "json" ? (
                   <textarea
