@@ -181,6 +181,7 @@ export async function createProvider(body: Record<string, unknown>) {
     name: body.name,
     type: body.type || "newapi",
     endpointBaseUrl: body.endpointBaseUrl,
+    logoUrl: body.logoUrl || "",
     apiKeyEncrypted: encryptProviderApiKey(apiKey),
     status: body.status || "testing",
     weight: body.weight ?? 1,
@@ -317,25 +318,29 @@ export async function mapProviderModelToCapability(providerModel: any, options: 
   };
   const priceCents = numericOption(options, "priceCents", "pricePoints", 0);
   const latencyMs = numericOption(options, "latencyMs", "latencyMs", 1000);
+  const modelUpdate: Record<string, unknown> = {
+    name: options.name || providerModel.upstreamModelName,
+    modality: options.modality || defaults.modality,
+    providerKey: providerModel.providerKey,
+    provider: providerModel.providerKey,
+    upstreamModelName: providerModel.upstreamModelName,
+    capabilityKey: options.capabilityKey || defaults.capabilityKey,
+    nodeType,
+    inputModalities: defaults.inputModalities,
+    outputModalities: defaults.outputModalities,
+    priceCents,
+    pricePoints: priceCents,
+    latencyMs,
+    status: options.status || "online",
+    schema
+  };
+  if (typeof options.logoUrl === "string") {
+    modelUpdate.logoUrl = options.logoUrl.trim();
+  }
   const doc = await ModelCapabilityModel.findOneAndUpdate(
     { modelKey },
     {
-      $set: {
-        name: options.name || providerModel.upstreamModelName,
-        modality: options.modality || defaults.modality,
-        providerKey: providerModel.providerKey,
-        provider: providerModel.providerKey,
-        upstreamModelName: providerModel.upstreamModelName,
-        capabilityKey: options.capabilityKey || defaults.capabilityKey,
-        nodeType,
-        inputModalities: defaults.inputModalities,
-        outputModalities: defaults.outputModalities,
-        priceCents,
-        pricePoints: priceCents,
-        latencyMs,
-        status: options.status || "online",
-        schema
-      }
+      $set: modelUpdate
     },
     { upsert: true, new: true }
   );

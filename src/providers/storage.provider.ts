@@ -11,6 +11,7 @@ export type UploadPolicyInput = {
   filename?: string;
   mimeType?: string;
   size?: number;
+  objectPrefix?: string;
 };
 
 export type PutObjectResult = {
@@ -223,6 +224,21 @@ function normalizeOssKey(ossKey?: string) {
   return normalized;
 }
 
+function normalizeObjectPrefix(input: UploadPolicyInput) {
+  const normalized = String(input.objectPrefix || `uploads/${input.userId}`).trim().replace(/^\/+|\/+$/g, "");
+  if (
+    !normalized ||
+    normalized.includes("\\") ||
+    normalized.split("/").some((segment) => !segment || segment === "." || segment === "..")
+  ) {
+    throw new ApiError(422, "UPLOAD_PREFIX_INVALID", "上传路径前缀不合法", {
+      fieldErrors: { objectPrefix: "请使用安全的 OSS 对象路径前缀" },
+      action: "fix_form"
+    });
+  }
+  return normalized;
+}
+
 function safeNormalizeOssKey(ossKey?: string | null) {
   if (!ossKey) return undefined;
   try {
@@ -290,7 +306,7 @@ export function createOssObjectKey(input: UploadPolicyInput) {
   const mm = String(now.getUTCMonth() + 1).padStart(2, "0");
   const assetId = nanoid(18);
   const ext = normalizeExt(input);
-  return `uploads/${input.userId}/${yyyy}/${mm}/${assetId}.${ext}`;
+  return `${normalizeObjectPrefix(input)}/${yyyy}/${mm}/${assetId}.${ext}`;
 }
 
 export function createGenerationObjectKey(taskId: string, index = 0, ext = "jpg") {
@@ -450,6 +466,7 @@ export function createUploadPolicy(input: UploadPolicyInput) {
   }
 
   const ossKey = createOssObjectKey(input);
+  const objectPrefix = normalizeObjectPrefix(input);
   const limit = uploadLimits[input.contentType];
   const contentTypePrefix = input.mimeType
     ? input.mimeType
@@ -461,7 +478,7 @@ export function createUploadPolicy(input: UploadPolicyInput) {
     expiration: expiresAt,
     conditions: [
       ["content-length-range", 1, limit.maxSize],
-      ["starts-with", "$key", `uploads/${input.userId}/`],
+      ["starts-with", "$key", `${objectPrefix}/`],
       ["starts-with", "$Content-Type", contentTypePrefix]
     ]
   };

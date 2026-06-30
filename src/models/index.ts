@@ -227,6 +227,7 @@ const providerSchema = withBase(
     name: { type: String, required: true },
     type: { type: String, enum: ["newapi", "local", "custom"], default: "newapi", index: true },
     endpointBaseUrl: { type: String, required: true },
+    logoUrl: { type: String, default: "" },
     apiKeyEncrypted: { type: String },
     status: {
       type: String,
@@ -268,6 +269,7 @@ const modelCapabilitySchema = withBase(
     providerKey: { type: String, required: true, index: true },
     provider: { type: String, index: true },
     upstreamModelName: { type: String },
+    logoUrl: { type: String, default: "" },
     capabilityKey: { type: String, default: "image.generate", index: true },
     nodeType: { type: String, default: "text_to_image", index: true },
     inputModalities: [{ type: String }],

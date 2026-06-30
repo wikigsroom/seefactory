@@ -72,7 +72,7 @@ import {
   testProvider,
   updateProvider
 } from "../services/provider.service.js";
-import { createExportObjectKey, getOssRuntimeStatus, putObjectToOss, resolveDownloadUrl } from "../providers/storage.provider.js";
+import { createExportObjectKey, createUploadPolicy, getOssRuntimeStatus, putObjectToOss, resolveDownloadUrl } from "../providers/storage.provider.js";
 import { runNewApiGenerationWithProvider, testNewApiProviderConfig } from "../providers/newapi.provider.js";
 import { findCryptoToken } from "../providers/crypto-bridge.provider.js";
 import { hashPassword } from "../utils/password.js";
@@ -437,6 +437,7 @@ function withProviderModelContractAliases(item: Record<string, unknown>) {
     mapped_price_cents: item.mapped_price_cents ?? item.mappedPriceCents,
     mapped_latency_ms: item.mapped_latency_ms ?? item.mappedLatencyMs,
     mapped_capability_status: item.mapped_capability_status ?? item.mappedCapabilityStatus,
+    mapped_logo_url: item.mapped_logo_url ?? item.mappedLogoUrl,
     mapped_schema_json: item.mapped_schema_json ?? item.mappedSchemaJson
   };
 }
@@ -781,6 +782,7 @@ async function attachProviderModelMappings(rows: Record<string, unknown>[]) {
       mappedPriceCents: model.priceCents ?? model.pricePoints ?? 0,
       mappedLatencyMs: model.latencyMs,
       mappedCapabilityStatus: model.status,
+      mappedLogoUrl: model.logoUrl || "",
       mappedSchemaJson: model.schema
     };
   });
@@ -1362,6 +1364,7 @@ const providerBodySchema = z.object({
   providerKey: z.string().trim().min(2).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/i),
   name: z.string().trim().min(1).max(120),
   endpointBaseUrl: z.string().trim().min(1).max(500),
+  logoUrl: z.string().trim().max(1024).optional(),
   apiKey: z.string().trim().max(500).optional(),
   status: providerStatusSchema.default("testing"),
   weight: z.coerce.number().int().min(1).max(1000).default(1),
@@ -1377,6 +1380,7 @@ const providerPatchBodySchema = providerBodySchema.omit({ providerKey: true }).p
 const providerModelMapBodySchema = z.object({
   modelKey: z.string().trim().min(2).max(120).optional(),
   name: z.string().trim().min(1).max(160).optional(),
+  logoUrl: z.string().trim().max(1024).optional(),
   nodeType: z.string().trim().max(80).optional(),
   capabilityKey: z.string().trim().max(120).optional(),
   modality: z.enum(["image", "video", "audio", "text", "utility"]).optional(),
@@ -1393,6 +1397,14 @@ const providerModelPatchBodySchema = providerModelMapBodySchema.extend({
 
 const providerModelsBatchMapBodySchema = providerModelMapBodySchema.extend({
   ids: z.array(z.string().trim().min(1)).min(1).max(200)
+});
+
+const adminUploadTokenBodySchema = z.object({
+  type: z.enum(["image", "video", "audio", "file"]).default("image"),
+  filename: z.string().max(255).optional(),
+  mimeType: z.string().max(120).optional(),
+  size: z.coerce.number().int().min(1).optional(),
+  purpose: z.enum(["logo", "asset"]).default("logo")
 });
 
 const agreementTypeSchema = z.enum(["user", "privacy", "creator", "agent"]);
@@ -3052,7 +3064,7 @@ adminRouter.patch("/provider-models/:id", requireAdmin, asyncHandler(async (req,
   const body = providerModelPatchBodySchema.parse(req.body || {});
   const providerModel = assertFound(await ProviderModelRawModel.findById(req.params.id), "上游模型不存在");
   const before = providerModel.toObject();
-  const shouldMap = Boolean(body.modelKey || body.name || body.nodeType || body.capabilityKey || body.modality || body.priceCents !== undefined || body.pricePoints !== undefined || body.schema);
+  const shouldMap = Boolean(body.modelKey || body.name || body.logoUrl !== undefined || body.nodeType || body.capabilityKey || body.modality || body.priceCents !== undefined || body.pricePoints !== undefined || body.schema);
   let result: any;
   if (shouldMap) {
     result = await mapProviderModelToCapability(providerModel, body);
@@ -3192,6 +3204,26 @@ adminRouter.get("/provider-models/:id", requireAdmin, asyncHandler(async (req, r
   ) as Record<string, unknown>;
   const [item] = await attachProviderModelMappings([raw]);
   ok(res, sanitizeAdminResource("provider-models", item));
+}));
+
+adminRouter.post("/assets/upload-token", requireAdmin, asyncHandler(async (req, res) => {
+  const body = adminUploadTokenBodySchema.parse(req.body || {});
+  if (body.purpose === "logo" && body.type !== "image") {
+    throw new ApiError(422, "ADMIN_LOGO_UPLOAD_TYPE_INVALID", "Logo 只能上传图片文件", {
+      fieldErrors: { type: "请选择 JPG、PNG 或 WebP 图片" },
+      action: "fix_form"
+    });
+  }
+  ok(res, createUploadPolicy({
+    userId: req.auth!.userId,
+    objectPrefix: body.purpose === "logo"
+      ? `admin/logos/${req.auth!.userId}`
+      : `admin/assets/${req.auth!.userId}`,
+    contentType: body.type,
+    filename: body.filename,
+    mimeType: body.mimeType,
+    size: body.size
+  }));
 }));
 
 adminRouter.get("/:resource", requireAdmin, asyncHandler(async (req, res) => {

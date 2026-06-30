@@ -23,6 +23,7 @@ import {
   PaymentOrderModel,
   PaymentProviderConfigModel,
   PromptCaseModel,
+  ProviderModel,
   TelegramStarsPaymentModel,
   ToolCategoryModel,
   ToolModel,
@@ -160,7 +161,157 @@ function toPublicToolCategoryPayload(category: any) {
   };
 }
 
-function toPublicToolPayload(tool: any) {
+type PublicModelLogoMeta = {
+  modelKey: string;
+  label: string;
+  logoUrl: string;
+  providerKey: string;
+  providerLogoUrl: string;
+};
+
+type PublicModelLogoContext = Map<string, PublicModelLogoMeta>;
+
+function publicModelKeysFromOptions(options: Record<string, unknown> | undefined) {
+  const keys = new Set<string>();
+  const modelList = Array.isArray(options?.models) ? options.models : [];
+  for (const item of modelList) {
+    const key = String(item || "").trim();
+    if (key) keys.add(key);
+  }
+  const defaultModelKey = String(options?.defaultModelKey || "").trim();
+  if (defaultModelKey) keys.add(defaultModelKey);
+  const modelLabels = options?.modelLabels && typeof options.modelLabels === "object" && !Array.isArray(options.modelLabels)
+    ? options.modelLabels as Record<string, unknown>
+    : {};
+  for (const key of Object.keys(modelLabels)) {
+    const normalized = String(key || "").trim();
+    if (normalized) keys.add(normalized);
+  }
+  const modelLogos = options?.modelLogos && typeof options.modelLogos === "object" && !Array.isArray(options.modelLogos)
+    ? options.modelLogos as Record<string, unknown>
+    : {};
+  for (const key of Object.keys(modelLogos)) {
+    const normalized = String(key || "").trim();
+    if (normalized) keys.add(normalized);
+  }
+  return Array.from(keys);
+}
+
+function publicToolModelKeys(tool: any) {
+  const keys = new Set<string>();
+  const baseOptions = tool?.options && typeof tool.options === "object" ? tool.options as Record<string, unknown> : {};
+  for (const key of publicModelKeysFromOptions(baseOptions)) keys.add(key);
+  const modes = Array.isArray(tool?.modes) ? tool.modes : [];
+  for (const mode of modes) {
+    const modeOptions = mode?.options && typeof mode.options === "object" ? mode.options as Record<string, unknown> : {};
+    for (const key of publicModelKeysFromOptions(modeOptions)) keys.add(key);
+    if (Array.isArray(mode?.allowedModels)) {
+      for (const item of mode.allowedModels) {
+        const key = String(item || "").trim();
+        if (key) keys.add(key);
+      }
+    }
+    const defaultModelKey = String(mode?.defaultModelKey || "").trim();
+    if (defaultModelKey) keys.add(defaultModelKey);
+  }
+  return Array.from(keys);
+}
+
+async function buildPublicModelLogoContext(tools: any[]) {
+  const modelKeys = Array.from(new Set(tools.flatMap(publicToolModelKeys))).filter(Boolean);
+  if (!modelKeys.length) return new Map<string, PublicModelLogoMeta>();
+  const models = await ModelCapabilityModel.find({ modelKey: { $in: modelKeys }, deletedAt: null })
+    .select("modelKey name logoUrl provider providerKey")
+    .lean();
+  const providerKeys = Array.from(new Set(models.map((model: any) => String(model.providerKey || model.provider || "").trim()).filter(Boolean)));
+  const providers = providerKeys.length
+    ? await ProviderModel.find({ providerKey: { $in: providerKeys }, deletedAt: null }).select("providerKey name logoUrl").lean()
+    : [];
+  const providerByKey = new Map(providers.map((provider: any) => [String(provider.providerKey), provider]));
+  return new Map(models.map((model: any) => {
+    const providerKey = String(model.providerKey || model.provider || "").trim();
+    const provider = providerByKey.get(providerKey) as any;
+    const logoUrl = String(model.logoUrl || provider?.logoUrl || "").trim();
+    return [String(model.modelKey), {
+      modelKey: String(model.modelKey),
+      label: String(model.name || model.modelKey),
+      logoUrl,
+      providerKey,
+      providerLogoUrl: String(provider?.logoUrl || "").trim()
+    }];
+  }));
+}
+
+function enrichPublicToolOptions(options: Record<string, unknown>, modelContext: PublicModelLogoContext) {
+  const keys = publicModelKeysFromOptions(options);
+  if (!keys.length) return options;
+  const modelLabels = {
+    ...(options.modelLabels && typeof options.modelLabels === "object" && !Array.isArray(options.modelLabels) ? options.modelLabels as Record<string, unknown> : {})
+  };
+  const modelLogos = {
+    ...(options.modelLogos && typeof options.modelLogos === "object" && !Array.isArray(options.modelLogos) ? options.modelLogos as Record<string, unknown> : {})
+  };
+  const modelMeta = {
+    ...(options.modelMeta && typeof options.modelMeta === "object" && !Array.isArray(options.modelMeta) ? options.modelMeta as Record<string, unknown> : {})
+  };
+  for (const key of keys) {
+    const meta = modelContext.get(key);
+    if (!meta) continue;
+    if (!modelLabels[key]) modelLabels[key] = meta.label;
+    if (!modelLogos[key] && meta.logoUrl) modelLogos[key] = meta.logoUrl;
+    modelMeta[key] = {
+      ...(modelMeta[key] && typeof modelMeta[key] === "object" && !Array.isArray(modelMeta[key]) ? modelMeta[key] as Record<string, unknown> : {}),
+      modelKey: meta.modelKey,
+      label: String((modelMeta[key] as any)?.label || meta.label),
+      logoUrl: String((modelMeta[key] as any)?.logoUrl || meta.logoUrl || ""),
+      providerKey: meta.providerKey,
+      providerLogoUrl: meta.providerLogoUrl
+    };
+  }
+  return {
+    ...options,
+    modelLabels,
+    modelLogos,
+    modelMeta
+  };
+}
+
+function enrichPublicToolModelDisplay(tool: any, modelContext: PublicModelLogoContext) {
+  if (!modelContext.size) return tool;
+  const baseOptions = tool?.options && typeof tool.options === "object" ? tool.options as Record<string, unknown> : {};
+  const modes = Array.isArray(tool?.modes)
+    ? tool.modes.map((mode: any) => {
+      const modeOptions = mode?.options && typeof mode.options === "object" ? mode.options as Record<string, unknown> : {};
+      return {
+        ...mode,
+        options: enrichPublicToolOptions({
+          ...baseOptions,
+          ...(Array.isArray(mode?.allowedModels) ? { models: mode.allowedModels } : {}),
+          ...(mode?.defaultModelKey ? { defaultModelKey: mode.defaultModelKey } : {}),
+          ...modeOptions
+        }, modelContext)
+      };
+    })
+    : [];
+  return {
+    ...tool,
+    options: enrichPublicToolOptions(baseOptions, modelContext),
+    modes
+  };
+}
+
+function defaultPublicToolModelMeta(tool: any, options: Record<string, unknown>, modelContext: PublicModelLogoContext) {
+  const candidate = String(options.defaultModelKey || "").trim()
+    || (Array.isArray(options.models) ? String(options.models[0] || "").trim() : "")
+    || publicToolModelKeys(tool)[0]
+    || "";
+  return candidate ? modelContext.get(candidate) : undefined;
+}
+
+function toPublicToolPayload(tool: any, modelContext: PublicModelLogoContext = new Map()) {
+  const displayTool = enrichPublicToolModelDisplay(tool, modelContext);
+  const options = publicGenerationToolOptions(displayTool);
+  const defaultModelMeta = defaultPublicToolModelMeta(displayTool, options as Record<string, unknown>, modelContext);
   return {
     id: String(tool._id || tool.id),
     toolKey: tool.toolKey,
@@ -170,14 +321,17 @@ function toPublicToolPayload(tool: any) {
     icon: tool.icon || "sparkles",
     cost: tool.cost ?? 0,
     fields: tool.fields || [],
-    modes: Array.isArray(tool.modes) ? tool.modes : [],
+    logoUrl: defaultModelMeta?.logoUrl || "",
+    defaultModelKey: defaultModelMeta?.modelKey || "",
+    defaultModelLogoUrl: defaultModelMeta?.logoUrl || "",
+    modes: Array.isArray(displayTool.modes) ? displayTool.modes : [],
     assetSlots: Array.isArray(tool.assetSlots) ? tool.assetSlots : [],
     outputTypes: Array.isArray(tool.outputTypes) ? tool.outputTypes : [],
     homeTabs: Array.isArray(tool.homeTabs) ? tool.homeTabs : [],
     homeRecommended: Boolean(tool.homeRecommended),
     homeSort: tool.homeSort ?? tool.sort ?? 0,
     searchKeywords: Array.isArray(tool.searchKeywords) ? tool.searchKeywords : [],
-    options: publicGenerationToolOptions(tool),
+    options,
     featured: Boolean(tool.featured),
     enabled: tool.enabled !== false,
     sort: tool.sort ?? 0,
@@ -975,13 +1129,21 @@ function toWorkflowPurchasePayload(
   };
 }
 
-function toPublicModelCapabilityPayload(model: any) {
+function toPublicModelCapabilityPayload(model: any, providerMap: Map<string, any> = new Map()) {
   const schema = model.schema && typeof model.schema === "object" ? model.schema : {};
+  const providerKey = String(model.providerKey || model.provider || "").trim();
+  const provider = providerMap.get(providerKey);
+  const providerLogoUrl = String(provider?.logoUrl || "").trim();
+  const logoUrl = String(model.logoUrl || providerLogoUrl || "").trim();
   return {
     id: String(model._id || model.id),
     modelKey: model.modelKey,
     name: model.name,
     modality: model.modality,
+    logoUrl,
+    providerLogoUrl,
+    providerKey,
+    provider: model.provider || providerKey,
     nodeType: model.nodeType,
     capabilityKey: model.capabilityKey,
     inputModalities: model.inputModalities || [],
@@ -1875,7 +2037,8 @@ userRouter.get("/tools", asyncHandler(async (req, res) => {
   if (req.query.category) query.category = req.query.category;
   if (req.query.featured) query.featured = req.query.featured === "true";
   const list = await ToolModel.find(query).sort({ sort: -1 }).lean();
-  ok(res, list.map(toPublicToolPayload));
+  const modelContext = await buildPublicModelLogoContext(list);
+  ok(res, list.map((tool) => toPublicToolPayload(tool, modelContext)));
 }));
 
 userRouter.get("/tools/:toolKey", asyncHandler(async (req, res) => {
@@ -1883,7 +2046,8 @@ userRouter.get("/tools/:toolKey", asyncHandler(async (req, res) => {
     await ToolModel.findOne({ toolKey: req.params.toolKey, enabled: true, deletedAt: null }).lean(),
     "工具不存在或已下架"
   );
-  ok(res, toPublicToolPayload(tool));
+  const modelContext = await buildPublicModelLogoContext([tool]);
+  ok(res, toPublicToolPayload(tool, modelContext));
 }));
 
 userRouter.get("/models", asyncHandler(async (req, res) => {
@@ -1896,7 +2060,12 @@ userRouter.get("/models", asyncHandler(async (req, res) => {
     ModelCapabilityModel.find(query).sort({ modality: 1, pricePoints: 1, updatedAt: -1 }).skip(skip).limit(pageSize).lean(),
     ModelCapabilityModel.countDocuments(query)
   ]);
-  paged(res, list.map(toPublicModelCapabilityPayload), page, pageSize, total);
+  const providerKeys = Array.from(new Set(list.map((model: any) => String(model.providerKey || model.provider || "").trim()).filter(Boolean)));
+  const providers = providerKeys.length
+    ? await ProviderModel.find({ providerKey: { $in: providerKeys }, deletedAt: null }).select("providerKey logoUrl").lean()
+    : [];
+  const providerMap = new Map(providers.map((provider: any) => [String(provider.providerKey), provider]));
+  paged(res, list.map((model) => toPublicModelCapabilityPayload(model, providerMap)), page, pageSize, total);
 }));
 
 userRouter.get("/components", asyncHandler(async (req, res) => {
