@@ -235,8 +235,21 @@ assertIncludesAll(resourcePageSource, "Model provider workflow contract", [
   "function providerModelFormValue",
   "protocol: \"QuantumNous/new-api-compatible\"",
   "row.status === \"disabled\" ? \"offline\" : \"online\"",
-  "const mappingKeys = [\"modelKey\", \"name\", \"nodeType\", \"capabilityKey\", \"modality\", \"priceCents\", \"latencyMs\", \"schema\"]",
+  "const mappingKeys = [\"modelKey\", \"name\", \"nodeType\", \"capabilityKey\", \"modality\", \"priceCents\", \"latencyMs\", \"publicName\", \"publicEnabled\", \"qualityLabel\", \"publicSort\", \"schema\"]",
   "cleaned.status = \"online\""
+]);
+
+assertIncludesAll(resourcePageSource, "Generation core admin contract", [
+  '"generation-quotes"',
+  '{ key: "publicName", label: "用户端渠道名称"',
+  '{ key: "publicEnabled", label: "用户端可选", type: "boolean" }',
+  '{ key: "qualityLabel", label: "质量标签"',
+  '{ key: "pricingVersion", label: "价格版本", type: "number", readOnly: true',
+  'if (resource === "generation-quotes")'
+]);
+assertIncludesAll(navigationSource, "Generation quote navigation contract", [
+  '{ label: "生成报价", path: "/generation-quotes"',
+  '"generation-quotes": "生成报价"'
 ]);
 
 assertIncludesAll(resourcePageSource, "Resource form select controls contract", [

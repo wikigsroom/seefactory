@@ -25,6 +25,9 @@ type AdminUploadPolicy = {
   uploadUrl: string;
   publicUrl: string;
   fields: Record<string, string | number | boolean>;
+  uploadMode?: string;
+  httpMethod?: string;
+  headers?: Record<string, string>;
 };
 
 type FieldConfig = {
@@ -260,7 +263,8 @@ const readonlyResources = new Set([
   "workflow-creator-income",
   "workflow-runs",
   "workflow-run-nodes",
-  "workflow-manifests"
+  "workflow-manifests",
+  "generation-quotes"
 ]);
 
 const noCreateEditResources = new Set([
@@ -268,6 +272,7 @@ const noCreateEditResources = new Set([
   "assets",
   "works",
   "generation-tasks",
+  "generation-quotes",
   "provider-models",
   "workflow-purchases",
   "workflow-creator-income",
@@ -281,6 +286,7 @@ const noDeleteRestoreResources = new Set([
   "export-tasks",
   "credit-transactions",
   "generation-tasks",
+  "generation-quotes",
   "payment-orders",
   "payment/crypto-orders",
   "payment/telegram-stars-orders",
@@ -419,6 +425,10 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "modality", label: "输出模态", type: "select", options: modalityOptions },
     { key: "priceCents", label: "价格（分）", type: "number" },
     { key: "latencyMs", label: "延迟估计（ms）", type: "number" },
+    { key: "publicName", label: "用户端渠道名称", helperText: "仅展示给用户，不暴露供应方或上游模型标识。" },
+    { key: "publicEnabled", label: "用户端可选", type: "boolean" },
+    { key: "qualityLabel", label: "质量标签", placeholder: "例如：快速、高清、专业" },
+    { key: "publicSort", label: "用户端排序", type: "number" },
     { key: "schema", label: "结构配置 JSON", type: "json" }
   ],
   models: [
@@ -432,6 +442,11 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "nodeType", label: "基础节点类型", type: "select", options: nodeTypeOptions },
     { key: "priceCents", label: "价格（分）", type: "number" },
     { key: "latencyMs", label: "延迟估计（ms）", type: "number" },
+    { key: "publicName", label: "用户端渠道名称", helperText: "仅展示给用户，不暴露供应方或上游模型标识。" },
+    { key: "publicEnabled", label: "用户端可选", type: "boolean" },
+    { key: "qualityLabel", label: "质量标签", placeholder: "例如：快速、高清、专业" },
+    { key: "pricingVersion", label: "价格版本", type: "number", readOnly: true, helperText: "修改价格时由服务端自动递增。" },
+    { key: "publicSort", label: "用户端排序", type: "number" },
     { key: "status", label: "状态", type: "select", options: modelStatusFieldOptions },
     { key: "schema", label: "结构配置 JSON", type: "json" }
   ],
@@ -656,6 +671,7 @@ const resourceKeywordPlaceholders: Record<string, string> = {
   works: "搜索作品标题、工具 Key、用户 ID 或状态",
   "gallery-works": "搜索广场标题、摘要、作者或作品 ID",
   "generation-tasks": "搜索任务 ID、工具 Key、用户 ID 或模型 Key",
+  "generation-quotes": "搜索报价 ID、工具 Key、用户 ID 或渠道 ID",
   "credit-rules": "搜索点数规则 Key",
   "credit-transactions": "搜索用户 ID、流水原因或关联订单",
   "recharge-settings": "搜索充值配置 Key",
@@ -1461,6 +1477,10 @@ function initialFormValue(resource: string, row: Row | null, field: FieldConfig)
         capabilityKey: "image.generate",
         priceCents: 0,
         latencyMs: 1000,
+        publicEnabled: true,
+        qualityLabel: "",
+        pricingVersion: 1,
+        publicSort: 0,
         status: "testing",
         schema: {
           protocol: "QuantumNous/new-api-compatible",
@@ -1590,7 +1610,7 @@ function normalizeResourcePayload(resource: string, payload: Row) {
   const cleaned = Object.fromEntries(
     Object.entries(payload).filter(([, value]) => hasMeaningfulValue(value))
   ) as Row;
-  const mappingKeys = ["modelKey", "name", "nodeType", "capabilityKey", "modality", "priceCents", "latencyMs", "schema"];
+  const mappingKeys = ["modelKey", "name", "nodeType", "capabilityKey", "modality", "priceCents", "latencyMs", "publicName", "publicEnabled", "qualityLabel", "publicSort", "schema"];
   const shouldMap = mappingKeys.some((key) => hasMeaningfulValue(cleaned[key]));
   if (shouldMap && !["online", "testing", "offline"].includes(String(cleaned.status || ""))) {
     cleaned.status = "online";
@@ -2264,6 +2284,18 @@ export function ResourcePage({
         { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
       ];
     }
+    if (resource === "generation-quotes") {
+      return [
+        { key: "toolKey", label: "工具" },
+        { key: "modeKey", label: "模式" },
+        { key: "channelOfferId", label: "渠道 ID" },
+        { key: "pricePoints", label: "锁定点数" },
+        { key: "pricingVersion", label: "价格版本" },
+        { key: "consumedAt", label: "使用时间", render: (row: Row) => formatDate(row.consumedAt as string) },
+        { key: "expiresAt", label: "过期时间", render: (row: Row) => formatDate(row.expiresAt as string) },
+        { key: "createdAt", label: "创建时间", render: (row: Row) => formatDate(row.createdAt as string) }
+      ];
+    }
     if (resource === "providers") {
       return [
         { key: "providerKey", label: "供应方标识" },
@@ -2291,11 +2323,14 @@ export function ResourcePage({
       return [
         { key: "modelKey", label: "模型标识" },
         { key: "name", label: "名称" },
+        { key: "publicName", label: "用户端渠道" },
+        { key: "publicEnabled", label: "公开", render: (row: Row) => <Status value={row.publicEnabled === false ? "disabled" : "enabled"} /> },
         { key: "modality", label: "输出模态" },
         { key: "nodeType", label: "节点" },
         { key: "provider", label: "供应方", render: (row: Row) => displayText(row.provider || row.providerKey) },
         { key: "upstreamModelName", label: "上游模型" },
         { key: "priceCents", label: "价格/分", render: (row: Row) => displayText(row.priceCents ?? row.pricePoints ?? 0) },
+        { key: "pricingVersion", label: "价格版本" },
         { key: "status", label: "状态", render: (row: Row) => <Status value={String(row.status || "-")} /> }
       ];
     }
@@ -3307,15 +3342,21 @@ function ResourceFormModal({
           size: file.size
         })
       });
-      const body = new FormData();
-      Object.entries(policy.fields || {}).forEach(([fieldKey, value]) => {
-        body.append(fieldKey, String(value));
-      });
-      body.append("file", file);
-      const response = await fetch(policy.uploadUrl, {
-        method: "POST",
-        body
-      });
+      let response: Response;
+      if (policy.uploadMode === "signed-put") {
+        response = await fetch(policy.uploadUrl, {
+          method: policy.httpMethod || "PUT",
+          headers: policy.headers || {},
+          body: file
+        });
+      } else {
+        const body = new FormData();
+        Object.entries(policy.fields || {}).forEach(([fieldKey, value]) => {
+          body.append(fieldKey, String(value));
+        });
+        body.append("file", file);
+        response = await fetch(policy.uploadUrl, { method: "POST", body });
+      }
       if (!response.ok) {
         throw new Error("Logo 上传失败，请稍后再试");
       }

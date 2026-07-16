@@ -48,6 +48,7 @@ export const navigationGroups: NavigationGroup[] = [
       { label: "工具分类", path: "/tool-categories", icon: Boxes },
       { label: "案例", path: "/prompt-cases", icon: Sparkles },
       { label: "生成任务", path: "/generation-tasks", icon: ChartSpline },
+      { label: "生成报价", path: "/generation-quotes", icon: Coins },
       { label: "素材", path: "/assets", icon: GalleryVerticalEnd },
       { label: "作品", path: "/works", icon: GalleryVerticalEnd },
       { label: "作品广场", path: "/gallery-works", icon: GalleryVerticalEnd }
@@ -123,6 +124,7 @@ export const resourceTitles: Record<string, string> = {
   works: "作品管理",
   "gallery-works": "作品广场",
   "generation-tasks": "生成任务",
+  "generation-quotes": "生成报价",
   workflows: "Workflow 草稿",
   "workflow-versions": "Workflow 发布版本",
   "case-contents": "统一案例内容",
