@@ -210,6 +210,8 @@ promptCaseSchema.index({ title: "text", tags: "text", prompt: "text" });
 const assetSchema = withBase(
   new Schema({
     userId: { type: objectId, ref: "User", index: true },
+    sourceAssetId: { type: objectId, ref: "Asset", index: true },
+    sourceWorkId: { type: objectId, ref: "Work", index: true },
     type: { type: String, enum: ["image", "video", "audio", "file"], default: "image" },
     url: { type: String, required: true },
     ossKey: { type: String },
@@ -219,6 +221,10 @@ const assetSchema = withBase(
     height: { type: Number },
     duration: { type: Number }
   })
+);
+assetSchema.index(
+  { userId: 1, sourceAssetId: 1 },
+  { unique: true, partialFilterExpression: { sourceAssetId: { $type: "objectId" } } }
 );
 
 const providerSchema = withBase(
@@ -270,6 +276,11 @@ const modelCapabilitySchema = withBase(
     provider: { type: String, index: true },
     upstreamModelName: { type: String },
     logoUrl: { type: String, default: "" },
+    publicName: { type: String, default: "" },
+    publicEnabled: { type: Boolean, default: true, index: true },
+    qualityLabel: { type: String, default: "" },
+    pricingVersion: { type: Number, default: 1 },
+    publicSort: { type: Number, default: 0 },
     capabilityKey: { type: String, default: "image.generate", index: true },
     nodeType: { type: String, default: "text_to_image", index: true },
     inputModalities: [{ type: String }],
@@ -285,6 +296,28 @@ const modelCapabilitySchema = withBase(
     },
     schema: { type: Schema.Types.Mixed, default: {} }
   }).index({ status: 1, modality: 1, updatedAt: -1 })
+    .index({ publicEnabled: 1, publicSort: -1, pricePoints: 1 })
+);
+
+const generationQuoteSchema = withBase(
+  new Schema({
+    userId: { type: objectId, ref: "User", required: true, index: true },
+    channelOfferId: { type: objectId, ref: "ModelCapability", required: true, index: true },
+    toolKey: { type: String, required: true, index: true },
+    modeKey: { type: String, index: true },
+    requestHash: { type: String, required: true, index: true },
+    pricePoints: { type: Number, required: true },
+    pricingVersion: { type: Number, required: true, default: 1 },
+    modelKey: { type: String, required: true },
+    capabilityKey: { type: String },
+    providerKey: { type: String },
+    upstreamModelName: { type: String },
+    expiresAt: { type: Date, required: true },
+    consumedAt: { type: Date },
+    taskId: { type: objectId, ref: "GenerationTask" },
+    paymentOrderId: { type: objectId, ref: "PaymentOrder" }
+  }).index({ userId: 1, requestHash: 1, createdAt: -1 })
+    .index({ expiresAt: 1 }, { expireAfterSeconds: 0 })
 );
 
 const componentDefinitionSchema = withBase(
@@ -360,6 +393,9 @@ const generationTaskSchema = withBase(
     resultUrls: [{ type: String }],
     coverUrl: { type: String },
     costPoints: { type: Number, default: 0 },
+    quoteId: { type: objectId, ref: "GenerationQuote", index: true },
+    channelOfferId: { type: objectId, ref: "ModelCapability", index: true },
+    pricingVersion: { type: Number },
     consumedTransactionId: { type: objectId, ref: "CreditTransaction" },
     rollbackTransactionId: { type: objectId, ref: "CreditTransaction" },
     retryFromTaskId: { type: objectId, ref: "GenerationTask", index: true },
@@ -389,7 +425,10 @@ const workSchema = withBase(
     prompt: { type: String, default: "" },
     params: { type: Schema.Types.Mixed, default: {} },
     modeKey: { type: String, index: true },
+    inputAssetIds: [{ type: objectId, ref: "Asset" }],
     inputAssets: { type: Schema.Types.Mixed, default: {} },
+    quoteId: { type: objectId, ref: "GenerationQuote", index: true },
+    channelOfferId: { type: objectId, ref: "ModelCapability", index: true },
     modelKey: { type: String, index: true },
     capabilityKey: { type: String, index: true },
     providerKey: { type: String },
@@ -737,6 +776,8 @@ const paymentOrderSchema = withBase(
     rateVersion: { type: String },
     payScene: { type: String, enum: ["recharge", "generation"], default: "recharge" },
     generationTaskId: { type: objectId, ref: "GenerationTask" },
+    generationQuoteId: { type: objectId, ref: "GenerationQuote", index: true },
+    channelOfferId: { type: objectId, ref: "ModelCapability", index: true },
     status: { type: String, enum: ["pending", "paid", "closed", "failed"], default: "pending", index: true },
     providerTradeNo: { type: String },
     providerPayload: { type: Schema.Types.Mixed, default: {} },
@@ -925,6 +966,7 @@ export const AssetModel = modelOf("Asset", assetSchema);
 export const ProviderModel = modelOf("Provider", providerSchema);
 export const ProviderModelRawModel = modelOf("ProviderModelRaw", providerModelRawSchema);
 export const ModelCapabilityModel = modelOf("ModelCapability", modelCapabilitySchema);
+export const GenerationQuoteModel = modelOf("GenerationQuote", generationQuoteSchema);
 export const ComponentDefinitionModel = modelOf("ComponentDefinition", componentDefinitionSchema);
 export const ProviderJobModel = modelOf("ProviderJob", providerJobSchema);
 export const GenerationTaskModel = modelOf("GenerationTask", generationTaskSchema);

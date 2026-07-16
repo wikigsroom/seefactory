@@ -3,6 +3,7 @@ import type { Model } from "mongoose";
 import {
   AgentCommissionModel,
   AgentRelationModel,
+  AssetModel,
   AuditLogModel,
   AuthIdentityModel,
   AuthOAuthStateModel,
@@ -10,6 +11,8 @@ import {
   CryptoAcquiringSettingModel,
   CryptoPaymentModel,
   ExportTaskModel,
+  GenerationQuoteModel,
+  ModelCapabilityModel,
   PaymentOrderModel,
   PromptCaseModel,
   TelegramStarsPaymentModel,
@@ -66,6 +69,14 @@ assertIndex(AuthOAuthStateModel, { expiresAt: 1 }, { expireAfterSeconds: 86400 }
 assertIndex(PromptCaseModel, { category: 1, public: 1, sort: -1, createdAt: -1 });
 assertIndex(PromptCaseModel, { title: "text", tags: "text", prompt: "text" });
 
+assertIndex(AssetModel, { userId: 1, sourceAssetId: 1 }, {
+  unique: true,
+  partialFilterExpression: { sourceAssetId: { $type: "objectId" } }
+});
+assertIndex(ModelCapabilityModel, { publicEnabled: 1, publicSort: -1, pricePoints: 1 });
+assertIndex(GenerationQuoteModel, { userId: 1, requestHash: 1, createdAt: -1 });
+assertIndex(GenerationQuoteModel, { expiresAt: 1 }, { expireAfterSeconds: 0 });
+
 assertIndex(WorkModel, { userId: 1, deletedAt: 1, createdAt: -1 });
 assertIndex(WorkModel, { userId: 1, toolKey: 1, createdAt: -1 });
 assertIndex(WorkModel, { shareTicket: 1 }, { unique: true, sparse: true });
@@ -107,6 +118,9 @@ console.log(JSON.stringify({
     "auth identity and session uniqueness",
     "OAuth state one-time and TTL indexes",
     "prompt case list and text search indexes",
+    "reused asset provenance uniqueness",
+    "public generation channel ordering",
+    "generation quote lookup and TTL indexes",
     "work owner list, tool filter, share ticket, gallery and favorite indexes",
     "wallet transaction idempotency index",
     "payment order list and callback lookup indexes",

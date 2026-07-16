@@ -18,6 +18,7 @@ import {
   ComponentDefinitionModel,
   CreditTransactionModel,
   CryptoPaymentModel,
+  GenerationQuoteModel,
   GenerationTaskModel,
   ModelCapabilityModel,
   PaymentOrderModel,
@@ -42,7 +43,7 @@ import {
 import { loginByProvider, refreshAuthSession, requireUser, revokeAuthSession } from "../services/auth.service.js";
 import { assertAppFeatureEnabled, isAppFeatureEnabled } from "../services/app-config.service.js";
 import { createGoogleAuthorizeUrl, createXAuthorizeUrl, verifyPlatformLogin, type PlatformProvider } from "../services/platform-auth.service.js";
-import { createGenerationTask, publicGenerationToolOptions, quoteGenerationCost, retryGenerationTask, rollbackTask } from "../services/generation.service.js";
+import { createGenerationQuote, createGenerationTask, prepareWorkReuseContext, publicGenerationToolOptions, quoteGenerationCost, retryGenerationTask, rollbackTask } from "../services/generation.service.js";
 import {
   cancelWorkflowRun,
   startWorkflowCaseRun,
@@ -162,11 +163,20 @@ function toPublicToolCategoryPayload(category: any) {
 }
 
 type PublicModelLogoMeta = {
+  id: string;
   modelKey: string;
   label: string;
   logoUrl: string;
   providerKey: string;
   providerLogoUrl: string;
+  publicName: string;
+  publicEnabled: boolean;
+  qualityLabel: string;
+  pricePoints: number;
+  pricingVersion: number;
+  latencyMs: number;
+  publicSort: number;
+  status: string;
 };
 
 type PublicModelLogoContext = Map<string, PublicModelLogoMeta>;
@@ -221,7 +231,7 @@ async function buildPublicModelLogoContext(tools: any[]) {
   const modelKeys = Array.from(new Set(tools.flatMap(publicToolModelKeys))).filter(Boolean);
   if (!modelKeys.length) return new Map<string, PublicModelLogoMeta>();
   const models = await ModelCapabilityModel.find({ modelKey: { $in: modelKeys }, deletedAt: null })
-    .select("modelKey name logoUrl provider providerKey")
+    .select("modelKey name logoUrl provider providerKey publicName publicEnabled qualityLabel pricePoints priceCents pricingVersion latencyMs publicSort status")
     .lean();
   const providerKeys = Array.from(new Set(models.map((model: any) => String(model.providerKey || model.provider || "").trim()).filter(Boolean)));
   const providers = providerKeys.length
@@ -233,11 +243,20 @@ async function buildPublicModelLogoContext(tools: any[]) {
     const provider = providerByKey.get(providerKey) as any;
     const logoUrl = String(model.logoUrl || provider?.logoUrl || "").trim();
     return [String(model.modelKey), {
+      id: String(model._id),
       modelKey: String(model.modelKey),
       label: String(model.name || model.modelKey),
       logoUrl,
       providerKey,
-      providerLogoUrl: String(provider?.logoUrl || "").trim()
+      providerLogoUrl: String(provider?.logoUrl || "").trim(),
+      publicName: String(model.publicName || model.name || "AI 渠道"),
+      publicEnabled: model.publicEnabled !== false,
+      qualityLabel: String(model.qualityLabel || ""),
+      pricePoints: Math.max(0, Number(model.pricePoints ?? model.priceCents ?? 0)),
+      pricingVersion: Math.max(1, Number(model.pricingVersion || 1)),
+      latencyMs: Math.max(0, Number(model.latencyMs || 0)),
+      publicSort: Number(model.publicSort || 0),
+      status: String(model.status || "testing")
     }];
   }));
 }
@@ -268,11 +287,29 @@ function enrichPublicToolOptions(options: Record<string, unknown>, modelContext:
       providerLogoUrl: meta.providerLogoUrl
     };
   }
+  const defaultModelKey = String(options.defaultModelKey || keys[0] || "").trim();
+  const channelOffers = keys
+    .map((key) => modelContext.get(key))
+    .filter((meta): meta is PublicModelLogoMeta => Boolean(meta?.publicEnabled && meta.status === "online"))
+    .sort((a, b) => (b.publicSort - a.publicSort) || (a.pricePoints - b.pricePoints) || a.publicName.localeCompare(b.publicName))
+    .map((meta) => ({
+      id: meta.id,
+      name: meta.publicName,
+      logoUrl: meta.logoUrl,
+      pricePoints: meta.pricePoints,
+      pricingVersion: meta.pricingVersion,
+      latencyMs: meta.latencyMs,
+      qualityLabel: meta.qualityLabel,
+      recommended: meta.modelKey === defaultModelKey
+    }));
+  const defaultChannelOfferId = channelOffers.find((offer) => offer.recommended)?.id || channelOffers[0]?.id || "";
   return {
     ...options,
     modelLabels,
     modelLogos,
-    modelMeta
+    modelMeta,
+    channelOffers,
+    defaultChannelOfferId
   };
 }
 
@@ -1485,6 +1522,9 @@ function toPublicGenerationTaskPayload(task: any) {
     resultUrls: task.resultUrls || [],
     coverUrl: task.coverUrl || "",
     costPoints: task.costPoints ?? 0,
+    quoteId: task.quoteId ? String(task.quoteId) : undefined,
+    channelOfferId: task.channelOfferId ? String(task.channelOfferId) : undefined,
+    pricingVersion: task.pricingVersion,
     retryFromTaskId: task.retryFromTaskId ? String(task.retryFromTaskId) : undefined,
     failureReason: task.failureReason || "",
     processingStartedAt: task.processingStartedAt,
@@ -1533,6 +1573,8 @@ function toPublicPaymentOrderPayload(order: any) {
     rateVersion: order.rateVersion,
     payScene: order.payScene || "recharge",
     generationTaskId: order.generationTaskId ? String(order.generationTaskId) : undefined,
+    generationQuoteId: order.generationQuoteId ? String(order.generationQuoteId) : undefined,
+    channelOfferId: order.channelOfferId ? String(order.channelOfferId) : undefined,
     status: order.status || "pending",
     paidAt: order.paidAt,
     createdAt: order.createdAt,
@@ -1623,7 +1665,10 @@ function toPublicWorkPayload(work: any, options: { favorited?: boolean } = {}) {
     prompt: work.prompt || "",
     params: work.params || {},
     modeKey: work.modeKey || work.params?.modeKey,
+    inputAssetIds: stringifyObjectIds(work.inputAssetIds),
     inputAssets: work.inputAssets || {},
+    quoteId: work.quoteId ? String(work.quoteId) : undefined,
+    channelOfferId: work.channelOfferId ? String(work.channelOfferId) : undefined,
     type: contentType,
     contentType,
     resultUrls: work.resultUrls || [],
@@ -3231,6 +3276,7 @@ userRouter.post("/assets/upload-token", requireAuth, uploadRateLimit, (req, res)
   }).parse(req.body || {});
   ok(res, createUploadPolicy({
     userId: req.auth!.userId,
+    clientRuntime: String(req.header("x-client-runtime") || ""),
     contentType: body.type,
     filename: body.filename,
     mimeType: body.mimeType,
@@ -3244,7 +3290,10 @@ userRouter.post("/assets", requireAuth, uploadRateLimit, asyncHandler(async (req
     url: z.string().url(),
     ossKey: z.string(),
     mimeType: z.string().optional(),
-    size: z.number().optional()
+    size: z.number().optional(),
+    width: z.number().int().positive().optional(),
+    height: z.number().int().positive().optional(),
+    duration: z.number().nonnegative().optional()
   }).parse(req.body);
   const assetInput = validateUploadedAssetRecord({
     userId: req.auth!.userId,
@@ -3261,6 +3310,9 @@ userRouter.post("/assets", requireAuth, uploadRateLimit, asyncHandler(async (req
     ossKey: assetInput.ossKey,
     mimeType: body.mimeType,
     size: body.size,
+    width: body.width,
+    height: body.height,
+    duration: body.duration,
     userId: req.auth!.objectId
   });
   created(res, toPublicAssetPayload(asset));
@@ -3274,12 +3326,37 @@ userRouter.get("/assets/:id", requireAuth, asyncHandler(async (req, res) => {
   ok(res, toPublicAssetPayload(asset));
 }));
 
+userRouter.post("/generation-quotes", requireAuth, asyncHandler(async (req, res) => {
+  const body = z.object({
+    toolKey: z.string().trim().min(1),
+    prompt: z.string(),
+    modeKey: z.string().optional(),
+    channelOfferId: generationAssetIdSchema,
+    params: z.record(z.unknown()).optional(),
+    inputAssetIds: z.array(generationAssetIdSchema).optional(),
+    inputAssets: generationInputAssetsSchema.optional()
+  }).parse(req.body);
+  const quote = await createGenerationQuote({
+    userId: req.auth!.objectId,
+    toolKey: body.toolKey,
+    prompt: body.prompt,
+    modeKey: body.modeKey,
+    channelOfferId: body.channelOfferId,
+    params: body.params,
+    inputAssetIds: body.inputAssetIds?.map((id) => new Types.ObjectId(id)),
+    inputAssets: normalizeGenerationInputAssetsPayload(body.inputAssets)
+  });
+  created(res, quote);
+}));
+
 userRouter.post("/generation-tasks", requireAuth, generationRateLimit, asyncHandler(async (req, res) => {
   const body = z.object({
     toolKey: z.string(),
     prompt: z.string(),
     modeKey: z.string().optional(),
     modelKey: z.string().optional(),
+    channelOfferId: generationAssetIdSchema.optional(),
+    quoteId: generationAssetIdSchema.optional(),
     params: z.record(z.unknown()).optional(),
     inputAssetIds: z.array(generationAssetIdSchema).optional(),
     inputAssets: generationInputAssetsSchema.optional()
@@ -3292,6 +3369,8 @@ userRouter.post("/generation-tasks", requireAuth, generationRateLimit, asyncHand
     prompt: body.prompt,
     modeKey: body.modeKey,
     modelKey: body.modelKey,
+    channelOfferId: body.channelOfferId,
+    quoteId: body.quoteId,
     params: body.params,
     inputAssetIds: body.inputAssetIds?.map((id) => new Types.ObjectId(id)),
     inputAssets
@@ -3353,6 +3432,26 @@ userRouter.get("/works/:id", requireAuth, asyncHandler(async (req, res) => {
   );
   const favorite = await WorkFavoriteModel.findOne({ userId: req.auth!.objectId, workId: (work as any)._id, deletedAt: null }).select("_id").lean();
   ok(res, toPublicWorkPayload(work, { favorited: Boolean(favorite) }));
+}));
+
+userRouter.post("/works/:id/reuse-context", requireAuth, asyncHandler(async (req, res) => {
+  const body = z.object({
+    shareTicket: z.string().trim().max(128).optional()
+  }).parse(req.body || {});
+  const work: any = assertFound(
+    await WorkModel.findOne({ _id: req.params.id, deletedAt: null }).lean(),
+    "作品不存在"
+  );
+  const isOwner = String(work.userId) === req.auth!.userId;
+  const isShared = Boolean(body.shareTicket && work.shareTicket && body.shareTicket === work.shareTicket);
+  const isPublic = await isAppFeatureEnabled("gallery") && workIsPubliclyCollectable(work);
+  if (!isOwner && !isShared && !isPublic) {
+    throw new ApiError(403, "WORK_REUSE_FORBIDDEN", "当前作品不可用于同款创作");
+  }
+  if (work.lockedUntilPurchase) {
+    throw new ApiError(403, "WORK_LOCKED_UNTIL_WORKFLOW_PURCHASE", "试运行作品购买模板后才可再次创作");
+  }
+  ok(res, await prepareWorkReuseContext({ work, userId: req.auth!.objectId }));
 }));
 
 userRouter.delete("/works/:id", requireAuth, asyncHandler(async (req, res) => {
@@ -3705,6 +3804,8 @@ userRouter.post("/credits/generation-payment-orders", requireAuth, asyncHandler(
     toolKey: z.string(),
     modeKey: z.string().optional(),
     modelKey: z.string().optional(),
+    channelOfferId: generationAssetIdSchema.optional(),
+    quoteId: generationAssetIdSchema.optional(),
     prompt: z.string().optional(),
     params: z.record(z.unknown()).optional(),
     inputAssetIds: z.array(generationAssetIdSchema).optional(),
@@ -3729,6 +3830,7 @@ userRouter.post("/credits/generation-payment-orders", requireAuth, asyncHandler(
       prompt: body.prompt,
       modeKey: body.modeKey,
       modelKey: body.modelKey,
+      channelOfferId: body.channelOfferId,
       params: body.params,
       inputAssetIds: body.inputAssetIds?.map((id) => new Types.ObjectId(id)),
       inputAssets: normalizeGenerationInputAssetsPayload(body.inputAssets)
@@ -3747,12 +3849,33 @@ userRouter.post("/credits/generation-payment-orders", requireAuth, asyncHandler(
     quotedModeKey = selectedMode ? modeKeyOf(selectedMode) : undefined;
     costPoints = costPointsForMode(tool, selectedMode);
   }
+  let lockedQuote: any = null;
+  if (body.channelOfferId) {
+    if (!body.quoteId) {
+      throw new ApiError(409, "GENERATION_QUOTE_REQUIRED", "请先确认当前渠道报价", { action: "refresh_quote" });
+    }
+    lockedQuote = await GenerationQuoteModel.findOne({
+      _id: new Types.ObjectId(body.quoteId),
+      userId: req.auth!.objectId,
+      channelOfferId: new Types.ObjectId(body.channelOfferId),
+      consumedAt: { $exists: false },
+      expiresAt: { $gt: new Date() },
+      deletedAt: null
+    }).lean();
+    if (!lockedQuote) {
+      throw new ApiError(409, "GENERATION_QUOTE_UNAVAILABLE", "生成报价已失效，请重新确认", { action: "refresh_quote" });
+    }
+    costPoints = Math.max(0, Math.ceil(Number(lockedQuote.pricePoints || 0)));
+    quotedModelKey = lockedQuote.modelKey;
+  }
   const amountCents = cnyCentsForPoints(costPoints);
   const order = await createPaymentOrder({
     userId: req.auth!.objectId,
     clientRuntime: body.clientRuntime,
     amountCents,
-    payScene: "generation"
+    payScene: "generation",
+    generationQuoteId: lockedQuote?._id,
+    channelOfferId: lockedQuote?.channelOfferId
   });
   created(res, {
     order: toPublicPaymentOrderPayload(order),

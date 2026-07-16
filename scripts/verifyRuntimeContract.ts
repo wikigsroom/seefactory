@@ -109,8 +109,10 @@ for (const pattern of [
   "function toPublicToolCategoryPayload",
   "function toPublicToolPayload",
   "ok(res, list.map(toPublicToolCategoryPayload))",
-  "ok(res, list.map(toPublicToolPayload))",
-  "ok(res, toPublicToolPayload(tool))",
+  "const modelContext = await buildPublicModelLogoContext(list)",
+  "ok(res, list.map((tool) => toPublicToolPayload(tool, modelContext)))",
+  "const modelContext = await buildPublicModelLogoContext([tool])",
+  "ok(res, toPublicToolPayload(tool, modelContext))",
   "await ToolModel.findOne({ toolKey: req.params.toolKey, enabled: true, deletedAt: null }).lean()"
 ]) {
   assertIncludes(userRoutesSource, pattern, `Public tool APIs must use typed public payloads: ${pattern}.`);

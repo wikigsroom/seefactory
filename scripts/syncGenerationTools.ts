@@ -5,9 +5,8 @@ import { ModelCapabilityModel, ToolCategoryModel, ToolModel } from "../src/model
 async function main() {
   await connectMongo();
 
-  const desiredTools = buildGenerationTools();
-  const desiredToolKeys = desiredTools.map((tool) => tool.toolKey);
-  const modelKeys = desiredTools.map((tool) => tool.options.defaultModelKey);
+  const allDesiredTools = buildGenerationTools();
+  const modelKeys = allDesiredTools.map((tool) => tool.options.defaultModelKey);
   const capabilities = await ModelCapabilityModel.find({
     modelKey: { $in: modelKeys },
     status: "online",
@@ -15,21 +14,27 @@ async function main() {
   }).select("modelKey schema").lean();
   const onlineModelKeys = new Set(capabilities.map((item) => item.modelKey));
   const missingModelKeys = modelKeys.filter((modelKey) => !onlineModelKeys.has(modelKey));
-
-  if (missingModelKeys.length) {
-    throw new Error(`Missing online model capabilities: ${missingModelKeys.join(", ")}`);
-  }
+  const desiredTools = allDesiredTools.filter((tool) => onlineModelKeys.has(tool.options.defaultModelKey));
+  const desiredToolKeys = desiredTools.map((tool) => tool.toolKey);
+  const deployableCatalog = generationToolCatalog.filter((item) => onlineModelKeys.has(item.modelKey));
 
   const capabilityByModelKey = new Map(capabilities.map((item: any) => [item.modelKey, item]));
-  for (const item of generationToolCatalog) {
+  for (const item of deployableCatalog) {
     const capability: any = capabilityByModelKey.get(item.modelKey);
+    const schema = buildModelCapabilitySchema(item, capability?.schema || {});
     await ModelCapabilityModel.updateOne(
       { modelKey: item.modelKey },
       {
         $set: {
+          modality: item.mode === "image" ? "image" : "video",
+          capabilityKey: schema.capabilityKey,
+          nodeType: schema.nodeType,
+          inputModalities: schema.inputModalities,
+          outputModalities: schema.outputModalities,
+          upstreamModelName: item.modelKey.replace(/^newapi\./, ""),
           pricePoints: item.cost,
           priceCents: item.cost,
-          schema: buildModelCapabilitySchema(item, capability?.schema || {})
+          schema
         }
       }
     );
@@ -80,7 +85,8 @@ async function main() {
     total: desiredTools.length,
     imageCount,
     videoCount,
-    modelSpecsUpdated: generationToolCatalog.length,
+    modelSpecsUpdated: deployableCatalog.length,
+    missingModelKeys,
     softDeleted: softDeleted.modifiedCount,
     firstTool: desiredTools[0]?.toolKey,
     lastTool: desiredTools[desiredTools.length - 1]?.toolKey

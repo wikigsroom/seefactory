@@ -12,6 +12,8 @@ export type UploadPolicyInput = {
   mimeType?: string;
   size?: number;
   objectPrefix?: string;
+  clientRuntime?: string;
+  uploadMode?: "signed-post" | "signed-put";
 };
 
 export type PutObjectResult = {
@@ -400,6 +402,44 @@ function signPutObject(input: {
     .digest("base64");
 }
 
+function signedPutUpload(input: UploadPolicyInput, ossKey: string, expiresIn = 900) {
+  const expires = Math.floor(Date.now() / 1000) + expiresIn;
+  const contentType = input.mimeType || "application/octet-stream";
+  const ossHeaders = {
+    ...(env.ALIYUN_OSS_SECURITY_TOKEN ? { "x-oss-security-token": env.ALIYUN_OSS_SECURITY_TOKEN } : {})
+  };
+  const signature = signPutObject({
+    ossKey,
+    contentMd5: "",
+    contentType,
+    date: String(expires),
+    ossHeaders
+  });
+  const url = new URL(`${uploadUrl().replace(/\/$/, "")}/${encodeOssKey(ossKey)}`);
+  url.searchParams.set("OSSAccessKeyId", env.ALIYUN_OSS_ACCESS_KEY_ID || "");
+  url.searchParams.set("Expires", String(expires));
+  url.searchParams.set("Signature", signature);
+  return {
+    uploadUrl: url.toString(),
+    httpMethod: "PUT",
+    headers: {
+      "Content-Type": contentType,
+      ...ossHeaders
+    }
+  };
+}
+
+function uploadModeFor(input: UploadPolicyInput) {
+  if (input.uploadMode) return input.uploadMode;
+  const runtime = String(input.clientRuntime || "").trim().toLowerCase();
+  if (["wechat-miniapp", "alipay-miniapp", "douyin-miniapp", "qq-miniapp"].includes(runtime)) {
+    return "signed-post";
+  }
+  return ["h5-google", "h5-x", "telegram-tma", "android-apk", "admin-web", "dashboard-web"].includes(runtime)
+    ? "signed-put"
+    : "signed-post";
+}
+
 export async function putObjectToOss(ossKey: string, body: string | Buffer | Uint8Array, contentType: string): Promise<PutObjectResult> {
   const configured = isOssConfigured();
   const publicUrl = ossPublicUrl(ossKey);
@@ -474,6 +514,7 @@ export function createUploadPolicy(input: UploadPolicyInput) {
       ? ""
       : `${input.contentType}/`;
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+  const selectedUploadMode = uploadModeFor(input);
   const policy = {
     expiration: expiresAt,
     conditions: [
@@ -484,6 +525,25 @@ export function createUploadPolicy(input: UploadPolicyInput) {
   };
   const policyBase64 = Buffer.from(JSON.stringify(policy)).toString("base64");
   const signature = configured ? signPolicy(policyBase64) : "";
+
+  if (selectedUploadMode === "signed-put" && configured) {
+    const put = signedPutUpload(input, ossKey);
+    return {
+      provider: "aliyun-oss",
+      configured,
+      uploadMode: "signed-put",
+      ...put,
+      fields: {},
+      ossKey,
+      publicUrl: ossPublicUrl(ossKey),
+      expiresAt,
+      expiresIn: 900,
+      maxSize: limit.maxSize,
+      allowedExtensions: limit.extensions,
+      mimeType: input.mimeType,
+      note: "请使用签名 URL 通过 PUT 直传到阿里云 OSS。"
+    };
+  }
 
   return {
     provider: "aliyun-oss",

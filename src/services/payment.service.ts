@@ -142,6 +142,8 @@ export async function createPaymentOrder(input: {
   clientRuntime: string;
   payScene: "recharge" | "generation";
   generationTaskId?: Types.ObjectId;
+  generationQuoteId?: Types.ObjectId;
+  channelOfferId?: Types.ObjectId;
 }) {
   await assertAppFeatureEnabled(input.payScene === "recharge" ? "recharge" : "generation");
 
@@ -163,6 +165,8 @@ export async function createPaymentOrder(input: {
     ...rateSnapshot,
     payScene: input.payScene,
     generationTaskId: input.generationTaskId,
+    generationQuoteId: input.generationQuoteId,
+    channelOfferId: input.channelOfferId,
     status: "pending"
   });
 }

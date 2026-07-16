@@ -353,7 +353,14 @@ function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, 
       resolution: requestedResolution,
       aspect_ratio: input.params.ratio,
       ...(duration ? { duration } : {}),
-      ...(inputAssetUrls[0] ? { image: inputAssetUrls[0], image_url: inputAssetUrls[0] } : {}),
+      ...(inputAssetUrls.length ? {
+        input_images: inputAssetUrls,
+        image_urls: inputAssetUrls,
+        image: inputAssetUrls[0],
+        image_url: inputAssetUrls[0],
+        input_image: inputAssetUrls[0],
+        input_image_url: inputAssetUrls[0]
+      } : {}),
       metadata: {
         toolKey: input.toolKey,
         style: input.params.style,
@@ -369,7 +376,12 @@ function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, 
     n: input.resultCount,
     size: imageSize.size,
     response_format: "url",
-    ...(inputAssetUrls.length ? { input_images: inputAssetUrls, image_urls: inputAssetUrls } : {})
+    ...(inputAssetUrls.length ? {
+      input_images: inputAssetUrls,
+      image_urls: inputAssetUrls,
+      image: inputAssetUrls[0],
+      image_url: inputAssetUrls[0]
+    } : {})
   };
 }
 

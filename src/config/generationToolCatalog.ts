@@ -136,10 +136,34 @@ export function resolutionSpecForTool(item: Pick<GenerationToolCatalogItem, "mod
   return item.mode === "image" ? standardImageSpec : video720Spec;
 }
 
+function nodeTypeForTool(item: Pick<GenerationToolCatalogItem, "mode">) {
+  if (item.mode === "image") return "text_image_to_image";
+  if (item.mode === "text_to_video") return "text_image_to_video";
+  return item.mode;
+}
+
+function capabilityKeyForTool(item: Pick<GenerationToolCatalogItem, "mode">) {
+  if (item.mode === "image_to_video") return "video.image.animate";
+  if (item.mode === "text_to_video") return "video.generate";
+  return "image.generate";
+}
+
+function inputModalitiesForTool(item: Pick<GenerationToolCatalogItem, "mode">) {
+  if (item.mode === "image" || item.mode === "text_to_video" || item.mode === "image_to_video") return ["text", "image"];
+  return ["text"];
+}
+
+function outputModalitiesForTool(item: Pick<GenerationToolCatalogItem, "mode">) {
+  return item.mode === "image" ? ["image"] : ["video"];
+}
+
 export function buildModelCapabilitySchema(item: GenerationToolCatalogItem, existingSchema: Record<string, unknown> = {}) {
   const resolutionSpec = resolutionSpecForTool(item);
-  const nodeType = item.mode === "image" ? "text_to_image" : item.mode;
+  const nodeType = nodeTypeForTool(item);
   const isVideo = item.mode !== "image";
+  const capabilityKey = capabilityKeyForTool(item);
+  const inputModalities = inputModalitiesForTool(item);
+  const outputModalities = outputModalitiesForTool(item);
   const runtime = isVideo
     ? {
       generationMode: "async_polling",
@@ -161,6 +185,9 @@ export function buildModelCapabilitySchema(item: GenerationToolCatalogItem, exis
     ...existingSchema,
     protocol: existingSchema.protocol || "QuantumNous/new-api-compatible",
     nodeType,
+    capabilityKey,
+    inputModalities,
+    outputModalities,
     upstreamModelName: item.modelKey.replace(/^newapi\./, ""),
     newApi: {
       ...runtime,
@@ -736,21 +763,21 @@ function outputTypeForMode(mode: GenerationToolMode) {
   return mode === "image" ? "image" : "video";
 }
 
-function modeKeyForTool(item: GenerationToolCatalogItem) {
-  if (item.mode === "image") return "text_to_image";
-  return item.mode;
-}
-
-function assetSlotsForTool(item: GenerationToolCatalogItem) {
-  if (item.mode !== "image_to_video") return [];
+function referenceImageAssetSlot(label = "参考图") {
   return [{
     slotKey: "reference_image",
-    label: "参考图",
+    label,
+    type: "image",
     acceptTypes: ["image"],
     minCount: 1,
     maxCount: 1,
     required: true
   }];
+}
+
+function assetSlotsForTool(item: GenerationToolCatalogItem) {
+  if (item.mode !== "image_to_video") return [];
+  return referenceImageAssetSlot("参考图");
 }
 
 function toolOptions(item: GenerationToolCatalogItem) {
@@ -784,23 +811,51 @@ function toolOptions(item: GenerationToolCatalogItem) {
       [item.modelKey]: item.name.replace(/^(图像|视频|图生视频)-/, "")
     },
     uploadMin: item.mode === "image_to_video" ? 1 : 0,
-    uploadMax: item.mode === "image_to_video" ? 1 : 0
+    uploadMax: 1,
+    acceptAssetTypes: ["image"],
+    referenceAcceptAssetTypes: ["image"],
+    referenceUploadMin: item.mode === "image_to_video" ? 1 : 0,
+    referenceUploadMax: 1,
+    allowReferenceUpload: item.mode !== "image_to_video"
   };
 }
 
 function toolModes(item: GenerationToolCatalogItem) {
-  return [{
-    modeKey: modeKeyForTool(item),
-    name: item.mode === "image_to_video" ? "图生视频" : item.mode === "text_to_video" ? "文生视频" : "文生图",
+  const baseOptions = toolOptions(item);
+  const common = {
     outputType: outputTypeForMode(item.mode),
     fields: toolFields(item.mode),
-    assetSlots: assetSlotsForTool(item),
     costPoints: item.cost,
     allowedModels: [item.modelKey],
     defaultModelKey: item.modelKey,
-    options: toolOptions(item),
-    default: true,
     enabled: true
+  };
+  if (item.mode === "image") {
+    return [{
+      ...common,
+      modeKey: "text_image_to_image",
+      name: "图文生图",
+      assetSlots: [],
+      options: {
+        ...baseOptions,
+        uploadMin: 0,
+        uploadMax: 1,
+        acceptAssetTypes: ["image"],
+        referenceAcceptAssetTypes: ["image"],
+        referenceUploadMin: 0,
+        referenceUploadMax: 1,
+        allowReferenceUpload: true
+      },
+      default: true
+    }];
+  }
+  return [{
+    ...common,
+    modeKey: item.mode === "text_to_video" ? "text_image_to_video" : item.mode,
+    name: "图文生视频",
+    assetSlots: assetSlotsForTool(item),
+    options: baseOptions,
+    default: true
   }];
 }
 
@@ -817,10 +872,10 @@ export function buildGenerationTools() {
     homeSort: 1000 - index * 10,
     searchKeywords: [
       item.category === "image" ? "生图" : "生视频",
-      item.mode === "image_to_video" ? "图生视频" : item.mode === "text_to_video" ? "文生视频" : "文生图",
+      item.mode === "image" ? "图文生图" : "图文生视频",
       item.name,
       item.modelKey
-    ],
+    ].filter(Boolean),
     toolKey: item.toolKey,
     name: item.name,
     category: item.category,

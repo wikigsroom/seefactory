@@ -21,6 +21,7 @@ import {
   CryptoAcquiringSettingModel,
   CryptoPaymentModel,
   ExportTaskModel,
+  GenerationQuoteModel,
   GenerationProviderConfigModel,
   GenerationTaskModel,
   ModelCapabilityModel,
@@ -102,6 +103,7 @@ const resources: Record<string, AnyModel> = {
   works: WorkModel,
   "gallery-works": WorkModel,
   "generation-tasks": GenerationTaskModel,
+  "generation-quotes": GenerationQuoteModel,
   workflows: WorkflowModel,
   "workflow-versions": WorkflowVersionModel,
   "workflow-runs": WorkflowRunModel,
@@ -1387,6 +1389,11 @@ const providerModelMapBodySchema = z.object({
   priceCents: z.coerce.number().int().min(0).optional(),
   pricePoints: z.coerce.number().int().min(0).optional(),
   latencyMs: z.coerce.number().int().min(0).optional(),
+  publicName: z.string().trim().max(160).optional(),
+  publicEnabled: z.coerce.boolean().optional(),
+  qualityLabel: z.string().trim().max(80).optional(),
+  pricingVersion: z.coerce.number().int().min(1).optional(),
+  publicSort: z.coerce.number().int().min(-100000).max(100000).optional(),
   status: z.enum(["online", "testing", "offline"]).optional(),
   schema: z.record(z.unknown()).optional()
 });
@@ -1456,6 +1463,7 @@ const genericBulkBlockedResources = new Set([
   "wallet-accounts",
   "wallet-transactions",
   "generation-tasks",
+  "generation-quotes",
   "payment-orders",
   "payment/crypto-orders",
   "payment/telegram-stars-orders",
@@ -1483,6 +1491,7 @@ const genericUpdateBlockedResources = new Set([
   "wallet-accounts",
   "wallet-transactions",
   "generation-tasks",
+  "generation-quotes",
   "payment-orders",
   "payment/crypto-orders",
   "payment/telegram-stars-orders",
@@ -3064,7 +3073,7 @@ adminRouter.patch("/provider-models/:id", requireAdmin, asyncHandler(async (req,
   const body = providerModelPatchBodySchema.parse(req.body || {});
   const providerModel = assertFound(await ProviderModelRawModel.findById(req.params.id), "上游模型不存在");
   const before = providerModel.toObject();
-  const shouldMap = Boolean(body.modelKey || body.name || body.logoUrl !== undefined || body.nodeType || body.capabilityKey || body.modality || body.priceCents !== undefined || body.pricePoints !== undefined || body.schema);
+  const shouldMap = Boolean(body.modelKey || body.name || body.logoUrl !== undefined || body.nodeType || body.capabilityKey || body.modality || body.priceCents !== undefined || body.pricePoints !== undefined || body.publicName !== undefined || body.publicEnabled !== undefined || body.qualityLabel !== undefined || body.pricingVersion !== undefined || body.publicSort !== undefined || body.schema);
   let result: any;
   if (shouldMap) {
     result = await mapProviderModelToCapability(providerModel, body);
@@ -3216,6 +3225,8 @@ adminRouter.post("/assets/upload-token", requireAdmin, asyncHandler(async (req, 
   }
   ok(res, createUploadPolicy({
     userId: req.auth!.userId,
+    clientRuntime: "admin-web",
+    uploadMode: "signed-put",
     objectPrefix: body.purpose === "logo"
       ? `admin/logos/${req.auth!.userId}`
       : `admin/assets/${req.auth!.userId}`,
@@ -3424,9 +3435,19 @@ adminRouter.patch("/:resource/:id", requireAdmin, asyncHandler(async (req, res) 
   const model = assertGenericMutationResource(resource, "update");
   const before = await model.findById(req.params.id).lean() as Record<string, unknown> | null;
   assertCryptoBridgeProviderConfigPolicy(resource, req.body || {}, before);
-  const writePayload = resource === "crypto-acquiring-settings"
+  let writePayload = resource === "crypto-acquiring-settings"
     ? withCryptoBridgeAcquiringDefaults(req.body || {}, before || {})
     : await normalizeAdminResourceWriteForMutation(resource, req.body || {}, before);
+  if (resource === "models" && before && req.body?.pricingVersion === undefined) {
+    const previousPrice = Number(before.pricePoints ?? before.priceCents ?? 0);
+    const nextPrice = Number(req.body?.pricePoints ?? req.body?.priceCents ?? previousPrice);
+    if (Number.isFinite(nextPrice) && nextPrice !== previousPrice) {
+      writePayload = {
+        ...writePayload,
+        pricingVersion: Math.max(1, Number(before.pricingVersion || 1)) + 1
+      };
+    }
+  }
   const doc = assertFound(await model.findByIdAndUpdate(
     req.params.id,
     writePayload,

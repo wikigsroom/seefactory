@@ -98,8 +98,14 @@ function nodeDefaults(nodeType: string) {
   if (nodeType === "text_to_video") {
     return { capabilityKey: "video.generate", modality: "video", inputModalities: ["text"], outputModalities: ["video"] };
   }
+  if (nodeType === "text_image_to_video") {
+    return { capabilityKey: "video.generate", modality: "video", inputModalities: ["text", "image"], outputModalities: ["video"] };
+  }
   if (nodeType === "image_to_video") {
     return { capabilityKey: "video.image.animate", modality: "video", inputModalities: ["image", "text"], outputModalities: ["video"] };
+  }
+  if (nodeType === "text_image_to_image" || nodeType === "image_to_image") {
+    return { capabilityKey: "image.generate", modality: "image", inputModalities: ["text", "image"], outputModalities: ["image"] };
   }
   return { capabilityKey: "image.generate", modality: "image", inputModalities: ["text"], outputModalities: ["image"] };
 }
@@ -166,7 +172,7 @@ export function inferNodeTypeFromProviderModel(providerModel: any) {
   ].join(" ").toLowerCase();
   const hasVideo = /video|sora|veo|kling|wan|seedance|hailuo|runway|luma/.test(text);
   const hasImage = /image|img|vision|vl|multimodal|flux|sdxl|stable|dall|midjourney|mj/.test(text);
-  if (hasVideo && hasImage) return "image_to_video";
+  if (hasVideo && hasImage) return "text_image_to_video";
   if (hasVideo) return "text_to_video";
   if (/vision|vl|multimodal|image[-_ ]?to[-_ ]?text|describe/.test(text)) return "image_to_text";
   if (hasImage) return "text_to_image";
@@ -318,6 +324,15 @@ export async function mapProviderModelToCapability(providerModel: any, options: 
   };
   const priceCents = numericOption(options, "priceCents", "pricePoints", 0);
   const latencyMs = numericOption(options, "latencyMs", "latencyMs", 1000);
+  const existingCapability: any = await ModelCapabilityModel.findOne({ modelKey, deletedAt: null })
+    .select("publicName publicEnabled qualityLabel pricingVersion publicSort pricePoints priceCents")
+    .lean();
+  const existingPrice = Number(existingCapability?.pricePoints ?? existingCapability?.priceCents ?? priceCents);
+  const pricingVersion = options.pricingVersion !== undefined
+    ? Math.max(1, numericOption(options, "pricingVersion", "pricingVersion", 1))
+    : existingCapability
+      ? Math.max(1, Number(existingCapability.pricingVersion || 1)) + (existingPrice !== priceCents ? 1 : 0)
+      : 1;
   const modelUpdate: Record<string, unknown> = {
     name: options.name || providerModel.upstreamModelName,
     modality: options.modality || defaults.modality,
@@ -331,6 +346,11 @@ export async function mapProviderModelToCapability(providerModel: any, options: 
     priceCents,
     pricePoints: priceCents,
     latencyMs,
+    publicName: typeof options.publicName === "string" ? options.publicName.trim() : existingCapability?.publicName || options.name || providerModel.upstreamModelName,
+    publicEnabled: options.publicEnabled !== undefined ? options.publicEnabled !== false : existingCapability?.publicEnabled !== false,
+    qualityLabel: typeof options.qualityLabel === "string" ? options.qualityLabel.trim() : existingCapability?.qualityLabel || "",
+    pricingVersion,
+    publicSort: options.publicSort !== undefined ? numericOption(options, "publicSort", "publicSort", 0) : Number(existingCapability?.publicSort || 0),
     status: options.status || "online",
     schema
   };

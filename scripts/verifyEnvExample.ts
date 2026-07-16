@@ -11,7 +11,7 @@ function readSource(relativePath: string) {
 }
 
 function schemaEnvKeys(source: string) {
-  const match = source.match(/const schema = z\.object\(\{\n([\s\S]*?)\n\}\);/);
+  const match = source.match(/const schema = z\.object\(\{\r?\n([\s\S]*?)\r?\n\}\);/);
   assert.ok(match, "env.ts must expose runtime variables through const schema = z.object({...}).");
   return Array.from(match[1].matchAll(/^\s{2}([A-Z0-9_]+):/gm)).map((item) => item[1]);
 }

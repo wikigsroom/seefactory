@@ -24,22 +24,17 @@ backend/
 - Admin API：用户、身份、工具、案例、作品、广场、点数、支付、NewAPI、协议、导出、审计、系统 readiness 等后台资源。
 - 安全边界：敏感字段在列表/公开接口中隐藏，写操作记录审计日志，生产环境禁止 mock 支付和开发登录误用。
 
-## 模型与 NewAPI 管理现状
+## 模型、渠道与 NewAPI 管理现状
 
-当前代码已经具备“生成渠道 + 模型映射”管理：
+当前代码具备 Provider、上游模型清单、模型能力和用户公开渠道四层管理：
 
-- `GenerationProviderConfig` 保存 NewAPI 渠道配置。
-- 每个渠道可配置 `baseUrl`、`apiKey`、`endpoint`、`model`、`modelMap`、`requestTemplate`、`responseUrlPath`、`timeoutMs`、`headers`、`maxAttempts`。
-- Admin 提供 `newapi-providers` / `generation-provider-configs` 资源入口，并提供配置测试与模型测试接口。
-- 生成任务会记录实际使用的 `providerKey`、`newApiModel`、`providerRequestId`、`providerAttempts`。
-
-但它还不是参考仓库 `seeFactory/backend` 那种完整的“模型中心”：
-
-- 当前没有独立的 `model_capabilities` / `provider_models_raw` 等模型资产表。
-- 当前没有上游 `/v1/models` 同步、原始模型清单、批量映射、模型能力价格、模型能力上下线、模型能力与 workflow 节点绑定。
-- 当前模型选择主要来自工具配置 `tools.options.models`，并通过 NewAPI 渠道的 `modelMap` 映射到真实上游模型。
-
-如果后续要达到参考仓库级别，需要新增独立模型能力管理模块、上游模型同步、模型定价和能力测试体系。
+- `GenerationProviderConfig` 保存生成运行时渠道配置、请求模板、重试和模型映射。
+- `Provider` 与 `ProviderModelRaw` 保存 Provider 配置及上游 `/v1/models` 同步结果。
+- `ModelCapability` 保存内部模型键、上游模型、能力类型、输入/输出模态、价格、延迟和状态。
+- 模型能力可配置公开名称、公开启用、质量标签和公开排序；用户端仅收到脱敏渠道信息。
+- Admin 提供 Provider 测试、模型同步、原始模型批量映射、模型能力上下线和公开渠道配置。
+- 生成任务记录实际 `providerKey`、`newApiModel`、`providerRequestId`、尝试次数、报价和价格版本。
+- 工具仍通过 `tools.options.models` 或模式级 `allowedModels` 声明可用模型；后端拒绝跨工具提交渠道。
 
 ## 本地开发
 
@@ -133,3 +128,28 @@ pnpm backend:bootstrap-admin
 - MongoDB、Node.js 等运行环境应通过宝塔面板接口安装和管理，方便后续维护。
 - 静态前端、TMA、Admin 独立部署，均通过 `VITE_API_BASE` 或前端构建配置指向 API 域名。
 - 生产环境不使用仓库内 `.env.example` 占位值，不提交 `.env`、日志、构建产物和 `node_modules`。
+
+## Changelog
+
+### 2026-07-17 - 生成渠道、报价、复用与上传契约
+
+- **N-002**：`ModelCapability` 增加公开渠道字段和价格版本；工具接口输出脱敏
+  `channelOffers`；任务创建时服务端校验渠道是否属于当前工具/模式。
+- **N-003**：新增 `GenerationQuote`、十分钟 TTL、稳定请求哈希和原子报价消费；
+  任务、作品、支付订单记录 `quoteId/channelOfferId/pricingVersion`。
+- **N-004**：新增作品复用上下文接口；跨用户复用素材保留
+  `sourceAssetId/sourceWorkId`，并通过 partial unique index 幂等去重。
+- **N-005**：统一校验多参考素材和槽位素材；素材创建支持 `width/height/duration`。
+- **N-007**：OSS 策略同时支持 signed PUT 和 signed POST，并按运行端选择上传方式。
+- **N-008**：公开作品/任务响应补齐媒体与输入素材字段，供客户端视频预览和复用。
+- 新增生成核心契约验证，并扩展 OpenAPI、模型索引和运行时契约检查。
+- 保持旧工具兼容：没有公开渠道的工具仍可使用原有模型参数。
+
+上线注意：
+
+- 若生产环境关闭 Mongoose `autoIndex`，需创建报价 TTL、渠道排序和素材来源索引。
+- `assets(userId, sourceAssetId)` 必须是带 `sourceAssetId: {$type: "objectId"}`
+  条件的 partial unique index，不能使用普通 sparse unique。
+- 本次不包含品牌、功能删减、点数称呼或主题色修改。
+
+验证：完整 `pnpm verify` 通过，覆盖构建、OpenAPI、鉴权、支付、资产安全、索引和工作流契约。
