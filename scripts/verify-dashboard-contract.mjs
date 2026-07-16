@@ -148,6 +148,7 @@ for (const pattern of [
   "/auth/h5/x/authorize-url",
   "/auth/h5/x-login",
   "/auth/h5/telegram-login",
+  "const TMA_APP_URL = \"https://t.me/seefactory_bot/app\"",
   "VITE_SEEFACTORY_GOOGLE_CLIENT_ID",
   "VITE_SEEFACTORY_X_REDIRECT_URI",
   "VITE_SEEFACTORY_TELEGRAM_BOT_USERNAME",
@@ -165,6 +166,7 @@ for (const pattern of [
 ]) {
   excludes(pattern, `Dashboard H5 login contract must not include preview-login bypass: ${pattern}.`);
 }
+excludes("https://tma.seefactory.xyz", "Dashboard platform entry must use the Telegram Mini App deep link instead of the old TMA domain.");
 
 for (const pattern of [
   "const dashboardTabRoutes",
@@ -438,6 +440,12 @@ for (const pattern of [
   "function toolRunForm",
   "function selectedToolMode",
   "function toolRatioResolutionMap",
+  "function toolOptionalReferenceUpload",
+  "function workflowModeKeyForKind",
+  "text_image_to_image",
+  "text_image_to_video",
+  "allowReferenceUpload",
+  "参考图片（可选）",
   'schemaVersion: "seeFactory.toolRunForm.v1"',
   'apiPost<GenerationSubmitResult>("/generation-tasks"',
   "`/generation-tasks/${activeTask.id}`",
@@ -448,6 +456,7 @@ for (const pattern of [
   "`/works/${work.id}/publish-gallery`",
   "inputAssetIds: input.inputAssetIds",
   "inputAssets: input.inputAssets",
+  "可上传图片作为图文生图或图文生视频参考",
   "generationPreviewUrl",
   "recent-work-list",
   "发布广场"

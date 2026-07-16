@@ -18,7 +18,7 @@ https://api.seefactory.xyz/api/v1
 
 - 公开首页：读取 `/app/config` 渲染品牌名称、Logo、首页视频/海报、遮罩透明度和主卡片透明度，并展示工具矩阵、Workflow 案例、公开作品广场、模型能力、读取 `/credits/recharge-settings` 的价格说明。
 - 登录：PC H5 支持 Google、X、Telegram Login Widget。
-- 普通创作：从后端 `/tools` 渲染工具、模式、字段、素材槽位、比例、分辨率、视频精度和点数消耗。
+- 普通创作：从后端 `/tools` 渲染工具、模式、公开渠道、字段、素材槽位、比例、分辨率和视频精度，并通过持久报价锁定点数消耗。
 - 我的作品：私有作品库、状态/工具筛选、预览、下载、发布/取消发布广场、分享链接、再次生成、删除和失败作品清理。
 - 公开作品广场：读取 `/gallery/works`，支持精选筛选、详情、提示词复制、下载权限和同款创作。
 - 分享页：支持 `/share/:ticket`，读取 `/works/share/:ticket` 并通过 `shareTicket` 下载。
@@ -189,3 +189,18 @@ dist/
 ```text
 git@github.com:seeFactory/dashboard.git
 ```
+
+## Changelog
+
+### 2026-07-17 - 生成渠道与锁价创作
+
+- **N-002**：普通创作面板读取公开渠道，展示渠道名称、质量标签、预计延迟和点数；
+  有渠道时隐藏内部模型选择。
+- **N-003**：根据当前提示词、模式、参数和素材防抖创建持久报价，提交任务时绑定
+  `quoteId/channelOfferId`，避免展示价格与实际扣点不一致。
+- **N-007**：浏览器素材上传支持后端下发的 signed PUT，同时兼容原 signed POST。
+- 生成报价失效、表单变化或渠道切换时清理旧报价并重新获取。
+- Dashboard 契约新增渠道和报价检查。
+- 本次不包含品牌、功能删减或全局色调修改。
+
+验证：TypeScript 检查、Dashboard 契约和 Vite 生产构建通过。

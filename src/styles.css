@@ -6579,6 +6579,78 @@ body::before {
   gap: 14px;
 }
 
+.generation-channel-section {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0;
+  padding: 14px;
+  border: 1px solid rgba(210, 226, 255, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.generation-channel-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.generation-channel-grid button {
+  display: grid;
+  min-width: 0;
+  min-height: 68px;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding: 10px;
+  border: 1px solid rgba(210, 226, 255, 0.14);
+  border-radius: 8px;
+  color: var(--text);
+  background: rgba(7, 12, 23, 0.42);
+  text-align: left;
+}
+
+.generation-channel-grid button.active {
+  border-color: rgba(98, 230, 209, 0.62);
+  background: rgba(98, 230, 209, 0.09);
+}
+
+.generation-channel-grid button img,
+.generation-channel-grid button > svg {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+
+.generation-channel-grid button span,
+.generation-channel-grid button strong,
+.generation-channel-grid button small {
+  display: block;
+  min-width: 0;
+}
+
+.generation-channel-grid button strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.generation-channel-grid button small {
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.generation-channel-grid button b {
+  color: var(--cyan);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .generation-channel-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .create-main-panel .case-run-form textarea {
   min-height: 160px;
   border-radius: 24px;

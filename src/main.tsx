@@ -22,6 +22,26 @@ type Tool = {
   options?: Record<string, unknown>;
 };
 
+type ChannelOffer = {
+  id: string;
+  name: string;
+  logoUrl?: string;
+  pricePoints: number;
+  pricingVersion?: number;
+  latencyMs?: number;
+  qualityLabel?: string;
+  recommended?: boolean;
+};
+
+type GenerationQuote = {
+  quoteId: string;
+  channelOfferId: string;
+  pricePoints: number;
+  pricingVersion: number;
+  expiresAt: string;
+  requestKey?: string;
+};
+
 type ToolAssetSlot = {
   slotKey?: string;
   key?: string;
@@ -96,6 +116,8 @@ type UploadPolicy = {
   maxSize?: number;
   allowedExtensions?: string[];
   fields?: Record<string, string>;
+  httpMethod?: string;
+  headers?: Record<string, string>;
 };
 
 type WorkflowRunUploadState = Record<string, {
@@ -727,6 +749,7 @@ const TELEGRAM_BOT_USERNAME = String(
     import.meta.env.VITE_TELEGRAM_BOT_USERNAME ||
     ""
 );
+const TMA_APP_URL = "https://t.me/seefactory_bot/app";
 
 const tokenKey = "seefactory.dashboard.accessToken";
 const refreshTokenKey = "seefactory.dashboard.refreshToken";
@@ -1416,13 +1439,19 @@ async function uploadWorkflowRunAssets(field: WorkflowRunField, files: File[]) {
       size: file.size
     }, { auth: true });
     if (policy.configured !== false) {
-      const form = new FormData();
-      Object.entries(policy.fields || {}).forEach(([key, value]) => form.append(key, value));
-      form.append("file", file);
-      const response = await fetch(policy.uploadUrl, {
-        method: "POST",
-        body: form
-      });
+      let response: Response;
+      if (policy.uploadMode === "signed-put") {
+        response = await fetch(policy.uploadUrl, {
+          method: policy.httpMethod || "PUT",
+          headers: policy.headers || {},
+          body: file
+        });
+      } else {
+        const form = new FormData();
+        Object.entries(policy.fields || {}).forEach(([key, value]) => form.append(key, value));
+        form.append("file", file);
+        response = await fetch(policy.uploadUrl, { method: "POST", body: form });
+      }
       if (!response.ok) {
         throw new Error("OSS 上传失败，请稍后重试");
       }
@@ -1849,7 +1878,7 @@ const ACCESS_CHANNELS: AccessChannel[] = [
     description: "在 Telegram 内登录、查看点数、运行工具和模板。",
     icon: "telegram",
     actionLabel: "打开 Telegram Miniapp",
-    href: "https://tma.seefactory.xyz"
+    href: TMA_APP_URL
   },
   {
     key: "wechat",
@@ -2183,7 +2212,7 @@ function Hero({
           <strong>打开移动创作入口</strong>
           <small>适合快速提交图像、视频任务，查看作品进度和下载结果。</small>
         </a>
-        <a className="platform-card" href="https://tma.seefactory.xyz" target="_blank" rel="noreferrer">
+        <a className="platform-card" href={TMA_APP_URL} target="_blank" rel="noreferrer">
           <span>Telegram Miniapp</span>
           <strong>打开 Telegram 版本</strong>
           <small>在 Telegram 中快速进入工具、模板与点数账户。</small>
@@ -4058,9 +4087,64 @@ function toolModeOptions(tool: Tool, mode?: ToolMode) {
   return next;
 }
 
+function toolChannelOffers(tool: Tool, mode?: ToolMode): ChannelOffer[] {
+  const options = toolModeOptions(tool, mode);
+  const raw = Array.isArray(options.channelOffers) ? options.channelOffers : [];
+  return raw
+    .map((offer) => {
+      const value = offer && typeof offer === "object" ? offer as Record<string, unknown> : {};
+      return {
+        id: String(value.id || ""),
+        name: String(value.name || "AI 渠道"),
+        logoUrl: String(value.logoUrl || ""),
+        pricePoints: Math.max(0, Number(value.pricePoints || 0)),
+        pricingVersion: Math.max(1, Number(value.pricingVersion || 1)),
+        latencyMs: Math.max(0, Number(value.latencyMs || 0)),
+        qualityLabel: String(value.qualityLabel || ""),
+        recommended: Boolean(value.recommended)
+      };
+    })
+    .filter((offer) => offer.id);
+}
+
+function defaultToolChannelOfferId(tool: Tool, mode?: ToolMode) {
+  const offers = toolChannelOffers(tool, mode);
+  const configured = String(toolModeOptions(tool, mode).defaultChannelOfferId || "");
+  if (configured && offers.some((offer) => offer.id === configured)) return configured;
+  return (offers.find((offer) => offer.recommended) || offers[0])?.id || "";
+}
+
 function toolOptionStrings(tool: Tool, mode: ToolMode | undefined, key: string) {
   const value = toolModeOptions(tool, mode)[key];
   return Array.isArray(value) ? unique(value.map((item) => String(item || "").trim())) : [];
+}
+
+function toolOptionNumber(tool: Tool, mode: ToolMode | undefined, keys: string[], fallback: number) {
+  const options = toolModeOptions(tool, mode);
+  for (const key of keys) {
+    const raw = Number(options[key]);
+    if (Number.isFinite(raw)) return raw;
+  }
+  return fallback;
+}
+
+function toolOptionalReferenceUpload(tool: Tool, mode: ToolMode | undefined, fields: string[], slots: ToolAssetSlot[]) {
+  const options = toolModeOptions(tool, mode);
+  return (
+    !slots.length &&
+    !fields.includes("upload") &&
+    !fields.includes("multiUpload") &&
+    options.allowReferenceUpload === true
+  );
+}
+
+function workflowModeKeyForKind(kind: string, tool?: Tool) {
+  const mode = tool ? selectedToolMode(tool) : undefined;
+  const modeKey = toolModeKey(mode);
+  if (modeKey) return modeKey;
+  if (kind === "video") return "text_image_to_video";
+  if (kind === "image") return "text_image_to_image";
+  return "utility";
 }
 
 function toolRatioResolutionMap(tool: Tool, mode?: ToolMode) {
@@ -4148,7 +4232,7 @@ function toolRunForm(tool: Tool, modeKey: string | undefined, values: Record<str
     });
   }
 
-  if (fields.includes("model")) {
+  if (fields.includes("model") && !toolChannelOffers(tool, mode).length) {
     const models = toolOptionStrings(tool, mode, "models");
     runFields.push({
       key: "model",
@@ -4189,6 +4273,27 @@ function toolRunForm(tool: Tool, modeKey: string | undefined, values: Record<str
       multiple: maxCount > 1,
       acceptTypes: ["image"]
     });
+  } else if (toolOptionalReferenceUpload(tool, mode, fields, slots)) {
+    const acceptTypes = toolOptionStrings(tool, mode, "referenceAcceptAssetTypes").length
+      ? toolOptionStrings(tool, mode, "referenceAcceptAssetTypes")
+      : toolOptionStrings(tool, mode, "acceptAssetTypes").length
+        ? toolOptionStrings(tool, mode, "acceptAssetTypes")
+        : ["image"];
+    const maxCount = toolOptionNumber(tool, mode, ["referenceUploadMax", "maxReferenceUploadCount", "uploadMax"], 1);
+    runFields.push({
+      key: "inputAssetIds",
+      label: "参考图片（可选）",
+      type: "image",
+      assetType: "image",
+      required: false,
+      minCount: toolOptionNumber(tool, mode, ["referenceUploadMin", "minReferenceUploadCount"], 0),
+      maxCount,
+      multiple: maxCount > 1,
+      acceptTypes,
+      help: outputKind === "video"
+        ? "可上传 1 张参考图片辅助画面构图；不上传时按提示词直接生成视频。"
+        : "可上传 1 张参考图片辅助构图、主体或风格；不上传时按提示词直接生成图片。"
+    });
   }
 
   return {
@@ -4216,6 +4321,10 @@ function CreatePanel({
 }) {
   const [selectedToolKey, setSelectedToolKey] = useState(() => initialToolKey || tools[0]?.toolKey || "");
   const [selectedModeKey, setSelectedModeKey] = useState("");
+  const [channelOfferId, setChannelOfferId] = useState("");
+  const [generationQuote, setGenerationQuote] = useState<GenerationQuote | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState("");
   const [values, setValues] = useState<Record<string, WorkflowRunValue>>({});
   const [uploadState, setUploadState] = useState<WorkflowRunUploadState>({});
   const [activeTask, setActiveTask] = useState<GenerationTask | null>(null);
@@ -4230,12 +4339,32 @@ function CreatePanel({
   const actualModeKey = selectedMode ? toolModeKey(selectedMode) : "";
   const runForm = selectedTool ? toolRunForm(selectedTool, actualModeKey, values) : undefined;
   const previewUrl = generationPreviewUrl(activeTask, activeWork);
+  const channelOffers = selectedTool ? toolChannelOffers(selectedTool, selectedMode) : [];
+  const effectiveChannelOfferId = channelOffers.some((offer) => offer.id === channelOfferId)
+    ? channelOfferId
+    : selectedTool ? defaultToolChannelOfferId(selectedTool, selectedMode) : "";
+  const selectedChannelOffer = channelOffers.find((offer) => offer.id === effectiveChannelOfferId);
+  const quotePayloadResult = runForm ? buildWorkflowRunPayload(runForm, values) : null;
+  const quoteInput = quotePayloadResult?.ok ? quotePayloadResult.payload.input as Record<string, unknown> : {};
+  const generationRequest = selectedTool && quotePayloadResult?.ok ? {
+    toolKey: selectedTool.toolKey,
+    modeKey: actualModeKey || undefined,
+    channelOfferId: effectiveChannelOfferId || undefined,
+    prompt: String(quoteInput.prompt || "").trim(),
+    params: quotePayloadResult.payload.params,
+    inputAssetIds: quoteInput.inputAssetIds,
+    inputAssets: quoteInput.inputAssets
+  } : null;
+  const quoteRequestKey = generationRequest ? JSON.stringify(generationRequest) : "";
 
   const resetForTool = (tool: Tool, modeKey = "") => {
     const mode = selectedToolMode(tool, modeKey);
     const nextForm = toolRunForm(tool, toolModeKey(mode), {});
     setValues(initialWorkflowRunValues(nextForm));
     setUploadState({});
+    setChannelOfferId(defaultToolChannelOfferId(tool, mode));
+    setGenerationQuote(null);
+    setQuoteError("");
     setActiveTask(null);
     setActiveWork(null);
     setError("");
@@ -4296,6 +4425,37 @@ function CreatePanel({
     return () => window.clearInterval(timer);
   }, [activeTask?.id, activeTask?.status, activeWork?.id, selectedTool?.toolKey]);
 
+  useEffect(() => {
+    if (!generationRequest?.prompt || !effectiveChannelOfferId || isWorkflowUploadBusy(uploadState)) {
+      setGenerationQuote(null);
+      setQuoteLoading(false);
+      setQuoteError("");
+      return undefined;
+    }
+    let canceled = false;
+    const timer = window.setTimeout(() => {
+      setQuoteLoading(true);
+      apiPost<GenerationQuote>("/generation-quotes", generationRequest, { auth: true })
+        .then((quote) => {
+          if (!canceled) {
+            setGenerationQuote({ ...quote, requestKey: quoteRequestKey });
+            setQuoteError("");
+          }
+        })
+        .catch((err) => {
+          if (!canceled) {
+            setGenerationQuote(null);
+            setQuoteError(err.message || "渠道报价暂不可用");
+          }
+        })
+        .finally(() => !canceled && setQuoteLoading(false));
+    }, 350);
+    return () => {
+      canceled = true;
+      window.clearTimeout(timer);
+    };
+  }, [quoteRequestKey, effectiveChannelOfferId, isWorkflowUploadBusy(uploadState)]);
+
   if (!tools.length) {
     return (
       <div className="workspace-section">
@@ -4346,7 +4506,7 @@ function CreatePanel({
     resetForTool(selectedTool, modeKey);
   };
 
-  const submitGeneration = () => {
+  const submitGeneration = async () => {
     if (!selectedTool || !runForm) return;
     if (isWorkflowUploadBusy(uploadState)) {
       onToast({ title: "素材仍在上传中，请稍后提交。", tone: "danger" });
@@ -4363,28 +4523,47 @@ function CreatePanel({
       onToast({ title: "请填写提示词。", tone: "danger" });
       return;
     }
+    if (channelOffers.length && !effectiveChannelOfferId) {
+      onToast({ title: "请选择可用生成渠道。", tone: "danger" });
+      return;
+    }
     setBusy("submit");
     setError("");
-    apiPost<GenerationSubmitResult>("/generation-tasks", {
-      toolKey: selectedTool.toolKey,
-      modeKey: actualModeKey || undefined,
-      prompt,
-      params: payloadResult.payload.params,
-      inputAssetIds: input.inputAssetIds,
-      inputAssets: input.inputAssets
-    }, { auth: true })
-      .then((result) => {
-        setActiveTask(result.task);
-        setActiveWork(result.work);
-        onToast({ title: `已提交生成任务：${result.task.id.slice(-6)}`, tone: "success" });
-        loadWorks(selectedTool.toolKey);
-      })
-      .catch((err) => {
-        const message = err.message || "生成任务提交失败";
-        setError(message);
-        onToast({ title: message, tone: "danger" });
-      })
-      .finally(() => setBusy(""));
+    try {
+      const request = generationRequest || {
+        toolKey: selectedTool.toolKey,
+        modeKey: actualModeKey || undefined,
+        prompt,
+        params: payloadResult.payload.params,
+        inputAssetIds: input.inputAssetIds,
+        inputAssets: input.inputAssets
+      };
+      let quote = generationQuote;
+      const expiresAt = quote?.expiresAt ? new Date(quote.expiresAt).getTime() : 0;
+      if (effectiveChannelOfferId && (quote?.requestKey !== quoteRequestKey || expiresAt <= Date.now() + 5000)) {
+        const nextQuote = await apiPost<GenerationQuote>("/generation-quotes", request, { auth: true });
+        quote = { ...nextQuote, requestKey: quoteRequestKey };
+        setGenerationQuote(quote);
+      }
+      const result = await apiPost<GenerationSubmitResult>("/generation-tasks", {
+        ...request,
+        ...(effectiveChannelOfferId ? { quoteId: quote?.quoteId } : {})
+      }, { auth: true });
+      setActiveTask(result.task);
+      setActiveWork(result.work);
+      onToast({ title: `已提交生成任务：${result.task.id.slice(-6)}`, tone: "success" });
+      loadWorks(selectedTool.toolKey);
+    } catch (err: any) {
+      const message = err.message || "生成任务提交失败";
+      if (err.action === "refresh_quote" || String(err.code || "").startsWith("GENERATION_QUOTE_")) {
+        setGenerationQuote(null);
+        setQuoteError(message);
+      }
+      setError(message);
+      onToast({ title: message, tone: "danger" });
+    } finally {
+      setBusy("");
+    }
   };
 
   const cancelGeneration = () => {
@@ -4454,7 +4633,7 @@ function CreatePanel({
             <p>{productCopy(selectedTool?.description, "该工具正在补充说明，仍可进入工作台查看可用参数。")}</p>
           </div>
           <div className="create-status-pill">
-            <span>{selectedTool?.cost || 0} 点</span>
+            <span>{generationQuote?.pricePoints ?? selectedChannelOffer?.pricePoints ?? selectedTool?.cost ?? 0} 点</span>
             <strong>{activeTask ? paymentStatusLabel(activeTask.status) : "待提交"}</strong>
           </div>
         </div>
@@ -4466,6 +4645,37 @@ function CreatePanel({
                 {mode.label || toolModeKey(mode)}
               </button>
             ))}
+          </div>
+        ) : null}
+
+        {channelOffers.length ? (
+          <div className="generation-channel-section">
+            <div className="draft-head">
+              <h3>生成渠道</h3>
+              <span>{quoteLoading ? "报价同步中" : generationQuote ? "报价已锁定" : "选择后自动报价"}</span>
+            </div>
+            <div className="generation-channel-grid">
+              {channelOffers.map((offer) => (
+                <button
+                  type="button"
+                  key={offer.id}
+                  className={effectiveChannelOfferId === offer.id ? "active" : ""}
+                  onClick={() => {
+                    setChannelOfferId(offer.id);
+                    setGenerationQuote(null);
+                    setQuoteError("");
+                  }}
+                >
+                  {offer.logoUrl ? <img src={offer.logoUrl} alt="" /> : <Icon name="nodes" />}
+                  <span>
+                    <strong>{offer.name}</strong>
+                    <small>{offer.qualityLabel || (offer.latencyMs ? `约 ${Math.ceil(offer.latencyMs / 1000)} 秒` : "可立即提交")}</small>
+                  </span>
+                  <b>{offer.pricePoints} 点</b>
+                </button>
+              ))}
+            </div>
+            {quoteError ? <p className="danger-text">{quoteError}</p> : null}
           </div>
         ) : null}
 
@@ -5033,8 +5243,8 @@ function modelMatchesComponent(model: ModelCapability, component: ComponentDefin
   const kind = componentKind(component);
   const modelText = `${model.modelKey || ""} ${model.name || ""} ${model.modality || ""} ${model.nodeType || ""} ${model.capabilityKey || ""}`.toLowerCase();
   const outputs = (model.outputModalities || []).map((item) => String(item).toLowerCase());
-  if (kind === "image") return outputs.includes("image") || model.modality === "image" || /image|photo|picture|text_to_image/.test(modelText);
-  if (kind === "video") return outputs.includes("video") || model.modality === "video" || /video|text_to_video|image_to_video/.test(modelText);
+  if (kind === "image") return outputs.includes("image") || model.modality === "image" || /image|photo|picture|text_to_image|text_image_to_image/.test(modelText);
+  if (kind === "video") return outputs.includes("video") || model.modality === "video" || /video|text_to_video|text_image_to_video|image_to_video/.test(modelText);
   if (kind === "audio") return outputs.includes("audio") || model.modality === "audio" || /audio|voice|music/.test(modelText);
   return true;
 }
@@ -5068,7 +5278,7 @@ function createEditorNode(component: ComponentDefinition, overrides: Partial<Wor
     exposeRatio: overrides.exposeRatio ?? true,
     exposeResolution: overrides.exposeResolution ?? kind === "image",
     exposeQuality: overrides.exposeQuality ?? kind === "video",
-    exposeUpload: overrides.exposeUpload ?? false
+    exposeUpload: overrides.exposeUpload ?? (kind === "image" || kind === "video")
   };
 }
 
@@ -5109,6 +5319,7 @@ function buildWorkflowGraph(selectedNodes: WorkflowEditorNode[], tools: Tool[]):
     if (kind === "video") params.quality = quality || "720P";
     if (kind === "image") params.resolution = resolution || "1024x1024";
 
+    const modeKey = workflowModeKeyForKind(kind, tool);
     return {
       id: `node_${index + 1}`,
       type: component.componentKey,
@@ -5116,14 +5327,14 @@ function buildWorkflowGraph(selectedNodes: WorkflowEditorNode[], tools: Tool[]):
       componentKey: component.componentKey,
       toolKey: tool?.toolKey || "",
       modelKey: editorNode.modelKey || component.modelKey || "",
-      modeKey: kind === "video" ? "text_to_video" : kind === "image" ? "text_to_image" : "utility",
+      modeKey,
       x: 120 + index * 260,
       y: 180,
       config: {
         componentKey: component.componentKey,
         toolKey: tool?.toolKey || "",
         modelKey: editorNode.modelKey || component.modelKey || "",
-        modeKey: kind === "video" ? "text_to_video" : kind === "image" ? "text_to_image" : "utility",
+        modeKey,
         promptTemplate: editorNode.promptTemplate || "{{prompt}}",
         params,
         costPoints: Number(editorNode.costPoints ?? tool?.cost ?? 5),
@@ -5178,12 +5389,14 @@ function buildWorkflowRunForm(selectedNodes: WorkflowEditorNode[]) {
   if (uploadNodes.length) {
     fields.push({
       key: "inputAssetIds",
-      label: "输入素材",
+      label: "参考图片",
       type: "upload",
-      assetType: componentKind(uploadNodes[0].component) === "video" ? "video" : "image",
+      assetType: "image",
+      acceptTypes: ["image"],
       maxCount: Math.min(6, Math.max(1, uploadNodes.length)),
-      required: true,
-      help: "素材会先上传到 OSS，再作为 Workflow 输入资产参与生成。"
+      minCount: 0,
+      required: false,
+      help: "可上传图片作为图文生图或图文生视频参考；不上传时按提示词直接运行。"
     });
   }
   return {
