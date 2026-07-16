@@ -942,6 +942,20 @@ paths:
         "200":
           $ref: "#/components/responses/AssetResponse"
 
+  /generation-quotes:
+    post:
+      tags: [GenerationTasks]
+      summary: 获取并持久化当前生成渠道的锁价报价
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateGenerationQuoteRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/GenerationQuoteResponse"
+
   /generation-tasks:
     post:
       tags: [GenerationTasks]
@@ -1018,6 +1032,25 @@ paths:
       responses:
         "200":
           $ref: "#/components/responses/OkResponse"
+
+  /works/{id}/reuse-context:
+    post:
+      tags: [Works]
+      summary: 准备作品再次创作的完整上下文和可用素材副本
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                shareTicket:
+                  type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/WorkReuseContextResponse"
 
   /works/clear-failed:
     post:
@@ -1210,6 +1243,12 @@ paths:
                 modelKey:
                   type: string
                   description: 可选模型键；用于生成时直接支付的真实报价。
+                channelOfferId:
+                  type: string
+                  description: 用户选择的公开生成渠道 ID；传入时必须同时提交有效 quoteId。
+                quoteId:
+                  type: string
+                  description: /generation-quotes 返回的请求绑定报价 ID。
                 prompt:
                   type: string
                   description: 当前生成提示词；传入后后端会复用生成校验计算本次 costPoints。
@@ -1744,6 +1783,16 @@ paths:
       responses:
         "201":
           $ref: "#/components/responses/DataResponse"
+
+  /admin/assets/upload-token:
+    post:
+      tags: [AdminResources]
+      summary: 获取 Admin 浏览器直传 Logo 或素材的 signed-put 策略
+      requestBody:
+        $ref: "#/components/requestBodies/LooseJson"
+      responses:
+        "200":
+          $ref: "#/components/responses/UploadPolicyResponse"
 
   /admin/providers:
     post:
@@ -2718,6 +2767,7 @@ components:
           - tool-categories
           - prompt-cases
           - generation-tasks
+          - generation-quotes
           - assets
           - works
           - gallery-works
@@ -3085,6 +3135,20 @@ components:
                 properties:
                   data:
                     $ref: "#/components/schemas/GenerationTask"
+    GenerationQuoteResponse:
+      description: 持久化生成报价响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/GenerationQuote"
     GenerationTaskSubmitResponse:
       description: 生成任务提交或重试响应
       headers:
@@ -3099,6 +3163,20 @@ components:
                 properties:
                   data:
                     $ref: "#/components/schemas/GenerationTaskSubmitPayload"
+    WorkReuseContextResponse:
+      description: 作品再次创作上下文响应
+      headers:
+        x-request-id:
+          $ref: "#/components/headers/RequestIdHeader"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessResponse"
+              - type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/WorkReuseContext"
     PaymentProviderListResponse:
       description: 当前运行端可用支付渠道列表响应
       headers:
@@ -3978,7 +4056,7 @@ components:
 
     UploadPolicy:
       type: object
-      description: 用户端直传阿里云 OSS 的临时策略，包含前端提交 multipart/form-data 所需字段，不包含 OSS AccessKeySecret。
+      description: 用户端直传阿里云 OSS 的临时策略。浏览器可使用 signed-put，小程序继续使用 signed-post；均不包含 OSS AccessKeySecret。
       required: [provider, configured, uploadMode, uploadUrl, ossKey, publicUrl, expiresAt, expiresIn, maxSize, allowedExtensions, fields, note]
       properties:
         provider:
@@ -3988,9 +4066,17 @@ components:
           type: boolean
         uploadMode:
           type: string
-          enum: [signed-post]
+          enum: [signed-post, signed-put]
         uploadUrl:
           type: string
+        httpMethod:
+          type: string
+          enum: [PUT]
+        headers:
+          type: object
+          description: signed-put 请求必须原样携带的请求头。
+          additionalProperties:
+            type: string
         ossKey:
           type: string
           description: 仅用于本次上传和创建素材记录，必须位于当前用户 uploads/{userId}/ 前缀内。
@@ -4090,6 +4176,13 @@ components:
           type: string
         costPoints:
           type: number
+        quoteId:
+          type: string
+        channelOfferId:
+          type: string
+          description: 用户选择的公开渠道 ID，不包含内部供应方标识。
+        pricingVersion:
+          type: integer
         retryFromTaskId:
           type: string
         failureReason:
@@ -4118,6 +4211,28 @@ components:
           $ref: "#/components/schemas/GenerationTask"
         work:
           $ref: "#/components/schemas/Work"
+
+    GenerationQuote:
+      type: object
+      required: [quoteId, channelOfferId, toolKey, pricePoints, pricingVersion, expiresAt]
+      properties:
+        quoteId:
+          type: string
+        channelOfferId:
+          type: string
+        toolKey:
+          type: string
+        modeKey:
+          type: string
+        pricePoints:
+          type: integer
+          minimum: 0
+        pricingVersion:
+          type: integer
+          minimum: 1
+        expiresAt:
+          type: string
+          format: date-time
 
     ModelCapabilityPublic:
       type: object
@@ -4266,6 +4381,12 @@ components:
           enum: [recharge, generation]
         generationTaskId:
           type: string
+        generationQuoteId:
+          type: string
+          description: 生成直接支付关联的报价 ID。
+        channelOfferId:
+          type: string
+          description: 生成直接支付关联的公开渠道 ID。
         status:
           type: string
           enum: [pending, paid, closed, failed]
@@ -4463,8 +4584,16 @@ components:
         modeKey:
           type: string
           description: 作品生成时使用的工具模式。
+        inputAssetIds:
+          type: array
+          items:
+            type: string
         inputAssets:
           $ref: "#/components/schemas/GenerationInputAssetsMap"
+        quoteId:
+          type: string
+        channelOfferId:
+          type: string
         type:
           type: string
           enum: [image, video, audio]
@@ -4515,6 +4644,36 @@ components:
           type: string
           format: date-time
 
+    WorkReuseContext:
+      type: object
+      required: [sourceWorkId, toolKey, prompt, params, inputAssetIds, inputAssets, assets]
+      properties:
+        sourceWorkId:
+          type: string
+        toolKey:
+          type: string
+        prompt:
+          type: string
+        params:
+          type: object
+          additionalProperties: true
+        modeKey:
+          type: string
+        modelKey:
+          type: string
+        channelOfferId:
+          type: string
+        inputAssetIds:
+          type: array
+          items:
+            type: string
+        inputAssets:
+          $ref: "#/components/schemas/GenerationInputAssetsMap"
+        assets:
+          type: array
+          items:
+            $ref: "#/components/schemas/Asset"
+
     GalleryWork:
       allOf:
         - $ref: "#/components/schemas/Work"
@@ -4557,6 +4716,15 @@ components:
           type: string
         size:
           type: number
+        width:
+          type: integer
+          minimum: 1
+        height:
+          type: integer
+          minimum: 1
+        duration:
+          type: number
+          minimum: 0
 
     GenerationInputAssetsMap:
       type: object
@@ -4599,6 +4767,12 @@ components:
         modelKey:
           type: string
           description: 可选 seeFactory 内部模型 key；后端会校验该模型是否在线且是否允许用于当前工具。
+        channelOfferId:
+          type: string
+          description: 公开生成渠道 ID；传入时必须同时提交有效 quoteId。
+        quoteId:
+          type: string
+          description: /generation-quotes 返回的锁价报价 ID，且请求参数必须与报价一致。
         inputAssetIds:
           type: array
           description: 上传型工具的素材 ID。服务端校验归属、删除状态、数量、类型、大小和重复项。
@@ -4611,6 +4785,33 @@ components:
               items:
                 $ref: "#/components/schemas/GenerationInputAssetEntry"
           description: 新协议素材槽位提交。前端优先使用数组条目或 slotKey 映射，后端统一归一化为 inputAssets map。
+
+    CreateGenerationQuoteRequest:
+      type: object
+      required: [toolKey, prompt, channelOfferId]
+      properties:
+        toolKey:
+          type: string
+        prompt:
+          type: string
+          maxLength: 500
+        modeKey:
+          type: string
+        channelOfferId:
+          type: string
+        params:
+          type: object
+          additionalProperties: true
+        inputAssetIds:
+          type: array
+          items:
+            type: string
+        inputAssets:
+          oneOf:
+            - $ref: "#/components/schemas/GenerationInputAssetsMap"
+            - type: array
+              items:
+                $ref: "#/components/schemas/GenerationInputAssetEntry"
 
     CreateRechargeOrderRequest:
       type: object

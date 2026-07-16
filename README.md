@@ -1,0 +1,82 @@
+# seeFactory Mini App Workspace
+
+本工作区统一管理 seeFactory 用户端多平台分支、后端、PC Dashboard、Admin 和 API 文档。
+各目录保留独立 Git 仓库与发布周期，根仓库用于跨仓库文档、部署编排和一致性检查。
+
+## 仓库目录
+
+| 目录 | 远端仓库 | 职责 |
+| --- | --- | --- |
+| `app/`、`frontend/*` | `seeFactory/userapp.git` | Taro H5、TMA、微信、支付宝、抖音、QQ、Android Web |
+| `backend/` | `seeFactory/userapp-backend.git` | API、MongoDB 模型、生成/支付服务、OSS |
+| `dashboard/` | `seeFactory/dashboard.git` | PC 用户工作台与公开站点 |
+| `admin/` | `seeFactory/userapp-admin.git` | 运营管理后台 |
+| `docs/api/openapi.yaml` | 根工作区 | 跨端 OpenAPI 契约 |
+
+## Changelog
+
+### 2026-07-17 - 生成核心六项能力融合
+
+参考后续仓库 `sidclouds/ALADDIN_AI_APP` 的功能实现，仅融合
+`N-002 / N-003 / N-004 / N-005 / N-007 / N-008`。本次没有引入品牌替换、
+功能删减、点数称呼替换或全局主题/色调调整。
+
+#### N-002 公开生成渠道
+
+- `ModelCapability` 增加公开名称、启用状态、质量标签、公开排序和价格版本。
+- 工具公开响应增加 `channelOffers/defaultChannelOfferId`，不在渠道选项中暴露供应商和上游模型。
+- App 与 Dashboard 增加渠道选择；Backend 强制校验渠道属于当前工具/模式。
+- Admin 支持公开渠道字段配置和价格版本只读展示。
+
+#### N-003 请求绑定的持久报价
+
+- 新增 `POST /api/v1/generation-quotes` 和 `GenerationQuote` 集合。
+- 报价绑定工具、模式、提示词、参数、输入素材和渠道，默认有效期十分钟。
+- 任务通过原子更新消费报价，锁定点数和价格版本；支付订单、任务和作品保留报价关联。
+- App 与 Dashboard 防抖获取报价，并在过期、失配或已消费时刷新。
+- Admin 增加只读生成报价资源。
+
+#### N-004 完整作品复用
+
+- 新增 `POST /api/v1/works/{id}/reuse-context`。
+- “做同款/重新生成”恢复提示词、工具、模式、参数、渠道和全部参考素材。
+- 支持所有者、有效分享票据和公开广场作品；跨用户复用会创建带来源溯源的素材记录。
+- 旧作品缺少输入素材字段时回退读取原生成任务。
+
+#### N-005 可配置多参考素材
+
+- 支持扁平多图和按槽位素材，以及数量、类型、重复、所有权和大小校验。
+- 工具/模式可配置最小数量、最大数量、允许类型和上传文案。
+- H5 视频参考图按横竖方向归一到 `1280x720` 或 `720x1280`。
+- 素材记录补充宽、高和时长，确保再次创作时元数据完整。
+
+#### N-007 运行端感知的 OSS 上传
+
+- 上传策略扩展 `uploadMode/httpMethod/headers`。
+- H5 Google、H5 X、TMA、Android、Dashboard 和 Admin 使用 signed PUT。
+- 微信、支付宝、抖音和 QQ 小程序继续使用 signed POST。
+- 两种模式均保留上传进度、类型/大小校验和开发环境兼容行为。
+
+#### N-008 视频作品媒体体验
+
+- 过滤视频 URL 被误当作图片封面的情况。
+- H5 在缺少封面时通过离屏 Video + Canvas 捕获首帧，并带超时、跨域和空尺寸保护。
+- 用户点击预览后才挂载可交互视频并尝试播放；小程序继续使用 Taro Video 回退。
+
+#### API、数据与发布注意事项
+
+- 新增报价、复用上下文和 Admin 上传策略接口，扩展生成任务、生成支付和素材字段。
+- 新增报价 TTL/查询索引、公开渠道排序索引和素材来源 partial unique 索引。
+- 生产环境若关闭 Mongoose `autoIndex`，必须通过数据库运维流程创建新增索引。
+- 素材来源索引必须使用 `partialFilterExpression`，不能替换为普通 sparse unique。
+- 多端同步入口为 `scripts/sync-generation-core-platforms.mjs`，不会覆盖平台登录和支付差异。
+
+#### 验证结果
+
+- Backend 完整 `pnpm verify` 通过。
+- App、Main、TMA、微信、支付宝、抖音、QQ、APK Web 均完成实际编译。
+- App 与七个平台的 `verify:generation-core-upgrades` 全部通过。
+- Dashboard、Admin 类型检查、契约检查和生产构建通过。
+- 全工作区 `git diff --check` 通过，无未解决冲突。
+
+详细设计与接口说明见 `docs/2026071601生成核心六项更新融合说明.md`。
