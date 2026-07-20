@@ -100,7 +100,9 @@ async function main() {
     const channel = providerChannelForModel(item.upstreamModelName);
     if (!channel) throw new Error(`Channel definition missing for ${item.upstreamModelName}`);
     const capability = providerCapabilityDefaults(item.nodeType);
-    await ModelCapabilityModel.findOneAndUpdate(
+    // Use the native collection so the migration also works while an older
+    // production process is still running with a pre-channel Mongoose schema.
+    await ModelCapabilityModel.collection.findOneAndUpdate(
       { modelKey: providerModelKey(item.upstreamModelName) },
       {
         $set: {
@@ -144,7 +146,7 @@ async function main() {
           pricingVersion: 1
         }
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: "after" }
     );
   }
 
