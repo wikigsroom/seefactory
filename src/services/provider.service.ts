@@ -13,6 +13,10 @@ import {
   type NewApiGenerationInput
 } from "../providers/newapi.provider.js";
 import { ApiError, assertFound } from "../utils/apiError.js";
+import {
+  filterProviderModelsByChannelPrefix,
+  normalizeModelChannelPrefixes
+} from "../utils/providerModelChannels.js";
 
 const ENCRYPTION_PREFIX = "enc:v1:";
 
@@ -270,7 +274,9 @@ export async function testProvider(provider: any): Promise<ProviderTestResult> {
 export async function syncProviderModels(provider: any) {
   const result = await testProvider(provider);
   if (!result.ok) return { ...result, syncedCount: 0 };
-  const models = result.models || [];
+  const settings = safeJson(provider.settings);
+  const channelPrefixes = normalizeModelChannelPrefixes(settings.modelChannelPrefixes);
+  const models = filterProviderModelsByChannelPrefix(result.models || [], channelPrefixes);
   for (const item of models) {
     await ProviderModelRawModel.updateOne(
       { providerKey: provider.providerKey, upstreamModelName: item.id },
@@ -286,13 +292,31 @@ export async function syncProviderModels(provider: any) {
       { upsert: true }
     );
   }
-  provider.modelsRaw = result.raw || { data: models.map((item: ExtractedProviderModel) => item.raw) };
+  if (channelPrefixes.length > 0) {
+    await ProviderModelRawModel.deleteMany({
+      providerKey: provider.providerKey,
+      upstreamModelName: { $nin: models.map((item: ExtractedProviderModel) => item.id) }
+    });
+  }
+  const filteredRaw = Array.isArray(result.raw)
+    ? models.map((item: ExtractedProviderModel) => item.raw)
+    : { ...safeJson(result.raw), data: models.map((item: ExtractedProviderModel) => item.raw) };
+  provider.modelsRaw = channelPrefixes.length > 0
+    ? filteredRaw
+    : result.raw || filteredRaw;
   provider.lastTestAt = new Date();
   provider.lastResponseMs = result.responseMs;
   provider.failureReason = undefined;
   if (provider.status === "testing" || provider.status === "failed") provider.status = "enabled";
   await provider.save();
-  return { ...result, syncedCount: models.length };
+  return {
+    ...result,
+    modelCount: models.length,
+    sampleModels: models.slice(0, 12).map((item: ExtractedProviderModel) => item.id),
+    models,
+    raw: provider.modelsRaw,
+    syncedCount: models.length
+  };
 }
 
 export async function saveProviderTestResult(provider: any, result: { ok: boolean; responseMs?: number; error?: string }) {
