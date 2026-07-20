@@ -426,6 +426,7 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "priceCents", label: "价格（分）", type: "number" },
     { key: "latencyMs", label: "延迟估计（ms）", type: "number" },
     { key: "publicName", label: "用户端渠道名称", helperText: "仅展示给用户，不暴露供应方或上游模型标识。" },
+    { key: "publicVisible", label: "用户端可见", type: "boolean", helperText: "关闭后完全隐藏；开启但不可选时，用户端显示置灰状态。" },
     { key: "publicEnabled", label: "用户端可选", type: "boolean" },
     { key: "qualityLabel", label: "质量标签", placeholder: "例如：快速、高清、专业" },
     { key: "publicSort", label: "用户端排序", type: "number" },
@@ -443,6 +444,7 @@ const resourceFields: Record<string, FieldConfig[]> = {
     { key: "priceCents", label: "价格（分）", type: "number" },
     { key: "latencyMs", label: "延迟估计（ms）", type: "number" },
     { key: "publicName", label: "用户端渠道名称", helperText: "仅展示给用户，不暴露供应方或上游模型标识。" },
+    { key: "publicVisible", label: "用户端可见", type: "boolean", helperText: "关闭后完全隐藏；开启但不可选时，用户端显示置灰状态。" },
     { key: "publicEnabled", label: "用户端可选", type: "boolean" },
     { key: "qualityLabel", label: "质量标签", placeholder: "例如：快速、高清、专业" },
     { key: "pricingVersion", label: "价格版本", type: "number", readOnly: true, helperText: "修改价格时由服务端自动递增。" },
@@ -1447,6 +1449,11 @@ function providerModelFormValue(row: Row, field: FieldConfig) {
     modality: firstText(row, ["mappedModality", "mapped_modality"]) || defaults.modality,
     priceCents: row.mappedPriceCents ?? row.mapped_price_cents ?? row.priceCents ?? row.pricePoints ?? 0,
     latencyMs: row.mappedLatencyMs ?? row.mapped_latency_ms ?? row.latencyMs ?? 1000,
+    publicName: firstText(row, ["mappedPublicName", "mapped_public_name"]),
+    publicVisible: row.mappedPublicVisible ?? row.mapped_public_visible ?? true,
+    publicEnabled: row.mappedPublicEnabled ?? row.mapped_public_enabled ?? false,
+    qualityLabel: firstText(row, ["mappedQualityLabel", "mapped_quality_label"]),
+    publicSort: row.mappedPublicSort ?? row.mapped_public_sort ?? 0,
     schema
   };
   return values[field.key];
@@ -1477,6 +1484,7 @@ function initialFormValue(resource: string, row: Row | null, field: FieldConfig)
         capabilityKey: "image.generate",
         priceCents: 0,
         latencyMs: 1000,
+        publicVisible: true,
         publicEnabled: true,
         qualityLabel: "",
         pricingVersion: 1,
@@ -1610,7 +1618,7 @@ function normalizeResourcePayload(resource: string, payload: Row) {
   const cleaned = Object.fromEntries(
     Object.entries(payload).filter(([, value]) => hasMeaningfulValue(value))
   ) as Row;
-  const mappingKeys = ["modelKey", "name", "nodeType", "capabilityKey", "modality", "priceCents", "latencyMs", "publicName", "publicEnabled", "qualityLabel", "publicSort", "schema"];
+  const mappingKeys = ["modelKey", "name", "nodeType", "capabilityKey", "modality", "priceCents", "latencyMs", "publicName", "publicVisible", "publicEnabled", "qualityLabel", "publicSort", "schema"];
   const shouldMap = mappingKeys.some((key) => hasMeaningfulValue(cleaned[key]));
   if (shouldMap && !["online", "testing", "offline"].includes(String(cleaned.status || ""))) {
     cleaned.status = "online";
@@ -2324,7 +2332,8 @@ export function ResourcePage({
         { key: "modelKey", label: "模型标识" },
         { key: "name", label: "名称" },
         { key: "publicName", label: "用户端渠道" },
-        { key: "publicEnabled", label: "公开", render: (row: Row) => <Status value={row.publicEnabled === false ? "disabled" : "enabled"} /> },
+        { key: "publicVisible", label: "可见", render: (row: Row) => <Status value={row.publicVisible === false ? "disabled" : "enabled"} /> },
+        { key: "publicEnabled", label: "可选", render: (row: Row) => <Status value={row.publicEnabled === false ? "disabled" : "enabled"} /> },
         { key: "modality", label: "输出模态" },
         { key: "nodeType", label: "节点" },
         { key: "provider", label: "供应方", render: (row: Row) => displayText(row.provider || row.providerKey) },
