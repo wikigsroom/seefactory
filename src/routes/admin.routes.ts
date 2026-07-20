@@ -269,6 +269,24 @@ function buildQueryFromParams(params: Record<string, unknown>, resource: string)
           { status: keyword },
           { errorMessage: keyword }
         ];
+      } else if (resource === "generation-quotes") {
+        const objectId = mongoose.Types.ObjectId.isValid(String(params.keyword).trim())
+          ? new mongoose.Types.ObjectId(String(params.keyword).trim())
+          : undefined;
+        query.$or = [
+          { toolKey: keyword },
+          { modeKey: keyword },
+          { modelKey: keyword },
+          { capabilityKey: keyword },
+          { providerKey: keyword },
+          ...(objectId ? [
+            { _id: objectId },
+            { userId: objectId },
+            { channelOfferId: objectId },
+            { taskId: objectId },
+            { paymentOrderId: objectId }
+          ] : [])
+        ];
       } else if (resource === "workflows") {
         query.$or = [
           { title: keyword },
@@ -784,6 +802,12 @@ async function attachProviderModelMappings(rows: Record<string, unknown>[]) {
       mappedPriceCents: model.priceCents ?? model.pricePoints ?? 0,
       mappedLatencyMs: model.latencyMs,
       mappedCapabilityStatus: model.status,
+      mappedPublicName: model.publicName || "",
+      mappedPublicVisible: model.publicVisible !== false,
+      mappedPublicEnabled: model.publicEnabled !== false,
+      mappedQualityLabel: model.qualityLabel || "",
+      mappedPublicSort: model.publicSort || 0,
+      mappedPricingVersion: model.pricingVersion || 1,
       mappedLogoUrl: model.logoUrl || "",
       mappedSchemaJson: model.schema
     };
@@ -1390,6 +1414,7 @@ const providerModelMapBodySchema = z.object({
   pricePoints: z.coerce.number().int().min(0).optional(),
   latencyMs: z.coerce.number().int().min(0).optional(),
   publicName: z.string().trim().max(160).optional(),
+  publicVisible: z.coerce.boolean().optional(),
   publicEnabled: z.coerce.boolean().optional(),
   qualityLabel: z.string().trim().max(80).optional(),
   pricingVersion: z.coerce.number().int().min(1).optional(),
@@ -3073,7 +3098,7 @@ adminRouter.patch("/provider-models/:id", requireAdmin, asyncHandler(async (req,
   const body = providerModelPatchBodySchema.parse(req.body || {});
   const providerModel = assertFound(await ProviderModelRawModel.findById(req.params.id), "上游模型不存在");
   const before = providerModel.toObject();
-  const shouldMap = Boolean(body.modelKey || body.name || body.logoUrl !== undefined || body.nodeType || body.capabilityKey || body.modality || body.priceCents !== undefined || body.pricePoints !== undefined || body.publicName !== undefined || body.publicEnabled !== undefined || body.qualityLabel !== undefined || body.pricingVersion !== undefined || body.publicSort !== undefined || body.schema);
+  const shouldMap = Boolean(body.modelKey || body.name || body.logoUrl !== undefined || body.nodeType || body.capabilityKey || body.modality || body.priceCents !== undefined || body.pricePoints !== undefined || body.publicName !== undefined || body.publicVisible !== undefined || body.publicEnabled !== undefined || body.qualityLabel !== undefined || body.pricingVersion !== undefined || body.publicSort !== undefined || body.schema);
   let result: any;
   if (shouldMap) {
     result = await mapProviderModelToCapability(providerModel, body);

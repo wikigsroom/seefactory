@@ -40,6 +40,14 @@ export type VerifiedPlatformIdentity = {
 };
 
 type OAuthProvider = Extract<PlatformProvider, "h5-google" | "h5-x">;
+export type OAuthStatePayload = {
+  provider?: string;
+  exp?: number;
+  redirectUri?: string;
+  responseType?: string;
+  callbackMode?: "app" | "h5";
+  h5ReturnUrl?: string;
+};
 
 function requireConfig(value: string | undefined, key: string) {
   if (!value) {
@@ -382,11 +390,15 @@ function parseOAuthState(provider: OAuthProvider, state?: string) {
   if (!payload || !signature || hmacState(payload) !== signature) {
     throw new ApiError(401, "OAUTH_STATE_INVALID", "OAuth state 校验失败");
   }
-  const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { provider?: string; exp?: number };
+  const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as OAuthStatePayload;
   if (parsed.provider !== provider || !parsed.exp || parsed.exp <= Date.now()) {
     throw new ApiError(401, "OAUTH_STATE_EXPIRED", "OAuth state 已过期，请重新授权");
   }
   return parsed;
+}
+
+export function readOAuthStatePayload(provider: OAuthProvider, state?: string) {
+  return parseOAuthState(provider, state);
 }
 
 async function consumeOAuthState(provider: OAuthProvider, state: string, redirectUri?: string) {
@@ -497,11 +509,17 @@ export async function createXAuthorizeUrl(options: {
   codeChallenge?: string;
   redirectUri?: string;
   state?: string;
+  callbackMode?: "app" | "h5";
+  h5ReturnUrl?: string;
 }) {
   const clientId = requireConfig(env.X_CLIENT_ID, "X_CLIENT_ID");
   const redirectUri = options.redirectUri || requireConfig(env.X_REDIRECT_URI, "X_REDIRECT_URI");
   const codeChallenge = requireCredential(options.codeChallenge, "请提交 X OAuth PKCE codeChallenge");
-  const state = options.state || createOAuthState("h5-x", { redirectUri });
+  const state = options.state || createOAuthState("h5-x", {
+    redirectUri,
+    ...(options.callbackMode ? { callbackMode: options.callbackMode } : {}),
+    ...(options.h5ReturnUrl ? { h5ReturnUrl: options.h5ReturnUrl } : {})
+  });
   await storeOAuthState("h5-x", state, redirectUri);
   const url = new URL("https://x.com/i/oauth2/authorize");
   url.searchParams.set("response_type", "code");

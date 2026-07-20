@@ -63,6 +63,7 @@ const exampleMap = new Map(entries.map((entry) => [entry.key, entry.value]));
 
 for (const requiredKey of [
   "NODE_ENV",
+  "PUBLIC_H5_APP_URL",
   "MONGODB_URI",
   "JWT_ACCESS_SECRET",
   "JWT_REFRESH_SECRET",

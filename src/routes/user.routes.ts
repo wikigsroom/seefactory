@@ -42,8 +42,9 @@ import {
 } from "../models/index.js";
 import { loginByProvider, refreshAuthSession, requireUser, revokeAuthSession } from "../services/auth.service.js";
 import { assertAppFeatureEnabled, isAppFeatureEnabled } from "../services/app-config.service.js";
-import { createGoogleAuthorizeUrl, createXAuthorizeUrl, verifyPlatformLogin, type PlatformProvider } from "../services/platform-auth.service.js";
+import { createGoogleAuthorizeUrl, createXAuthorizeUrl, readOAuthStatePayload, verifyPlatformLogin, type PlatformProvider } from "../services/platform-auth.service.js";
 import { createGenerationQuote, createGenerationTask, prepareWorkReuseContext, publicGenerationToolOptions, quoteGenerationCost, retryGenerationTask, rollbackTask } from "../services/generation.service.js";
+import { publicChannelAvailability } from "../utils/publicChannelAvailability.js";
 import {
   cancelWorkflowRun,
   startWorkflowCaseRun,
@@ -170,6 +171,7 @@ type PublicModelLogoMeta = {
   providerKey: string;
   providerLogoUrl: string;
   publicName: string;
+  publicVisible: boolean;
   publicEnabled: boolean;
   qualityLabel: string;
   pricePoints: number;
@@ -177,6 +179,7 @@ type PublicModelLogoMeta = {
   latencyMs: number;
   publicSort: number;
   status: string;
+  schema: Record<string, unknown>;
 };
 
 type PublicModelLogoContext = Map<string, PublicModelLogoMeta>;
@@ -231,7 +234,7 @@ async function buildPublicModelLogoContext(tools: any[]) {
   const modelKeys = Array.from(new Set(tools.flatMap(publicToolModelKeys))).filter(Boolean);
   if (!modelKeys.length) return new Map<string, PublicModelLogoMeta>();
   const models = await ModelCapabilityModel.find({ modelKey: { $in: modelKeys }, deletedAt: null })
-    .select("modelKey name logoUrl provider providerKey publicName publicEnabled qualityLabel pricePoints priceCents pricingVersion latencyMs publicSort status")
+    .select("modelKey name logoUrl provider providerKey publicName publicVisible publicEnabled qualityLabel pricePoints priceCents pricingVersion latencyMs publicSort status schema")
     .lean();
   const providerKeys = Array.from(new Set(models.map((model: any) => String(model.providerKey || model.provider || "").trim()).filter(Boolean)));
   const providers = providerKeys.length
@@ -250,13 +253,15 @@ async function buildPublicModelLogoContext(tools: any[]) {
       providerKey,
       providerLogoUrl: String(provider?.logoUrl || "").trim(),
       publicName: String(model.publicName || model.name || "AI 渠道"),
+      publicVisible: model.publicVisible === true,
       publicEnabled: model.publicEnabled !== false,
       qualityLabel: String(model.qualityLabel || ""),
       pricePoints: Math.max(0, Number(model.pricePoints ?? model.priceCents ?? 0)),
       pricingVersion: Math.max(1, Number(model.pricingVersion || 1)),
       latencyMs: Math.max(0, Number(model.latencyMs || 0)),
       publicSort: Number(model.publicSort || 0),
-      status: String(model.status || "testing")
+      status: String(model.status || "testing"),
+      schema: model.schema && typeof model.schema === "object" ? model.schema : {}
     }];
   }));
 }
@@ -290,19 +295,25 @@ function enrichPublicToolOptions(options: Record<string, unknown>, modelContext:
   const defaultModelKey = String(options.defaultModelKey || keys[0] || "").trim();
   const channelOffers = keys
     .map((key) => modelContext.get(key))
-    .filter((meta): meta is PublicModelLogoMeta => Boolean(meta?.publicEnabled && meta.status === "online"))
+    .filter((meta): meta is PublicModelLogoMeta => meta?.publicVisible === true)
     .sort((a, b) => (b.publicSort - a.publicSort) || (a.pricePoints - b.pricePoints) || a.publicName.localeCompare(b.publicName))
-    .map((meta) => ({
-      id: meta.id,
-      name: meta.publicName,
-      logoUrl: meta.logoUrl,
-      pricePoints: meta.pricePoints,
-      pricingVersion: meta.pricingVersion,
-      latencyMs: meta.latencyMs,
-      qualityLabel: meta.qualityLabel,
-      recommended: meta.modelKey === defaultModelKey
-    }));
-  const defaultChannelOfferId = channelOffers.find((offer) => offer.recommended)?.id || channelOffers[0]?.id || "";
+    .map((meta) => {
+      const availability = publicChannelAvailability(meta as unknown as Record<string, unknown>);
+      return {
+        id: meta.id,
+        name: meta.publicName,
+        logoUrl: meta.logoUrl,
+        pricePoints: meta.pricePoints,
+        pricingVersion: meta.pricingVersion,
+        latencyMs: meta.latencyMs,
+        qualityLabel: meta.qualityLabel,
+        ...availability,
+        recommended: availability.selectable && meta.modelKey === defaultModelKey
+      };
+    });
+  const defaultChannelOfferId = channelOffers.find((offer) => offer.recommended)?.id
+    || channelOffers.find((offer) => offer.selectable)?.id
+    || "";
   return {
     ...options,
     modelLabels,
@@ -1168,6 +1179,7 @@ function toWorkflowPurchasePayload(
 
 function toPublicModelCapabilityPayload(model: any, providerMap: Map<string, any> = new Map()) {
   const schema = model.schema && typeof model.schema === "object" ? model.schema : {};
+  const availability = publicChannelAvailability(model);
   const providerKey = String(model.providerKey || model.provider || "").trim();
   const provider = providerMap.get(providerKey);
   const providerLogoUrl = String(provider?.logoUrl || "").trim();
@@ -1188,6 +1200,9 @@ function toPublicModelCapabilityPayload(model: any, providerMap: Map<string, any
     pricePoints: model.pricePoints ?? model.priceCents ?? 0,
     latencyMs: model.latencyMs ?? 1000,
     status: model.status,
+    publicVisible: model.publicVisible !== false,
+    publicEnabled: model.publicEnabled !== false,
+    ...availability,
     publicSchema: schema.publicSchema || schema.parameters || {},
     createdAt: model.createdAt,
     updatedAt: model.updatedAt
@@ -1846,7 +1861,44 @@ function telegramCallbackHtml(targetUrl: string) {
 </html>`;
 }
 
+function safeH5LoginReturnUrl(value?: string) {
+  const fallback = new URL(env.PUBLIC_H5_APP_URL || "https://app.seefactory.xyz");
+  fallback.hash = "/pages/login/index";
+  if (!value) return fallback;
+  try {
+    const target = new URL(value);
+    if (target.protocol !== "https:" || !["app.seefactory.xyz", "seefactory.xyz"].includes(target.hostname)) {
+      return fallback;
+    }
+    target.hash = "/pages/login/index";
+    return target;
+  } catch {
+    return fallback;
+  }
+}
+
+function oauthH5CallbackUrl(provider: "google" | "x", query: Request["query"], returnUrl?: string) {
+  const target = safeH5LoginReturnUrl(returnUrl);
+  target.searchParams.set("authProvider", provider);
+  for (const key of ["code", "state", "error", "error_description", "id_token", "idToken"]) {
+    const value = query[key];
+    if (typeof value === "string" && value) target.searchParams.set(key === "id_token" ? "idToken" : key, value);
+  }
+  return target.toString();
+}
+
 function oauthAppCallbackUrl(provider: "google" | "x", query: Request["query"]) {
+  const state = typeof query.state === "string" ? query.state : undefined;
+  if (state) {
+    try {
+      const parsed = readOAuthStatePayload(provider === "google" ? "h5-google" : "h5-x", state);
+      if (parsed.callbackMode === "h5") {
+        return oauthH5CallbackUrl(provider, query, parsed.h5ReturnUrl);
+      }
+    } catch {
+      // Invalid state is handled later by the login exchange; keep the callback page deterministic.
+    }
+  }
   const target = new URL(`seefactory://auth/${provider}/callback`);
   target.searchParams.set("authProvider", provider);
   for (const key of ["code", "state", "error", "error_description", "id_token", "idToken"]) {
@@ -1970,7 +2022,9 @@ userRouter.post("/auth/h5/telegram-login", authRateLimit, publicLogin("h5-telegr
 userRouter.get("/auth/h5/x/authorize-url", authRateLimit, asyncHandler(async (req, res) => {
   const query = z.object({
     codeChallenge: z.string(),
-    redirectUri: z.string().url().optional()
+    redirectUri: z.string().url().optional(),
+    callbackMode: z.enum(["app", "h5"]).optional(),
+    h5ReturnUrl: z.string().url().optional()
   }).parse(req.query);
   ok(res, await createXAuthorizeUrl(query));
 }));
@@ -2097,7 +2151,7 @@ userRouter.get("/tools/:toolKey", asyncHandler(async (req, res) => {
 
 userRouter.get("/models", asyncHandler(async (req, res) => {
   const { page, pageSize, skip } = getPagination(req);
-  const query: Record<string, unknown> = { status: "online", deletedAt: null };
+  const query: Record<string, unknown> = { publicVisible: true, deletedAt: null };
   if (req.query.modality) query.modality = req.query.modality;
   if (req.query.capabilityKey) query.capabilityKey = req.query.capabilityKey;
   if (req.query.nodeType) query.nodeType = req.query.nodeType;
@@ -3859,6 +3913,7 @@ userRouter.post("/credits/generation-payment-orders", requireAuth, asyncHandler(
       userId: req.auth!.objectId,
       channelOfferId: new Types.ObjectId(body.channelOfferId),
       consumedAt: { $exists: false },
+      paymentOrderId: { $exists: false },
       expiresAt: { $gt: new Date() },
       deletedAt: null
     }).lean();
@@ -3877,6 +3932,29 @@ userRouter.post("/credits/generation-payment-orders", requireAuth, asyncHandler(
     generationQuoteId: lockedQuote?._id,
     channelOfferId: lockedQuote?.channelOfferId
   });
+  if (lockedQuote) {
+    const boundQuote = await GenerationQuoteModel.findOneAndUpdate(
+      {
+        _id: lockedQuote._id,
+        userId: req.auth!.objectId,
+        consumedAt: { $exists: false },
+        paymentOrderId: { $exists: false },
+        expiresAt: { $gt: new Date() },
+        deletedAt: null
+      },
+      {
+        $set: { paymentOrderId: order._id },
+        $unset: { purgeAt: 1 }
+      },
+      { new: true }
+    );
+    if (!boundQuote) {
+      await PaymentOrderModel.deleteOne({ _id: order._id, status: "pending" });
+      throw new ApiError(409, "GENERATION_QUOTE_UNAVAILABLE", "生成报价已失效或正在使用，请重新获取", {
+        action: "refresh_quote"
+      });
+    }
+  }
   created(res, {
     order: toPublicPaymentOrderPayload(order),
     tool: {

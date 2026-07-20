@@ -108,6 +108,7 @@ async function main() {
         $set: {
           name: item.upstreamModelName,
           publicName: providerModelPublicName(item),
+          publicVisible: true,
           publicEnabled: false,
           qualityLabel: channel.label,
           publicSort: channel.publicSort,

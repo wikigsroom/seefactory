@@ -349,7 +349,7 @@ export async function mapProviderModelToCapability(providerModel: any, options: 
   const priceCents = numericOption(options, "priceCents", "pricePoints", 0);
   const latencyMs = numericOption(options, "latencyMs", "latencyMs", 1000);
   const existingCapability: any = await ModelCapabilityModel.findOne({ modelKey, deletedAt: null })
-    .select("publicName publicEnabled qualityLabel pricingVersion publicSort pricePoints priceCents")
+    .select("publicName publicVisible publicEnabled qualityLabel pricingVersion publicSort pricePoints priceCents")
     .lean();
   const existingPrice = Number(existingCapability?.pricePoints ?? existingCapability?.priceCents ?? priceCents);
   const pricingVersion = options.pricingVersion !== undefined
@@ -371,6 +371,7 @@ export async function mapProviderModelToCapability(providerModel: any, options: 
     pricePoints: priceCents,
     latencyMs,
     publicName: typeof options.publicName === "string" ? options.publicName.trim() : existingCapability?.publicName || options.name || providerModel.upstreamModelName,
+    publicVisible: options.publicVisible !== undefined ? options.publicVisible !== false : existingCapability?.publicVisible !== false,
     publicEnabled: options.publicEnabled !== undefined ? options.publicEnabled !== false : existingCapability?.publicEnabled !== false,
     qualityLabel: typeof options.qualityLabel === "string" ? options.qualityLabel.trim() : existingCapability?.qualityLabel || "",
     pricingVersion,

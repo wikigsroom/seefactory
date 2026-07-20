@@ -75,7 +75,10 @@ assertIndex(AssetModel, { userId: 1, sourceAssetId: 1 }, {
 });
 assertIndex(ModelCapabilityModel, { publicEnabled: 1, publicSort: -1, pricePoints: 1 });
 assertIndex(GenerationQuoteModel, { userId: 1, requestHash: 1, createdAt: -1 });
-assertIndex(GenerationQuoteModel, { expiresAt: 1 }, { expireAfterSeconds: 0 });
+assertIndex(GenerationQuoteModel, { purgeAt: 1 }, {
+  expireAfterSeconds: 0,
+  name: "generation_quotes_unconsumed_ttl"
+});
 
 assertIndex(WorkModel, { userId: 1, deletedAt: 1, createdAt: -1 });
 assertIndex(WorkModel, { userId: 1, toolKey: 1, createdAt: -1 });
@@ -120,7 +123,7 @@ console.log(JSON.stringify({
     "prompt case list and text search indexes",
     "reused asset provenance uniqueness",
     "public generation channel ordering",
-    "generation quote lookup and TTL indexes",
+    "generation quote lookup and unconsumed-only TTL indexes",
     "work owner list, tool filter, share ticket, gallery and favorite indexes",
     "wallet transaction idempotency index",
     "payment order list and callback lookup indexes",

@@ -277,6 +277,7 @@ const modelCapabilitySchema = withBase(
     upstreamModelName: { type: String },
     logoUrl: { type: String, default: "" },
     publicName: { type: String, default: "" },
+    publicVisible: { type: Boolean, default: true, index: true },
     publicEnabled: { type: Boolean, default: true, index: true },
     qualityLabel: { type: String, default: "" },
     pricingVersion: { type: Number, default: 1 },
@@ -313,11 +314,12 @@ const generationQuoteSchema = withBase(
     providerKey: { type: String },
     upstreamModelName: { type: String },
     expiresAt: { type: Date, required: true },
+    purgeAt: { type: Date },
     consumedAt: { type: Date },
     taskId: { type: objectId, ref: "GenerationTask" },
     paymentOrderId: { type: objectId, ref: "PaymentOrder" }
   }).index({ userId: 1, requestHash: 1, createdAt: -1 })
-    .index({ expiresAt: 1 }, { expireAfterSeconds: 0 })
+    .index({ purgeAt: 1 }, { expireAfterSeconds: 0, name: "generation_quotes_unconsumed_ttl" })
 );
 
 const componentDefinitionSchema = withBase(

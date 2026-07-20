@@ -272,7 +272,9 @@ async function resolvePublicChannelOffer(channelOfferId: string | undefined) {
   const capability: any = await ModelCapabilityModel.findOne({
     _id: new Types.ObjectId(id),
     status: "online",
+    publicVisible: true,
     publicEnabled: { $ne: false },
+    "schema.pricingPending": { $ne: true },
     deletedAt: null
   }).lean();
   if (!capability) {
@@ -576,7 +578,8 @@ async function validateModeAssets(input: {
 
   return {
     inputAssets: normalizedInputAssets,
-    inputAssetIds: flatIds
+    inputAssetIds: flatIds,
+    inputAssetTypes: Array.from(new Set(assets.map((asset) => String(asset.type || "").toLowerCase()).filter(Boolean)))
   };
 }
 
@@ -648,7 +651,8 @@ async function validateGenerationInput(options: {
         count: BUSINESS_LIMITS.generationResultCount
       },
       inputAssetIds: modeAssets.inputAssetIds,
-      inputAssets: modeAssets.inputAssets
+      inputAssets: modeAssets.inputAssets,
+      inputAssetTypes: modeAssets.inputAssetTypes
     };
   }
 
@@ -735,39 +739,23 @@ async function validateGenerationInput(options: {
       count: BUSINESS_LIMITS.generationResultCount
     },
     inputAssetIds: uniqueAssetIds,
-    inputAssets: {}
+    inputAssets: {},
+    inputAssetTypes: Array.from(new Set(assets.map((asset) => String(asset.type || "").toLowerCase()).filter(Boolean)))
   };
 }
 
-function requiredInputModalitiesForValidatedTask(validated: {
-  mode: any;
-  tool: any;
-  inputAssetIds?: Types.ObjectId[];
-  inputAssets?: Record<string, Types.ObjectId[]>;
+export function requiredInputModalitiesForValidatedTask(validated: {
+  inputAssetTypes?: string[];
 }) {
-  const required = new Set<string>();
-  const slots = modeAssetSlots(validated.tool, validated.mode);
-  if (slots.length) {
-    for (const slot of slots) {
-      const ids = validated.inputAssets?.[slot.slotKey] || [];
-      if (!ids.length && slotMinCount(slot) <= 0) continue;
-      const accepted = slotAcceptTypes(slot);
-      const primary = accepted.includes("image")
-        ? "image"
-        : accepted.find((type) => type !== "file");
-      if (primary) required.add(primary);
-    }
-  } else if (validated.inputAssetIds?.length) {
-    required.add("image");
-  }
-  return Array.from(required);
+  return Array.from(new Set(
+    (validated.inputAssetTypes || [])
+      .map((type) => String(type || "").trim().toLowerCase())
+      .filter(Boolean)
+  ));
 }
 
 function assertModelSupportsInputAssets(modelMeta: any, validated: {
-  mode: any;
-  tool: any;
-  inputAssetIds?: Types.ObjectId[];
-  inputAssets?: Record<string, Types.ObjectId[]>;
+  inputAssetTypes?: string[];
 }) {
   const required = requiredInputModalitiesForValidatedTask(validated);
   if (!required.length || !modelMeta?.modelKey) return;
@@ -908,7 +896,8 @@ export async function createGenerationQuote(options: {
     capabilityKey: quote.modelMeta.capabilityKey,
     providerKey: quote.modelMeta.providerKey,
     upstreamModelName: quote.modelMeta.upstreamModelName,
-    expiresAt
+    expiresAt,
+    purgeAt: expiresAt
   });
   return {
     quoteId: row._id.toString(),
@@ -1050,7 +1039,10 @@ export async function createGenerationTask(options: {
             expiresAt: { $gt: new Date() },
             deletedAt: null
           },
-          { $set: { consumedAt: new Date(), taskId } },
+          {
+            $set: { consumedAt: new Date(), taskId },
+            $unset: { purgeAt: 1 }
+          },
           { new: true, ...(session ? { session } : {}) }
         );
         if (!claimedQuote) {
@@ -1129,9 +1121,15 @@ export async function createGenerationTask(options: {
     });
   } catch (error) {
     if (lockedQuote && !(await GenerationTaskModel.exists({ _id: taskId }))) {
+      const releaseUpdate: Record<string, unknown> = {
+        $unset: { consumedAt: 1, taskId: 1 }
+      };
+      if (!lockedQuote.paymentOrderId) {
+        releaseUpdate.$set = { purgeAt: lockedQuote.expiresAt };
+      }
       await GenerationQuoteModel.updateOne(
         { _id: lockedQuote._id, taskId },
-        { $unset: { consumedAt: 1, taskId: 1 } }
+        releaseUpdate
       ).catch(() => undefined);
     }
     throw error;
@@ -1269,13 +1267,29 @@ export async function retryGenerationTask(taskId: Types.ObjectId, options: { use
     "用户不存在"
   );
 
+  const channelOfferId = task.channelOfferId ? String(task.channelOfferId) : undefined;
+  const retryQuote = channelOfferId
+    ? await createGenerationQuote({
+      userId: task.userId,
+      toolKey: task.toolKey,
+      prompt: task.prompt,
+      modeKey: task.modeKey,
+      params: task.params as Record<string, unknown>,
+      channelOfferId,
+      inputAssetIds: task.inputAssetIds as Types.ObjectId[],
+      inputAssets: task.inputAssets as Record<string, Types.ObjectId[]>
+    })
+    : undefined;
+
   return createGenerationTask({
     user: user as any,
     toolKey: task.toolKey,
     prompt: task.prompt,
     modeKey: task.modeKey,
     params: task.params as Record<string, unknown>,
-    modelKey: task.modelKey,
+    modelKey: channelOfferId ? undefined : task.modelKey,
+    channelOfferId,
+    quoteId: retryQuote?.quoteId,
     inputAssetIds: task.inputAssetIds as Types.ObjectId[],
     inputAssets: task.inputAssets as Record<string, Types.ObjectId[]>,
     retryFromTaskId: task._id
