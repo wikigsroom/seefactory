@@ -16,6 +16,32 @@ import {
   providerModelKey,
   providerModelPublicName
 } from "../src/config/providerChannelCatalog.js";
+import {
+  parseProviderUpstreamPricing,
+  resolveProviderCatalogPricing
+} from "../src/config/providerPricing.js";
+import { ECONOMY_POINT_RATES } from "../src/services/economy.service.js";
+
+const PRICING_PATH = "/api/pricing";
+
+async function fetchProviderPricing(endpointBaseUrl: string) {
+  const url = new URL(PRICING_PATH, endpointBaseUrl.endsWith("/") ? endpointBaseUrl : `${endpointBaseUrl}/`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: { accept: "application/json", "user-agent": "seeFactory-provider-pricing-sync/1.0" }
+    });
+    if (!response.ok) throw new Error(`Upstream pricing request failed with HTTP ${response.status}.`);
+    return {
+      sourceUrl: url.toString(),
+      snapshot: parseProviderUpstreamPricing(await response.json())
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function toolModelKeys(tool: any) {
   const keys = new Set<string>();
@@ -49,9 +75,10 @@ async function main() {
 
   const desiredModelKeys = providerModelCatalog.map((item) => providerModelKey(item.upstreamModelName));
   const desiredModelKeySet = new Set(desiredModelKeys);
-  const existingCapabilities = await ModelCapabilityModel.find({ providerKey: "newapi" })
-    .select("modelKey deletedAt status publicEnabled")
+  const existingCapabilities: any[] = await ModelCapabilityModel.find({ providerKey: "newapi" })
+    .select("modelKey deletedAt status publicEnabled pricePoints priceCents pricingVersion schema")
     .lean();
+  const existingCapabilityByKey = new Map(existingCapabilities.map((item: any) => [String(item.modelKey), item]));
   const staleCapabilityCount = existingCapabilities.filter((item: any) => (
     !item.deletedAt && !desiredModelKeySet.has(String(item.modelKey))
   )).length;
@@ -66,6 +93,15 @@ async function main() {
     deletedAt: null,
     modelKey: { $nin: desiredModelKeys }
   });
+  const { sourceUrl: pricingSourceUrl, snapshot: pricingSnapshot } = await fetchProviderPricing(provider.endpointBaseUrl);
+  const resolvedPricing = resolveProviderCatalogPricing(
+    pricingSnapshot,
+    catalogIds,
+    ECONOMY_POINT_RATES.USD
+  );
+  const pricingByModelName = new Map(resolvedPricing.map((item) => [item.modelName, item]));
+  const fixedPricing = resolvedPricing.filter((item) => item.quotaType === 1);
+  const meteredPricing = resolvedPricing.filter((item) => item.quotaType === 0);
 
   const preview = {
     apply,
@@ -74,6 +110,19 @@ async function main() {
     familyCount: providerModelFamilyCatalog().length,
     stableCount: providerModelCatalog.filter((item) => providerChannelForModel(item.upstreamModelName)?.type === "stable").length,
     discountCount: providerModelCatalog.filter((item) => providerChannelForModel(item.upstreamModelName)?.type === "discount").length,
+    pricingSourceUrl,
+    upstreamPricingVersion: pricingSnapshot.pricingVersion,
+    upstreamDefaultGroupRatio: pricingSnapshot.defaultGroupRatio,
+    usdPointRate: ECONOMY_POINT_RATES.USD,
+    pricingFormula: "ceil(model_price_usd * default_group_ratio * usd_point_rate)",
+    fixedPriceCount: fixedPricing.length,
+    meteredPriceCount: meteredPricing.length,
+    pricePointDistribution: Object.fromEntries(
+      [...new Set(fixedPricing.map((item) => item.pricePoints as number))]
+        .sort((left, right) => left - right)
+        .map((points) => [String(points), fixedPricing.filter((item) => item.pricePoints === points).length])
+    ),
+    meteredModels: meteredPricing.map((item) => item.modelName),
     staleCapabilityCount,
     staleToolCount: staleTools.length,
     staleComponentCount
@@ -91,7 +140,20 @@ async function main() {
     modelChannelPrefixes: providerChannelDefinitions.map((channel) => channel.prefix),
     modelChannelDefinitions: providerChannelDefinitions,
     modelFamilyCatalog: providerModelFamilyCatalog(),
-    modelChannelCatalogUpdatedAt: now.toISOString()
+    modelChannelCatalogUpdatedAt: now.toISOString(),
+    modelPricingPolicy: {
+      sourceUrl: pricingSourceUrl,
+      upstreamPricingVersion: pricingSnapshot.pricingVersion,
+      sourceCurrency: "USD",
+      pointCurrency: "CNY",
+      defaultGroupRatio: pricingSnapshot.defaultGroupRatio,
+      usdPointRate: ECONOMY_POINT_RATES.USD,
+      roundingMode: "ceil",
+      formula: "ceil(model_price_usd * default_group_ratio * usd_point_rate)",
+      fixedPriceCount: fixedPricing.length,
+      meteredPriceCount: meteredPricing.length,
+      syncedAt: now.toISOString()
+    }
   };
   provider.markModified("settings");
   await provider.save();
@@ -100,6 +162,17 @@ async function main() {
     const channel = providerChannelForModel(item.upstreamModelName);
     if (!channel) throw new Error(`Channel definition missing for ${item.upstreamModelName}`);
     const capability = providerCapabilityDefaults(item.nodeType);
+    const pricing = pricingByModelName.get(item.upstreamModelName);
+    if (!pricing) throw new Error(`Pricing definition missing for ${item.upstreamModelName}`);
+    const fixedPrice = pricing.quotaType === 1;
+    const pricePoints = pricing.pricePoints ?? 0;
+    const existing: any = existingCapabilityByKey.get(providerModelKey(item.upstreamModelName));
+    const previousPricingVersion = Math.max(1, Number(existing?.pricingVersion || 1));
+    const effectivePriceChanged = Number(existing?.pricePoints ?? existing?.priceCents ?? 0) !== pricePoints;
+    const pricingVersion = effectivePriceChanged ? previousPricingVersion + 1 : previousPricingVersion;
+    const disabledReason = !fixedPrice
+      ? "按量计费暂未开放"
+      : channel.prefix === "sidcloud" ? "优惠渠道暂未开放" : "";
     // Use the native collection so the migration also works while an older
     // production process is still running with a pre-channel Mongoose schema.
     await ModelCapabilityModel.collection.findOneAndUpdate(
@@ -121,6 +194,10 @@ async function main() {
           inputModalities: capability.inputModalities,
           outputModalities: capability.outputModalities,
           status: "testing",
+          pricePoints,
+          priceCents: pricePoints,
+          pricingVersion,
+          updatedAt: now,
           deletedAt: null,
           deletedBy: null,
           schema: {
@@ -137,14 +214,33 @@ async function main() {
             channelType: channel.type,
             channelLabel: channel.label,
             capabilityVerified: false,
-            pricingPending: true
+            pricingPending: !fixedPrice,
+            ...(disabledReason ? { disabledReason } : {}),
+            upstreamPricing: {
+              sourceUrl: pricingSourceUrl,
+              pricingVersion: pricingSnapshot.pricingVersion,
+              quotaType: pricing.quotaType === 1 ? "fixed_per_request" : "token_multiplier",
+              modelPriceUsd: pricing.modelPriceUsd,
+              modelRatio: pricing.modelRatio,
+              completionRatio: pricing.completionRatio,
+              defaultGroupRatio: pricingSnapshot.defaultGroupRatio,
+              enabledGroups: pricing.enabledGroups,
+              supportedEndpointTypes: pricing.supportedEndpointTypes,
+              syncedAt: now.toISOString()
+            },
+            effectivePricing: fixedPrice ? {
+              sourceCurrency: "USD",
+              sourcePrice: pricing.modelPriceUsd,
+              pointCurrency: "CNY",
+              usdPointRate: ECONOMY_POINT_RATES.USD,
+              roundingMode: "ceil",
+              pricePoints
+            } : null
           }
         },
         $setOnInsert: {
-          pricePoints: 0,
-          priceCents: 0,
           latencyMs: 1000,
-          pricingVersion: 1
+          createdAt: now
         }
       },
       { upsert: true, returnDocument: "after" }
@@ -172,6 +268,8 @@ async function main() {
     ...preview,
     apply: true,
     upsertedOrUpdatedCapabilities: providerModelCatalog.length,
+    fixedPricesConfigured: fixedPricing.length,
+    meteredPricesPending: meteredPricing.length,
     staleCapabilitiesDisabled: staleCapabilities.modifiedCount,
     rawModelsMapped: mappedRawModels.modifiedCount,
     staleToolsDisabled: disabledTools.modifiedCount,
