@@ -3926,6 +3926,13 @@ components:
             type: string
         options:
           type: object
+          properties:
+            channelOffers:
+              type: array
+              items:
+                $ref: "#/components/schemas/ChannelOfferPublic"
+            defaultChannelOfferId:
+              type: string
           additionalProperties: true
         featured:
           type: boolean
@@ -3980,6 +3987,13 @@ components:
           type: boolean
         options:
           type: object
+          properties:
+            channelOffers:
+              type: array
+              items:
+                $ref: "#/components/schemas/ChannelOfferPublic"
+            defaultChannelOfferId:
+              type: string
           additionalProperties: true
 
     AssetSlot:
@@ -4234,6 +4248,38 @@ components:
           type: string
           format: date-time
 
+    ChannelOfferPublic:
+      type: object
+      description: 用户侧生成渠道。不可选渠道仍可展示，但不会成为默认渠道，也不能用于报价或生成。
+      required: [id, name, pricePoints, pricingVersion, latencyMs, qualityLabel, selectable, availabilityStatus, disabledReason, recommended]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        logoUrl:
+          type: string
+        pricePoints:
+          type: number
+          minimum: 0
+        pricingVersion:
+          type: integer
+          minimum: 1
+        latencyMs:
+          type: number
+          minimum: 0
+        qualityLabel:
+          type: string
+        selectable:
+          type: boolean
+        availabilityStatus:
+          type: string
+          enum: [available, pricing_pending, testing, maintenance, disabled]
+        disabledReason:
+          type: string
+        recommended:
+          type: boolean
+
     ModelCapabilityPublic:
       type: object
       description: 用户端模型能力字段白名单，不暴露 providerKey、上游原始 payload、密钥或请求模板。
@@ -4264,6 +4310,17 @@ components:
           type: number
         latencyMs:
           type: number
+        publicVisible:
+          type: boolean
+        publicEnabled:
+          type: boolean
+        selectable:
+          type: boolean
+        availabilityStatus:
+          type: string
+          enum: [available, pricing_pending, testing, maintenance, disabled]
+        disabledReason:
+          type: string
         provider:
           type: string
         providerKey:

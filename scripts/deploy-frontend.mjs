@@ -11,6 +11,9 @@ const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 const sshHost = process.env.SEEFACTORY_SSH_HOST || "JP-HOST";
 const deployDir = path.join(root, ".deploy");
 const localSecretPath = path.join(deployDir, "seefactory.local.json");
+const productionApiBase = "https://api.seefactory.xyz/api/v1";
+const productionGoogleClientId = "924770590253-jnc2789egcio9l2rso6ssu50lifmmapt.apps.googleusercontent.com";
+const productionXRedirectUri = `${productionApiBase}/auth/h5/x-callback`;
 
 const targets = {
   app: {
@@ -130,7 +133,9 @@ function verifyDist(target, distDir) {
 function build(target) {
   run(pnpm, ["--dir", path.join(root, target.sourceDir), target.buildScript], {
     env: {
-      SEEFACTORY_API_BASE: "https://api.seefactory.xyz/api/v1",
+      SEEFACTORY_API_BASE: productionApiBase,
+      SEEFACTORY_GOOGLE_CLIENT_ID: target.runtimeTarget === "h5" ? productionGoogleClientId : process.env.SEEFACTORY_GOOGLE_CLIENT_ID || "",
+      SEEFACTORY_X_REDIRECT_URI: target.runtimeTarget === "h5" ? productionXRedirectUri : process.env.SEEFACTORY_X_REDIRECT_URI || "",
       SEEFACTORY_DEV_LOGIN_ENABLED: "false",
       SEEFACTORY_RUNTIME_TARGET: target.runtimeTarget
     }

@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import os from "node:os";
 
 const defaultUrls = [
@@ -11,8 +11,16 @@ const defaultUrls = [
 ];
 
 const viewports = [
-  { name: "iphone14", width: 390, height: 844 },
-  { name: "desktop", width: 1440, height: 1000 }
+  {
+    name: "iphone14",
+    width: 390,
+    height: 844,
+    mobile: true,
+    deviceScaleFactor: 1,
+    userAgent:
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+  },
+  { name: "desktop", width: 1440, height: 1000, mobile: false, deviceScaleFactor: 1 }
 ];
 
 function candidateBrowsers() {
@@ -60,6 +68,142 @@ function configuredUrls() {
   return raw.split(",").map((item) => item.trim()).filter(Boolean);
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function pickPort() {
+  return Number(process.env.VISUAL_SMOKE_CDP_PORT || 9400 + Math.floor(Math.random() * 400));
+}
+
+async function fetchJsonWithRetry(port, pathname) {
+  const deadline = Date.now() + Number(process.env.VISUAL_SMOKE_TIMEOUT_MS || 120_000);
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}${pathname}`);
+      if (response.ok) return response.json();
+    } catch (_) {
+      // Chrome may still be opening the remote debugging endpoint.
+    }
+    await sleep(250);
+  }
+  throw new Error("Chrome DevTools endpoint did not become ready.");
+}
+
+function eventText(event) {
+  const value = event && "data" in event ? event.data : event;
+  if (typeof value === "string") return value;
+  if (value instanceof ArrayBuffer) return Buffer.from(value).toString("utf8");
+  if (ArrayBuffer.isView(value)) return Buffer.from(value.buffer).toString("utf8");
+  return String(value);
+}
+
+let commandId = 0;
+
+function wsCall(ws, method, params = {}, timeoutMs = 20_000) {
+  const id = ++commandId;
+  ws.send(JSON.stringify({ id, method, params }));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      ws.removeEventListener("message", onMessage);
+      reject(new Error(`${method} timed out.`));
+    }, timeoutMs);
+
+    function onMessage(event) {
+      const message = JSON.parse(eventText(event));
+      if (message.id !== id) return;
+      clearTimeout(timer);
+      ws.removeEventListener("message", onMessage);
+      if (message.error) {
+        reject(new Error(`${method} failed: ${JSON.stringify(message.error)}`));
+      } else {
+        resolve(message.result);
+      }
+    }
+
+    ws.addEventListener("message", onMessage);
+  });
+}
+
+async function openDevToolsConnection(browser, profileDir, port) {
+  const args = [
+    "--headless=new",
+    "--disable-gpu",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--hide-scrollbars",
+    "--ignore-certificate-errors",
+    "--disable-background-networking",
+    "--disable-dev-shm-usage",
+    `--user-data-dir=${profileDir}`,
+    `--remote-debugging-port=${port}`,
+    "about:blank"
+  ];
+  if (os.platform() !== "win32") args.unshift("--no-sandbox");
+
+  const child = spawn(browser, args, {
+    stdio: "ignore"
+  });
+
+  const pages = await fetchJsonWithRetry(port, "/json");
+  const page = pages.find((item) => item.type === "page") || pages[0];
+  if (!page?.webSocketDebuggerUrl) {
+    child.kill();
+    throw new Error("No debuggable Chrome page was found.");
+  }
+
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = reject;
+  });
+  await wsCall(ws, "Page.enable");
+  await wsCall(ws, "Runtime.enable");
+
+  return { child, ws };
+}
+
+async function captureUrl(ws, url, viewport, screenshotPath) {
+  await wsCall(ws, "Emulation.setDeviceMetricsOverride", {
+    width: viewport.width,
+    height: viewport.height,
+    deviceScaleFactor: viewport.deviceScaleFactor,
+    mobile: viewport.mobile,
+    screenWidth: viewport.width,
+    screenHeight: viewport.height
+  });
+  if (viewport.userAgent) {
+    await wsCall(ws, "Emulation.setUserAgentOverride", { userAgent: viewport.userAgent });
+  } else {
+    await wsCall(ws, "Emulation.setUserAgentOverride", { userAgent: "" });
+  }
+
+  await wsCall(ws, "Page.navigate", { url });
+  await sleep(Number(process.env.VISUAL_SMOKE_VIRTUAL_TIME_BUDGET_MS || 8000));
+
+  const metrics = await wsCall(ws, "Runtime.evaluate", {
+    returnByValue: true,
+    expression: `(() => ({
+      innerWidth,
+      innerHeight,
+      documentClientWidth: document.documentElement.clientWidth,
+      documentScrollWidth: document.documentElement.scrollWidth,
+      bodyScrollWidth: document.body ? document.body.scrollWidth : 0
+    }))()`
+  });
+  const value = metrics.result?.value || {};
+  const overflow = Math.max(value.documentScrollWidth || 0, value.bodyScrollWidth || 0) > (value.innerWidth || viewport.width) + 1;
+
+  const screenshot = await wsCall(ws, "Page.captureScreenshot", {
+    format: "png",
+    fromSurface: true,
+    captureBeyondViewport: false
+  });
+  writeFileSync(screenshotPath, Buffer.from(screenshot.data, "base64"));
+
+  return { metrics: value, overflow };
+}
+
 const browser = findBrowser();
 if (!browser) {
   const message = "No Chrome/Edge executable found. Set CHROME_BIN or run on a machine with Chrome/Edge to execute visual smoke screenshots.";
@@ -70,67 +214,62 @@ if (!browser) {
   process.exit(0);
 }
 
+if (typeof WebSocket === "undefined") {
+  throw new Error("Visual smoke requires a Node.js runtime with global WebSocket support.");
+}
+
 const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 const outputDir = resolve(".visual-smoke", timestamp);
+const profileDir = join(outputDir, "profile");
 mkdirSync(outputDir, { recursive: true });
-const chromeTimeoutMs = Number(process.env.VISUAL_SMOKE_TIMEOUT_MS || 120_000);
-const virtualTimeBudgetMs = Number(process.env.VISUAL_SMOKE_VIRTUAL_TIME_BUDGET_MS || 8000);
+mkdirSync(profileDir, { recursive: true });
 
+const port = pickPort();
+const { child, ws } = await openDevToolsConnection(browser, profileDir, port);
 const results = [];
-for (const url of configuredUrls()) {
-  for (const viewport of viewports) {
-    const screenshotPath = join(outputDir, `${safeName(url)}-${viewport.name}.png`);
-    const profileDir = join(outputDir, `profile-${safeName(url)}-${viewport.name}`);
-    mkdirSync(profileDir, { recursive: true });
-    const args = [
-      "--headless=new",
-      "--disable-gpu",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--hide-scrollbars",
-      "--ignore-certificate-errors",
-      "--disable-background-networking",
-      "--disable-dev-shm-usage",
-      `--user-data-dir=${profileDir}`,
-      `--window-size=${viewport.width},${viewport.height}`,
-      `--virtual-time-budget=${virtualTimeBudgetMs}`,
-      `--screenshot=${screenshotPath}`,
-      url
-    ];
-    if (os.platform() !== "win32") args.unshift("--no-sandbox");
-    const result = spawnSync(browser, args, {
-      encoding: "utf8",
-      timeout: chromeTimeoutMs
-    });
-    if (result.error) {
-      results.push({
-        url,
-        viewport: viewport.name,
-        width: viewport.width,
-        height: viewport.height,
-        screenshotPath,
-        bytes: existsSync(screenshotPath) ? statSync(screenshotPath).size : 0,
-        status: null,
-        ok: false,
-        stderr: result.error.message
-      });
-      continue;
+
+try {
+  for (const url of configuredUrls()) {
+    for (const viewport of viewports) {
+      const screenshotPath = join(outputDir, `${safeName(url)}-${viewport.name}.png`);
+      try {
+        const { metrics, overflow } = await captureUrl(ws, url, viewport, screenshotPath);
+        const exists = existsSync(screenshotPath);
+        const size = exists ? statSync(screenshotPath).size : 0;
+        const ok = exists && size > Number(process.env.VISUAL_SMOKE_MIN_BYTES || 8000) && !overflow;
+        results.push({
+          url,
+          viewport: viewport.name,
+          width: viewport.width,
+          height: viewport.height,
+          screenshotPath,
+          bytes: size,
+          status: ok ? 0 : 1,
+          ok,
+          metrics,
+          stderr: overflow ? "Horizontal document overflow detected." : undefined
+        });
+      } catch (error) {
+        results.push({
+          url,
+          viewport: viewport.name,
+          width: viewport.width,
+          height: viewport.height,
+          screenshotPath,
+          bytes: existsSync(screenshotPath) ? statSync(screenshotPath).size : 0,
+          status: null,
+          ok: false,
+          stderr: error.message
+        });
+      }
     }
-    const exists = existsSync(screenshotPath);
-    const size = exists ? statSync(screenshotPath).size : 0;
-    const ok = result.status === 0 && exists && size > Number(process.env.VISUAL_SMOKE_MIN_BYTES || 8000);
-    results.push({
-      url,
-      viewport: viewport.name,
-      width: viewport.width,
-      height: viewport.height,
-      screenshotPath,
-      bytes: size,
-      status: result.status,
-      ok,
-      stderr: ok ? undefined : String(result.stderr || "").slice(0, 800)
-    });
   }
+} finally {
+  ws.close();
+  child.kill();
+  try {
+    rmSync(profileDir, { recursive: true, force: true });
+  } catch (_) {}
 }
 
 const failed = results.filter((item) => !item.ok);

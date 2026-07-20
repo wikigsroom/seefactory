@@ -5,9 +5,29 @@ import json
 from pathlib import Path
 import posixpath
 import shlex
+import socket
 import sys
 
 import paramiko
+
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+
+class BufferedSocket:
+    def __init__(self, sock: socket.socket, preloaded: bytes) -> None:
+        self.sock = sock
+        self.preloaded = preloaded
+
+    def recv(self, size: int) -> bytes:
+        if self.preloaded:
+            chunk = self.preloaded[:size]
+            self.preloaded = self.preloaded[size:]
+            return chunk
+        return self.sock.recv(size)
+
+    def __getattr__(self, name: str):
+        return getattr(self.sock, name)
 
 
 def load_host(config_path: Path, host_alias: str) -> dict:
@@ -31,6 +51,44 @@ def run_sudo(client: paramiko.SSHClient, command: str, sudo_password: str) -> tu
     return exit_code, out, err
 
 
+def open_http_proxy_tunnel(proxy: str | None, target_host: str, target_port: int) -> socket.socket | BufferedSocket | None:
+    if not proxy:
+        return None
+    try:
+        proxy_host, proxy_port_raw = proxy.rsplit(":", 1)
+        proxy_port = int(proxy_port_raw)
+    except ValueError as error:
+        raise SystemExit("--http-proxy must use host:port format, for example 192.168.31.19:7890") from error
+
+    sock = socket.create_connection((proxy_host, proxy_port), timeout=20)
+    request = (
+        f"CONNECT {target_host}:{target_port} HTTP/1.1\r\n"
+        f"Host: {target_host}:{target_port}\r\n"
+        "Proxy-Connection: Keep-Alive\r\n"
+        "\r\n"
+    ).encode("ascii")
+    sock.sendall(request)
+
+    response = b""
+    while b"\r\n\r\n" not in response:
+        chunk = sock.recv(4096)
+        if not chunk:
+            sock.close()
+            raise SystemExit("HTTP proxy closed before CONNECT completed.")
+        response += chunk
+        if len(response) > 65536:
+            sock.close()
+            raise SystemExit("HTTP proxy CONNECT response is too large.")
+
+    status_line = response.split(b"\r\n", 1)[0].decode("latin1", errors="replace")
+    if " 200 " not in status_line and not status_line.endswith(" 200"):
+        sock.close()
+        raise SystemExit(f"HTTP proxy CONNECT failed: {status_line}")
+    sock.settimeout(None)
+    preloaded = response.split(b"\r\n\r\n", 1)[1]
+    return BufferedSocket(sock, preloaded)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Deploy a static site archive over password SSH.")
     parser.add_argument("--config", required=True)
@@ -38,6 +96,7 @@ def main() -> int:
     parser.add_argument("--archive", required=True)
     parser.add_argument("--remote-root", required=True)
     parser.add_argument("--domain", required=True)
+    parser.add_argument("--http-proxy", help="Optional HTTP CONNECT proxy in host:port format.")
     args = parser.parse_args()
 
     config_path = Path(args.config)
@@ -62,14 +121,17 @@ def main() -> int:
 
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    port = int(host.get("port") or 22)
+    sock = open_http_proxy_tunnel(args.http_proxy, host["host"], port)
     client.connect(
         hostname=host["host"],
-        port=int(host.get("port") or 22),
+        port=port,
         username=host["user"],
         password=host["password"],
         timeout=20,
         banner_timeout=20,
         auth_timeout=20,
+        sock=sock,
     )
 
     try:
@@ -115,6 +177,7 @@ def main() -> int:
                     "domain": args.domain,
                     "remoteRoot": remote_root,
                     "archive": str(archive_path),
+                    "httpProxy": bool(args.http_proxy),
                 },
                 ensure_ascii=False,
                 indent=2,

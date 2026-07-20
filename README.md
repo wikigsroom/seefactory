@@ -15,6 +15,26 @@
 
 ## Changelog
 
+### 2026-07-20 - 公开渠道置灰与不可选状态
+
+- `ModelCapability` 新增 `publicVisible`，将“是否展示”和 `publicEnabled` 的“是否可选”拆分为两个独立控制项。
+- 用户端只返回显式可见的渠道；测试中、维护中、暂未开放或价格待配置的渠道继续展示，但不会成为默认渠道。
+- `channelOffers` 和公开模型响应新增 `selectable`、`availabilityStatus`、`disabledReason`，OpenAPI 同步补齐 `ChannelOfferPublic` 契约。
+- 报价与生成服务在服务端再次校验渠道必须显式可见、在线、公开可选且价格配置完成，不能通过手工请求绕过前端置灰状态。
+- App、Main、TMA、微信、支付宝、抖音、QQ、APK Web 和 PC Dashboard 均增加灰态、不可点击、不可提交和不可用原因展示；所有渠道不可选时显示“渠道配置中/暂无可用渠道”。
+- Admin 增加“用户端可见”和“用户端可选”两个配置项及列表状态，关闭可见后完全隐藏，保持可见但关闭可选时用户端置灰。
+- Provider 渠道同步脚本会为当前清洗后的 49 个渠道显式写入 `publicVisible=true`，旧数据不会因缺少字段被意外公开。
+- 新增后端五种渠道状态回归测试，用户端契约测试同步检查不可选字段、默认渠道选择和锁定图标。
+- 主 H5、TMA、微信、支付宝、抖音、QQ、APK Web、Dashboard 和 Admin 已完成生产构建验证；小程序产物仍需分别在对应平台开发者工具中上传发布。
+
+### 2026-07-20 - 微信小程序凭据切换与重新编译
+
+- 微信小程序工程切换至“灵镜工厂”AppID，并同步更新构建产物校验契约。
+- 后端本地与生产环境同步更新对应的微信 AppID/AppSecret；AppSecret 仅保存在受忽略环境文件中。
+- 重新编译微信生产小程序并校验运行端、生产 API 地址、开发者工具工程配置和产物布局。
+- 重启生产 API 后，通过微信 `jscode2session` 响应验证新凭据已加载；最终端到端登录仍需真实小程序临时 `code`。
+- 新 AppID 的 request/uploadFile/downloadFile 合法域名需在微信公众平台单独确认，旧 AppID 设置不会自动继承。
+
 ### 2026-07-17 - 生成核心六项能力融合
 
 参考后续仓库 `sidclouds/ALADDIN_AI_APP` 的功能实现，仅融合

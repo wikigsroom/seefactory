@@ -1,5 +1,5 @@
-import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -15,11 +15,71 @@ const targets = requestedTargetRoots.length
     branch,
     targetRoot: resolve(root, "frontend", branch)
   }));
-const sharedFiles = [
-  "src/pages/tool/index.jsx",
-  "src/pages/work-detail/index.jsx",
-  "src/components/WorkMedia.jsx",
-  "src/utils/upload.js"
+const protectedSourceFiles = {
+  main: new Set(),
+  tma: new Set([
+    "src/platform/login.js",
+    "src/platform/payment.js"
+  ]),
+  wechat: new Set([
+    "src/platform/login.js",
+    "src/platform/payment.js"
+  ]),
+  alipay: new Set([
+    "src/app.config.js",
+    "src/platform/login.js",
+    "src/platform/payment.js"
+  ]),
+  douyin: new Set([
+    "src/app.config.js",
+    "src/platform/login.js",
+    "src/platform/payment.js"
+  ]),
+  qq: new Set([
+    "src/app.config.js",
+    "src/platform/login.js",
+    "src/platform/payment.js"
+  ]),
+  apk: new Set([
+    "src/app.jsx",
+    "src/hooks/useAuthState.js",
+    "src/hooks/useAuthStatus.js",
+    "src/pages/agent/index.jsx",
+    "src/pages/index/index.jsx",
+    "src/pages/login/index.jsx",
+    "src/pages/mine/index.jsx",
+    "src/pages/wallet/index.jsx",
+    "src/pages/workflow-cases/index.jsx",
+    "src/pages/workflow-linear/index.jsx",
+    "src/pages/workflow-purchases/index.jsx",
+    "src/pages/workflow-runs/detail/index.jsx",
+    "src/pages/works/index.jsx",
+    "src/platform/deeplink.js",
+    "src/platform/externalAuth.js",
+    "src/platform/login.js",
+    "src/platform/payment.js",
+    "src/services/api.js",
+    "src/utils/storage.js"
+  ])
+};
+
+function toPosix(file) {
+  return file.replace(/\\/g, "/");
+}
+
+function listFiles(directory) {
+  return readdirSync(directory).flatMap((name) => {
+    const file = resolve(directory, name);
+    return statSync(file).isDirectory() ? listFiles(file) : [file];
+  });
+}
+
+const sourceFiles = listFiles(resolve(sourceRoot, "src"));
+const sharedSourceFiles = sourceFiles.map((file) => toPosix(relative(sourceRoot, file)));
+const requiredLoginExports = [
+  "readTelegramLaunchParams",
+  "getTelegramInitDataFromLaunchParams",
+  "getTelegramUserFromInitData"
 ];
 
 function source(file) {
@@ -32,54 +92,28 @@ function updateFile(file, transform) {
   if (after !== before) writeFileSync(file, after, "utf8");
 }
 
-const sourceApi = source("src/services/api.js");
-const apiFunctions = sourceApi.match(/export async function prepareWorkReuseContext[\s\S]*?(?=export async function createGenerationTask)/)?.[0];
-if (!apiFunctions) throw new Error("Unable to locate generation reuse API block.");
-
-const sourceCss = source("src/app.css");
 const sourceReadme = source("README.md");
 const changelogHeading = "## Changelog";
 const changelogStart = sourceReadme.indexOf(`\n${changelogHeading}\n`);
 const appChangelog = changelogStart >= 0 ? sourceReadme.slice(changelogStart + 1).trim() : "";
 if (!appChangelog) throw new Error("Unable to locate App Changelog.");
-const channelStart = sourceCss.indexOf(".tool-channel-head {");
-const channelEnd = sourceCss.indexOf("\n.tool-option-grid {", channelStart);
-const mediaStart = sourceCss.indexOf(".interactive-media-frame.previewing {");
-const mediaEnd = sourceCss.indexOf("\n.video-preview-badge {", mediaStart);
-if ([channelStart, channelEnd, mediaStart, mediaEnd].some((value) => value < 0)) {
-  throw new Error("Unable to locate generation core CSS blocks.");
-}
-const cssBlock = [
-  "/* generation-core-sync:start */",
-  sourceCss.slice(channelStart, channelEnd).trim(),
-  sourceCss.slice(mediaStart, mediaEnd).trim(),
-  "/* generation-core-sync:end */"
-].join("\n\n");
 
 for (const { branch, targetRoot } of targets) {
-  for (const file of sharedFiles) copyFileSync(resolve(sourceRoot, file), resolve(targetRoot, file));
+  const protectedFiles = protectedSourceFiles[branch];
+  if (!protectedFiles) throw new Error(`${branch}: protected source file policy missing.`);
+  for (const file of sharedSourceFiles) {
+    if (protectedFiles.has(file)) continue;
+    const destination = resolve(targetRoot, file);
+    mkdirSync(dirname(destination), { recursive: true });
+    copyFileSync(resolve(sourceRoot, file), destination);
+  }
+  const loginSource = readFileSync(resolve(targetRoot, "src/platform/login.js"), "utf8");
+  for (const exportName of requiredLoginExports) {
+    if (!loginSource.includes(`export function ${exportName}`)) {
+      throw new Error(`${branch}: platform login module must export ${exportName}.`);
+    }
+  }
   copyFileSync(resolve(sourceRoot, "scripts/verify-generation-core-upgrades.mjs"), resolve(targetRoot, "scripts/verify-generation-core-upgrades.mjs"));
-
-  updateFile(resolve(targetRoot, "src/services/api.js"), (value) => {
-    let next = value;
-    if (!next.includes("export async function prepareWorkReuseContext")) {
-      const anchor = "export async function createGenerationTask(payload)";
-      if (!next.includes(anchor)) throw new Error(`${branch}: API generation task anchor missing.`);
-      next = next.replace(anchor, `${apiFunctions}${anchor}`);
-    }
-    if (!/export function toApiWork\(item\)[\s\S]*?return normalizeWorkMedia\(\{\s*\.\.\.item,/.test(next)) {
-      next = next.replace(
-        /(export function toApiWork\(item\) \{[\s\S]*?return normalizeWorkMedia\(\{\r?\n)(\s*)/,
-        "$1$2...item,\n$2"
-      );
-    }
-    return next;
-  });
-
-  updateFile(resolve(targetRoot, "src/app.css"), (value) => {
-    const withoutPrevious = value.replace(/\n?\/\* generation-core-sync:start \*\/[\s\S]*?\/\* generation-core-sync:end \*\/\n?/g, "\n");
-    return `${withoutPrevious.trimEnd()}\n\n${cssBlock}\n`;
-  });
 
   updateFile(resolve(targetRoot, "README.md"), (value) => {
     if (value.includes("### 2026-07-17 - 生成核心六项能力")) return value;
@@ -107,6 +141,9 @@ for (const { branch, targetRoot } of targets) {
 
 console.log(JSON.stringify({
   targets: targets.map(({ branch, targetRoot }) => ({ branch, targetRoot })),
-  sharedFiles,
-  patched: ["README.md", "src/services/api.js", "src/app.css", "package.json", "scripts/verify-runtime-contract.mjs"]
+  sharedSourceFiles,
+  protectedSourceFiles: Object.fromEntries(
+    targets.map(({ branch }) => [branch, [...protectedSourceFiles[branch]]])
+  ),
+  patched: ["README.md", "package.json", "scripts/verify-runtime-contract.mjs"]
 }, null, 2));
