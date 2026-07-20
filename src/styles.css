@@ -6615,6 +6615,20 @@ body::before {
   background: rgba(98, 230, 209, 0.09);
 }
 
+.generation-channel-grid button:disabled {
+  border-color: rgba(148, 163, 184, 0.16);
+  color: var(--muted);
+  background: rgba(15, 23, 42, 0.34);
+  box-shadow: inset 3px 0 0 rgba(148, 163, 184, 0.2);
+  cursor: not-allowed;
+  filter: saturate(0.35);
+  opacity: 0.72;
+}
+
+.generation-channel-grid button:disabled b {
+  color: var(--muted);
+}
+
 .generation-channel-grid button img,
 .generation-channel-grid button > svg {
   width: 30px;

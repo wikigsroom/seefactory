@@ -30,6 +30,9 @@ type ChannelOffer = {
   pricingVersion?: number;
   latencyMs?: number;
   qualityLabel?: string;
+  selectable: boolean;
+  availabilityStatus?: string;
+  disabledReason?: string;
   recommended?: boolean;
 };
 
@@ -4101,6 +4104,9 @@ function toolChannelOffers(tool: Tool, mode?: ToolMode): ChannelOffer[] {
         pricingVersion: Math.max(1, Number(value.pricingVersion || 1)),
         latencyMs: Math.max(0, Number(value.latencyMs || 0)),
         qualityLabel: String(value.qualityLabel || ""),
+        selectable: value.selectable !== false,
+        availabilityStatus: String(value.availabilityStatus || "available"),
+        disabledReason: String(value.disabledReason || ""),
         recommended: Boolean(value.recommended)
       };
     })
@@ -4110,8 +4116,8 @@ function toolChannelOffers(tool: Tool, mode?: ToolMode): ChannelOffer[] {
 function defaultToolChannelOfferId(tool: Tool, mode?: ToolMode) {
   const offers = toolChannelOffers(tool, mode);
   const configured = String(toolModeOptions(tool, mode).defaultChannelOfferId || "");
-  if (configured && offers.some((offer) => offer.id === configured)) return configured;
-  return (offers.find((offer) => offer.recommended) || offers[0])?.id || "";
+  if (configured && offers.some((offer) => offer.id === configured && offer.selectable)) return configured;
+  return (offers.find((offer) => offer.recommended && offer.selectable) || offers.find((offer) => offer.selectable))?.id || "";
 }
 
 function toolOptionStrings(tool: Tool, mode: ToolMode | undefined, key: string) {
@@ -4340,10 +4346,11 @@ function CreatePanel({
   const runForm = selectedTool ? toolRunForm(selectedTool, actualModeKey, values) : undefined;
   const previewUrl = generationPreviewUrl(activeTask, activeWork);
   const channelOffers = selectedTool ? toolChannelOffers(selectedTool, selectedMode) : [];
-  const effectiveChannelOfferId = channelOffers.some((offer) => offer.id === channelOfferId)
+  const effectiveChannelOfferId = channelOffers.some((offer) => offer.id === channelOfferId && offer.selectable)
     ? channelOfferId
     : selectedTool ? defaultToolChannelOfferId(selectedTool, selectedMode) : "";
   const selectedChannelOffer = channelOffers.find((offer) => offer.id === effectiveChannelOfferId);
+  const channelSelectionUnavailable = channelOffers.length > 0 && !channelOffers.some((offer) => offer.selectable);
   const quotePayloadResult = runForm ? buildWorkflowRunPayload(runForm, values) : null;
   const quoteInput = quotePayloadResult?.ok ? quotePayloadResult.payload.input as Record<string, unknown> : {};
   const generationRequest = selectedTool && quotePayloadResult?.ok ? {
@@ -4524,7 +4531,7 @@ function CreatePanel({
       return;
     }
     if (channelOffers.length && !effectiveChannelOfferId) {
-      onToast({ title: "请选择可用生成渠道。", tone: "danger" });
+      onToast({ title: channelSelectionUnavailable ? "当前暂无可用生成渠道。" : "请选择可用生成渠道。", tone: "danger" });
       return;
     }
     setBusy("submit");
@@ -4652,7 +4659,7 @@ function CreatePanel({
           <div className="generation-channel-section">
             <div className="draft-head">
               <h3>生成渠道</h3>
-              <span>{quoteLoading ? "报价同步中" : generationQuote ? "报价已锁定" : "选择后自动报价"}</span>
+              <span>{channelSelectionUnavailable ? "渠道配置中" : quoteLoading ? "报价同步中" : generationQuote ? "报价已锁定" : "选择后自动报价"}</span>
             </div>
             <div className="generation-channel-grid">
               {channelOffers.map((offer) => (
@@ -4660,6 +4667,7 @@ function CreatePanel({
                   type="button"
                   key={offer.id}
                   className={effectiveChannelOfferId === offer.id ? "active" : ""}
+                  disabled={!offer.selectable}
                   onClick={() => {
                     setChannelOfferId(offer.id);
                     setGenerationQuote(null);
@@ -4669,7 +4677,7 @@ function CreatePanel({
                   {offer.logoUrl ? <img src={offer.logoUrl} alt="" /> : <Icon name="nodes" />}
                   <span>
                     <strong>{offer.name}</strong>
-                    <small>{offer.qualityLabel || (offer.latencyMs ? `约 ${Math.ceil(offer.latencyMs / 1000)} 秒` : "可立即提交")}</small>
+                    <small>{offer.selectable ? offer.qualityLabel || (offer.latencyMs ? `约 ${Math.ceil(offer.latencyMs / 1000)} 秒` : "可立即提交") : offer.disabledReason || "暂不可用"}</small>
                   </span>
                   <b>{offer.pricePoints} 点</b>
                 </button>
@@ -4692,7 +4700,7 @@ function CreatePanel({
         />
 
         <div className="case-action-buttons">
-          <Button onClick={submitGeneration} disabled={Boolean(busy) || taskIsActive(activeTask) || isWorkflowUploadBusy(uploadState)}>
+          <Button onClick={submitGeneration} disabled={Boolean(busy) || taskIsActive(activeTask) || isWorkflowUploadBusy(uploadState) || channelSelectionUnavailable}>
             <Icon name="play" />
             {busy === "submit" ? "提交中" : "开始生成"}
           </Button>
