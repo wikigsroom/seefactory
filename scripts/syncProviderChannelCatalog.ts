@@ -108,6 +108,7 @@ async function main() {
         $set: {
           name: item.upstreamModelName,
           publicName: providerModelPublicName(item),
+          publicEnabled: false,
           qualityLabel: channel.label,
           publicSort: channel.publicSort,
           modality: item.modality,
@@ -118,6 +119,7 @@ async function main() {
           nodeType: item.nodeType,
           inputModalities: capability.inputModalities,
           outputModalities: capability.outputModalities,
+          status: "testing",
           deletedAt: null,
           deletedBy: null,
           schema: {
@@ -138,8 +140,6 @@ async function main() {
           }
         },
         $setOnInsert: {
-          publicEnabled: false,
-          status: "testing",
           pricePoints: 0,
           priceCents: 0,
           latencyMs: 1000,
