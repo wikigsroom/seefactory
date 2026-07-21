@@ -31,21 +31,19 @@ export type ProviderGenerationToolDefinition = {
 
 export const providerRecommendedGenerationToolKeys = new Set([
   "provider-gpt-image-2-image",
-  "provider-gemini-image-image",
-  "provider-grok-imagine-image-pro-image",
   "provider-nano-banana-image",
+  "provider-grok-imagine-image-pro-image",
   "provider-seedance-2-0-video",
-  "provider-kling-video-video",
   "provider-sora-2-video",
-  "provider-wan-2-7-video"
+  "provider-kling-video-video"
 ]);
 
 const categoryOrder: Record<ProviderGenerationCategory, string[]> = {
   image: [
     "gpt-image-2",
-    "gemini-image",
-    "grok-imagine-image-pro",
     "nano-banana",
+    "grok-imagine-image-pro",
+    "gemini-image",
     "kling-image",
     "midjourney",
     "qwen-image",
@@ -54,8 +52,8 @@ const categoryOrder: Record<ProviderGenerationCategory, string[]> = {
   ],
   video: [
     "seedance-2-0",
-    "kling-video",
     "sora-2",
+    "kling-video",
     "wan-2-7",
     "veo-3-1",
     "pika-1-5",

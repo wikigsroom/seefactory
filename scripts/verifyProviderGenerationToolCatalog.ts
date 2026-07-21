@@ -17,7 +17,18 @@ const assignedModelKeys = definitions.flatMap((definition) => definition.modelKe
 assert.equal(definitions.length, 18);
 assert.equal(imageTools.length, 9);
 assert.equal(videoTools.length, 9);
-assert.equal(recommendedTools.length, 8);
+assert.equal(recommendedTools.length, 6);
+assert.deepEqual(
+  recommendedTools.map((definition) => definition.toolKey),
+  [
+    "provider-gpt-image-2-image",
+    "provider-nano-banana-image",
+    "provider-grok-imagine-image-pro-image",
+    "provider-seedance-2-0-video",
+    "provider-sora-2-video",
+    "provider-kling-video-video"
+  ]
+);
 assert.equal(generationModels.length, 43);
 assert.equal(textModels.length, 6);
 assert.equal(assignedModelKeys.length, 43);
