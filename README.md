@@ -15,6 +15,12 @@
 
 ## Changelog
 
+### 2026-07-21 - 微信首页 Logo 迁移至 sidcloud.cn OSS
+
+- 微信小程序首页顶部 Logo 原先引用包内 `/static/logo-hero.png`，现已上传至 `https://sf-oss.sidcloud.cn/branding/seefactory/home/2026/07/lAJalmQyrdKWH7PXSK.png` 并改用该绝对 HTTPS 地址。
+- OSS 回读文件大小为 89,776 字节，SHA-256 为 `DCA4E06F0AF614E13E23CF1BCC416761231918ACC5E6A59C158F9A5022CB0430`，与微信源码中的 `logo-hero.png` 完全一致。
+- 后端 AppConfig 初始值和公开接口兜底值同步改为该 OSS 地址；微信生产产物新增域名与本地回退防回归检查。
+
 ### 2026-07-21 - Provider 端点协议与 Nano Banana 全链路对齐
 
 - Provider 模型同步改为实时读取上游 `/v1/models` 的 `supported_endpoint_types`，并将端点类型、选中端点、协议路由、媒体 Chat 适配器和可路由状态写入模型能力 Schema；显式空端点或不兼容端点保持可见但不可选，不再按图片/视频类型猜测接口。
