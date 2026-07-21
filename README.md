@@ -137,6 +137,7 @@ pnpm backend:bootstrap-admin
 - `sub2api.gpt-image-2` 固定使用 `/v1/images/generations`；`tuzi.gpt-image-2`、Nano Banana 与 Gemini Image 保持 `/v1/chat/completions` 媒体适配。当前汇总为 Chat 39、原生图片 10、原生视频 0。
 - Provider 同步失败和异步轮询失败统一持久化 `providerRequestId`、`upstreamHttpStatus`、请求/响应载荷与详细错误；同步失败也会创建并关联失败的 `ProviderJob`。
 - 端点目录、同步脚本、NewAPI 媒体适配和 ProviderJob 契约均增加离线回归；没有提交真实生图或生视频请求。
+- 提交 `2ce1d18` 已推送并部署；生产目录回读为 49/49 可路由、Chat 39、原生图片 10、公开可用 28、`sidcloud` 可用 0，部署站点烟测通过。
 
 ### 2026-07-17 - 生成渠道、报价、复用与上传契约
 
