@@ -21,6 +21,14 @@ export function publicChannelAvailability(model: Record<string, unknown>): Publi
   const schema = recordOf(model.schema);
   const customReason = typeof schema.disabledReason === "string" ? schema.disabledReason.trim() : "";
 
+  const providerKey = String(model.providerKey || model.provider || "").trim();
+  if (schema.endpointRoutable === false || (providerKey === "newapi" && schema.endpointRoutable !== true)) {
+    return {
+      selectable: false,
+      availabilityStatus: "disabled",
+      disabledReason: customReason || "上游接口协议暂不支持"
+    };
+  }
   if (schema.pricingPending === true) {
     return { selectable: false, availabilityStatus: "pricing_pending", disabledReason: customReason || "价格配置中" };
   }

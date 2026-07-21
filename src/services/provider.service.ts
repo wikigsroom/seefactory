@@ -18,6 +18,12 @@ import {
   filterProviderModelsByChannelPrefix,
   normalizeModelChannelPrefixes
 } from "../utils/providerModelChannels.js";
+import {
+  extractProviderEndpointTypes,
+  providerEndpointMetadataPresent,
+  selectProviderEndpointRoute,
+  type ProviderModelModality
+} from "../config/providerChannelCatalog.js";
 
 const ENCRYPTION_PREFIX = "enc:v1:";
 
@@ -74,7 +80,12 @@ function trimSlash(value: string) {
 
 function joinUrl(baseUrl: string, path = "/v1/models") {
   if (/^https?:\/\//.test(path)) return path;
-  return `${trimSlash(baseUrl)}${path.startsWith("/") ? "" : "/"}${path}`;
+  const normalizedBaseUrl = trimSlash(baseUrl);
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  if (normalizedBaseUrl.endsWith("/v1") && normalizedPath.startsWith("/v1/")) {
+    return `${normalizedBaseUrl}${normalizedPath.slice(3)}`;
+  }
+  return `${normalizedBaseUrl}${normalizedPath}`;
 }
 
 function extractModels(payload: unknown): ExtractedProviderModel[] {
@@ -121,26 +132,46 @@ function generationRuntimeDefaults(capability: any) {
   const modality = String(capability.modality || "");
   const capabilityKey = String(capability.capabilityKey || schema.capabilityKey || "");
   const isVideo = modality === "video" || nodeType.includes("video") || capabilityKey.includes("video");
-  if (!isVideo) {
+  const normalizedModality: ProviderModelModality = isVideo ? "video" : modality === "text" ? "text" : "image";
+  const endpointTypes = schema.endpointTypes ?? schema.supportedEndpointTypes ?? safeJson(schema.upstreamPricing).supportedEndpointTypes;
+  const selectedRoute = selectProviderEndpointRoute({
+    modality: normalizedModality,
+    endpointTypes,
+    schema
+  });
+  if (selectedRoute) {
+    const common = {
+      endpointType: selectedRoute.endpointType,
+      endpointTypes,
+      protocolRoute: selectedRoute.protocolRoute,
+      mediaChatAdapter: selectedRoute.mediaChatAdapter,
+      chatEndpoint: selectedRoute.endpointType === "openai" ? selectedRoute.endpoint : undefined,
+      generationMode: selectedRoute.generationMode,
+      endpoint: selectedRoute.endpoint
+    };
+    if (selectedRoute.generationMode === "async_polling") {
+      return {
+        ...common,
+        createEndpoint: selectedRoute.endpoint,
+        pollEndpoint: "/v1/video/generations/{{task_id}}",
+        taskIdPath: "task_id",
+        statusPath: "status",
+        resultUrlPath: "url",
+        pendingStatuses: ["queued", "pending", "processing", "running", "in_progress", "created"],
+        successStatuses: ["success", "succeeded", "completed", "complete", "done"],
+        failedStatuses: ["failed", "failure", "error", "cancelled", "canceled", "expired"]
+      };
+    }
     return {
-      generationMode: "sync_result",
-      endpoint: "/v1/images/generations",
-      timeoutMs: GENERATION_PROVIDER_REQUEST_TIMEOUT_MS,
-      responseUrlPath: "data.0.url"
+      ...common,
+      responseUrlPath: selectedRoute.endpointType === "image-generation" ? "data.0.url" : undefined
     };
   }
-  return {
-    generationMode: "async_polling",
-    createEndpoint: "/v1/video/generations",
-    timeoutMs: GENERATION_PROVIDER_REQUEST_TIMEOUT_MS,
-    pollEndpoint: "/v1/video/generations/{{task_id}}",
-    taskIdPath: "task_id",
-    statusPath: "status",
-    resultUrlPath: "url",
-    pendingStatuses: ["queued", "pending", "processing", "running", "in_progress", "created"],
-    successStatuses: ["success", "succeeded", "completed", "complete", "done"],
-    failedStatuses: ["failed", "failure", "error", "cancelled", "canceled", "expired"]
-  };
+  throw new ApiError(
+    503,
+    "PROVIDER_ENDPOINT_UNROUTABLE",
+    "The upstream model does not declare a supported endpoint protocol."
+  );
 }
 
 function newApiRuntimeConfig(provider: any, capability: any) {
@@ -157,8 +188,8 @@ function newApiRuntimeConfig(provider: any, capability: any) {
     ? configuredTimeoutMs
     : GENERATION_PROVIDER_REQUEST_TIMEOUT_MS;
   return {
-    ...generationRuntimeDefaults(capability),
     ...settings,
+    ...generationRuntimeDefaults(capability),
     ...schemaRuntime,
     timeoutMs: generationTimeoutMs,
     apiKey: decryptProviderApiKey(provider.apiKeyEncrypted) || settings.apiKey,
@@ -350,6 +381,14 @@ export async function mapProviderModelToCapability(providerModel: any, options: 
   const modelKey = String(options.modelKey || `${providerModel.providerKey}.${providerModel.upstreamModelName}`)
     .replace(/[^a-z0-9._-]/gi, "-")
     .slice(0, 120);
+  const existingCapability: any = await ModelCapabilityModel.findOne({ modelKey, deletedAt: null })
+    .select("publicName publicVisible publicEnabled qualityLabel pricingVersion publicSort pricePoints priceCents schema")
+    .lean();
+  const requestedSchema = safeJson(options.schema);
+  const effectiveSchema = { ...safeJson(existingCapability?.schema), ...requestedSchema };
+  const modality = String(options.modality || defaults.modality) as ProviderModelModality;
+  const endpointTypes = extractProviderEndpointTypes(providerModel.raw);
+  const selectedRoute = selectProviderEndpointRoute({ modality, endpointTypes, schema: effectiveSchema });
   const schema = {
     protocol: "QuantumNous/new-api-compatible",
     nodeType,
@@ -357,13 +396,21 @@ export async function mapProviderModelToCapability(providerModel: any, options: 
     capabilityKey: options.capabilityKey || defaults.capabilityKey,
     inputModalities: defaults.inputModalities,
     outputModalities: defaults.outputModalities,
-    ...(safeJson(options.schema))
+    ...effectiveSchema,
+    endpointTypes,
+    supportedEndpointTypes: endpointTypes,
+    selectedEndpointType: selectedRoute?.endpointType || null,
+    selectedEndpoint: selectedRoute?.endpoint || null,
+    endpointType: selectedRoute?.endpointType || null,
+    protocolRoute: selectedRoute?.protocolRoute || null,
+    mediaChatAdapter: selectedRoute?.mediaChatAdapter || false,
+    endpointMetadataPresent: providerEndpointMetadataPresent(providerModel.raw),
+    endpointRoutable: Boolean(selectedRoute),
+    endpointRoutingError: selectedRoute ? null : "upstream_endpoint_not_supported",
+    disabledReason: selectedRoute ? effectiveSchema.disabledReason : "上游接口协议暂不支持"
   };
   const priceCents = numericOption(options, "priceCents", "pricePoints", 0);
   const latencyMs = numericOption(options, "latencyMs", "latencyMs", 1000);
-  const existingCapability: any = await ModelCapabilityModel.findOne({ modelKey, deletedAt: null })
-    .select("publicName publicVisible publicEnabled qualityLabel pricingVersion publicSort pricePoints priceCents")
-    .lean();
   const existingPrice = Number(existingCapability?.pricePoints ?? existingCapability?.priceCents ?? priceCents);
   const pricingVersion = options.pricingVersion !== undefined
     ? Math.max(1, numericOption(options, "pricingVersion", "pricingVersion", 1))
@@ -372,7 +419,7 @@ export async function mapProviderModelToCapability(providerModel: any, options: 
       : 1;
   const modelUpdate: Record<string, unknown> = {
     name: options.name || providerModel.upstreamModelName,
-    modality: options.modality || defaults.modality,
+    modality,
     providerKey: providerModel.providerKey,
     provider: providerModel.providerKey,
     upstreamModelName: providerModel.upstreamModelName,
@@ -385,11 +432,11 @@ export async function mapProviderModelToCapability(providerModel: any, options: 
     latencyMs,
     publicName: typeof options.publicName === "string" ? options.publicName.trim() : existingCapability?.publicName || options.name || providerModel.upstreamModelName,
     publicVisible: options.publicVisible !== undefined ? options.publicVisible !== false : existingCapability?.publicVisible !== false,
-    publicEnabled: options.publicEnabled !== undefined ? options.publicEnabled !== false : existingCapability?.publicEnabled !== false,
+    publicEnabled: Boolean(selectedRoute) && (options.publicEnabled !== undefined ? options.publicEnabled !== false : existingCapability?.publicEnabled !== false),
     qualityLabel: typeof options.qualityLabel === "string" ? options.qualityLabel.trim() : existingCapability?.qualityLabel || "",
     pricingVersion,
     publicSort: options.publicSort !== undefined ? numericOption(options, "publicSort", "publicSort", 0) : Number(existingCapability?.publicSort || 0),
-    status: options.status || "online",
+    status: selectedRoute ? options.status || "online" : "testing",
     schema
   };
   if (typeof options.logoUrl === "string") {
@@ -469,7 +516,8 @@ export async function pollGenerationProviderJob(job: any): Promise<NewApiAttempt
       upstreamModelName: job.upstreamModelName,
       modality: "video",
       nodeType: "text_to_video",
-      capabilityKey: "video.generate"
+      capabilityKey: "video.generate",
+      schema: { endpointTypes: ["openai-video"] }
     })
   };
   return pollNewApiGenerationJob(legacyProvider, job);

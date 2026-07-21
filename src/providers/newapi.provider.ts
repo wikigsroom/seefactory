@@ -80,6 +80,13 @@ type ProviderConfig = {
   nodeType?: string;
   modality?: string;
   capabilityKey?: string;
+  endpointType?: string;
+  endpointTypes?: string[];
+  supportedEndpointTypes?: string[];
+  supported_endpoint_types?: string[];
+  protocolRoute?: string;
+  mediaChatAdapter?: boolean;
+  chatEndpoint?: string;
   headers?: Record<string, string>;
 };
 
@@ -101,6 +108,8 @@ export type NewApiProviderTestOptions = {
   prompt?: string;
   toolKey?: string;
   params?: Record<string, unknown>;
+  inputAssets?: NewApiGenerationInput["inputAssets"];
+  inputAssetSlots?: NewApiGenerationInput["inputAssetSlots"];
 };
 
 export type NewApiProviderTestResult = {
@@ -151,7 +160,15 @@ function trimSlash(value: string) {
 
 function joinUrl(baseUrl: string, endpoint = "/v1/images/generations") {
   if (/^https?:\/\//.test(endpoint)) return endpoint;
-  return `${trimSlash(baseUrl)}${endpoint.startsWith("/") ? "" : "/"}${endpoint}`;
+  const normalizedBaseUrl = trimSlash(baseUrl);
+  const normalizedEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+  if (normalizedBaseUrl.endsWith("/v1") && normalizedEndpoint.startsWith("/v1/")) {
+    return `${normalizedBaseUrl}${normalizedEndpoint.slice(3)}`;
+  }
+  if (normalizedBaseUrl.endsWith("/v1") && normalizedEndpoint.startsWith("/v1beta/")) {
+    return `${normalizedBaseUrl.slice(0, -3)}${normalizedEndpoint}`;
+  }
+  return `${normalizedBaseUrl}${normalizedEndpoint}`;
 }
 
 function safeOrigin(url: string) {
@@ -183,10 +200,60 @@ function resolveGenerationMode(config: ProviderConfig) {
   return isVideoConfig(config) ? "async_polling" : "sync_result";
 }
 
-function resolveCreateEndpoint(config: ProviderConfig) {
-  return config.createEndpoint || config.endpoint || (
-    resolveGenerationMode(config) === "async_polling" ? "/v1/video/generations" : "/v1/images/generations"
-  );
+type NewApiEndpointType = "openai" | "image-generation" | "openai-video" | "gemini" | "custom";
+
+function normalizeEndpointType(value: unknown): NewApiEndpointType | undefined {
+  const normalized = String(value || "").trim().toLowerCase().replace(/_/g, "-");
+  if (normalized === "openai" || normalized === "chat" || normalized === "chat-completions") return "openai";
+  if (normalized === "image-generation" || normalized === "images") return "image-generation";
+  if (normalized === "openai-video" || normalized === "video-generation" || normalized === "videos") return "openai-video";
+  if (normalized === "gemini" || normalized === "google-gemini") return "gemini";
+  if (normalized === "custom") return "custom";
+  return undefined;
+}
+
+function resolveEndpointType(config: ProviderConfig): NewApiEndpointType {
+  const protocolRoute = String(config.protocolRoute || "").trim().toLowerCase();
+  if (protocolRoute === "openai_chat_media" || protocolRoute === "openai_chat") return "openai";
+  if (protocolRoute === "image_generation" || protocolRoute === "openai_image_generation") return "image-generation";
+  if (protocolRoute === "openai_video") return "openai-video";
+  if (protocolRoute === "gemini_media" || protocolRoute === "gemini") return "gemini";
+  const explicit = normalizeEndpointType(config.endpointType);
+  if (explicit) return explicit;
+  if (config.mediaChatAdapter === true) return "openai";
+  const advertised = [
+    ...(Array.isArray(config.endpointTypes) ? config.endpointTypes : []),
+    ...(Array.isArray(config.supportedEndpointTypes) ? config.supportedEndpointTypes : []),
+    ...(Array.isArray(config.supported_endpoint_types) ? config.supported_endpoint_types : [])
+  ].map(normalizeEndpointType).filter((item): item is NewApiEndpointType => Boolean(item));
+  if (isVideoConfig(config)) {
+    if (advertised.includes("openai-video")) return "openai-video";
+    if (advertised.includes("openai")) return "openai";
+    if (advertised.includes("gemini")) return "gemini";
+  } else {
+    if (advertised.includes("image-generation")) return "image-generation";
+    if (advertised.includes("openai")) return "openai";
+    if (advertised.includes("gemini")) return "gemini";
+  }
+  if (config.endpoint || config.createEndpoint) return "custom";
+  return isVideoConfig(config) ? "openai-video" : "image-generation";
+}
+
+function resolveCreateEndpoint(config: ProviderConfig, model?: string) {
+  const endpointType = resolveEndpointType(config);
+  // The endpoint advertised by the model is authoritative. This also overrides
+  // stale modality-derived endpoints persisted before endpoint metadata existed.
+  if (endpointType === "openai") return config.chatEndpoint || "/v1/chat/completions";
+  const endpoint = endpointType === "image-generation"
+    ? config.endpoint || "/v1/images/generations"
+    : endpointType === "openai-video"
+      ? config.createEndpoint || config.endpoint || "/v1/video/generations"
+      : endpointType === "gemini"
+        ? config.endpoint || "/v1beta/models/{{model}}:generateContent"
+        : config.createEndpoint || config.endpoint || (
+          resolveGenerationMode(config) === "async_polling" ? "/v1/video/generations" : "/v1/images/generations"
+        );
+  return model ? renderEndpointTemplate(endpoint, { model }) : endpoint;
 }
 
 function resolvePollEndpoint(config: ProviderConfig) {
@@ -289,6 +356,100 @@ function resolveModel(config: ProviderConfig, params: Record<string, unknown>) {
   return (requested && config.modelMap?.[requested]) || config.model || requested || "gpt-image-1";
 }
 
+function uniqueInputAssetUrls(input: NewApiGenerationInput) {
+  const urls = [
+    ...(input.inputAssets || []).map((asset) => asset.url),
+    ...Object.values(input.inputAssetSlots || {}).flatMap((assets) => assets.map((asset) => asset.url))
+  ].map((url) => String(url || "").trim()).filter(Boolean);
+  return [...new Set(urls)];
+}
+
+function googleImageSize(params: Record<string, unknown>, actualSize: string) {
+  const explicit = String(params.imageSize || params.image_size || "").trim().toUpperCase();
+  if (["1K", "2K", "4K"].includes(explicit)) return explicit;
+  const dimensions = normalizeResolution(params.resolution || params.size) || normalizeResolution(actualSize);
+  const longestSide = Math.max(dimensions?.width || 1024, dimensions?.height || 1024);
+  if (longestSide >= 3072) return "4K";
+  if (longestSide >= 1536) return "2K";
+  return "1K";
+}
+
+function isNanoOrGeminiImageModel(model: string, config: ProviderConfig) {
+  if (expectedAssetTypeFromConfig(config) !== "image") return false;
+  return /(nano[-_. ]?banana|gemini)/i.test(model);
+}
+
+function buildOpenAiMediaRequestBody(
+  input: NewApiGenerationInput,
+  config: ProviderConfig,
+  model: string,
+  inputAssetUrls: string[],
+  imageSize: ReturnType<typeof resolveImageSize>
+) {
+  const content = inputAssetUrls.length
+    ? [
+      { type: "text", text: input.prompt },
+      ...inputAssetUrls.map((url) => ({ type: "image_url", image_url: { url } }))
+    ]
+    : input.prompt;
+  const body: Record<string, unknown> = {
+    model,
+    messages: [{ role: "user", content }],
+    stream: false
+  };
+  if (isNanoOrGeminiImageModel(model, config)) {
+    body.extra_body = {
+      google: {
+        image_config: {
+          aspect_ratio: String(input.params.ratio || "1:1"),
+          image_size: googleImageSize(input.params, imageSize.size)
+        }
+      }
+    };
+  }
+  return body;
+}
+
+function buildGeminiMediaRequestBody(
+  input: NewApiGenerationInput,
+  config: ProviderConfig,
+  imageSize: ReturnType<typeof resolveImageSize>
+) {
+  const seen = new Set<string>();
+  const assets = [
+    ...(input.inputAssets || []),
+    ...Object.values(input.inputAssetSlots || {}).flat()
+  ].filter((asset) => {
+    const url = String(asset.url || "").trim();
+    if (!url || seen.has(url)) return false;
+    seen.add(url);
+    return true;
+  });
+  const expectedType = expectedAssetTypeFromConfig(config);
+  const parts: Array<Record<string, unknown>> = [
+    { text: input.prompt },
+    ...assets.map((asset) => ({
+      fileData: {
+        fileUri: asset.url,
+        mimeType: asset.mimeType || inferContentTypeFromUrl(asset.url)
+      }
+    }))
+  ];
+  const generationConfig: Record<string, unknown> = {
+    responseModalities: ["TEXT", expectedType === "video" ? "VIDEO" : "IMAGE"]
+  };
+  if (expectedType === "image") {
+    generationConfig.imageConfig = {
+      aspectRatio: String(input.params.ratio || "1:1"),
+      imageSize: googleImageSize(input.params, imageSize.size)
+    };
+  }
+  return {
+    contents: [{ role: "user", parts }],
+    generationConfig
+  };
+}
+
 function replaceTemplate(value: unknown, context: Record<string, unknown>): unknown {
   if (Array.isArray(value)) {
     return value.map((item) => replaceTemplate(item, context));
@@ -309,7 +470,7 @@ function replaceTemplate(value: unknown, context: Record<string, unknown>): unkn
 }
 
 function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, model: string) {
-  const inputAssetUrls = (input.inputAssets || []).map((asset) => asset.url).filter(Boolean);
+  const inputAssetUrls = uniqueInputAssetUrls(input);
   const assetSlots = Object.fromEntries(
     Object.entries(input.inputAssetSlots || {}).map(([slotKey, assets]) => [
       slotKey,
@@ -345,6 +506,12 @@ function buildRequestBody(input: NewApiGenerationInput, config: ProviderConfig, 
   };
   if (config.requestTemplate) {
     return replaceTemplate(config.requestTemplate, context);
+  }
+  if (resolveEndpointType(config) === "openai") {
+    return buildOpenAiMediaRequestBody(input, config, model, inputAssetUrls, imageSize);
+  }
+  if (resolveEndpointType(config) === "gemini") {
+    return buildGeminiMediaRequestBody(input, config, imageSize);
   }
   if (resolveGenerationMode(config) === "async_polling") {
     return {
@@ -422,6 +589,25 @@ function normalizeExtractedUrl(value: string) {
   return /^https?:\/\//.test(normalized) ? normalized : undefined;
 }
 
+function embeddedHttpUrls(value: string) {
+  const decoded = value.replace(/&amp;/g, "&").replace(/&#38;/g, "&").replace(/&quot;/g, "\"");
+  const urls: string[] = [];
+  const markdownPattern = /!?\[[^\]]*\]\((https?:\/\/[^\s<>]+?)\)/gi;
+  for (const match of decoded.matchAll(markdownPattern)) {
+    if (match[1]) urls.push(match[1]);
+  }
+  const httpPattern = /https?:\/\/[^\s<>"'`\])}]+/gi;
+  for (const match of decoded.matchAll(httpPattern)) {
+    if (match[0]) urls.push(match[0]);
+  }
+  return [...new Set(urls.map((url) => url.replace(/[.,;:!?]+$/, "")))];
+}
+
+function embeddedDataUrls(value: string) {
+  return [...value.matchAll(/data:(image|video)\/[a-z0-9.+-]+;base64,[a-z0-9+/_=-]+/gi)]
+    .map((match) => match[0]);
+}
+
 function isLikelyNonResultUrlKey(keyHint?: string) {
   const key = String(keyHint || "").toLowerCase();
   if (!key) return false;
@@ -472,13 +658,15 @@ function collectUrlCandidates(
   if (!value) return undefined;
   if (typeof value === "string") {
     if (isLikelyNonResultUrlKey(keyHint)) return undefined;
-    const url = normalizeExtractedUrl(value);
-    if (url && !isLikelyNonResultUrl(url)) {
-      candidates.push({
-        url,
-        score: scoreResultUrl(url, keyHint, depth),
-        order: candidates.length
-      });
+    const urls = [normalizeExtractedUrl(value), ...embeddedHttpUrls(value)].filter((url): url is string => Boolean(url));
+    for (const url of [...new Set(urls)]) {
+      if (!isLikelyNonResultUrl(url)) {
+        candidates.push({
+          url,
+          score: scoreResultUrl(url, keyHint, depth),
+          order: candidates.length
+        });
+      }
     }
     return undefined;
   }
@@ -554,6 +742,43 @@ function resolvePollingUrlForJob(input: {
   return providerEndpoint ? pollingUrl(input.baseUrl, providerEndpoint) : undefined;
 }
 
+function parsedStructuredString(value: string): unknown {
+  const fenced = value.match(/```(?:json)?\s*([\s\S]*?)\s*```/i)?.[1];
+  const candidate = fenced || (/^\s*[\[{]/.test(value) ? value : "");
+  if (!candidate) return undefined;
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    return undefined;
+  }
+}
+
+function findFirstValueForKeys(value: unknown, keys: string[]): unknown {
+  if (!value) return undefined;
+  if (typeof value === "string") {
+    const parsed = parsedStructuredString(value);
+    return parsed ? findFirstValueForKeys(parsed, keys) : undefined;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findFirstValueForKeys(item, keys);
+      if (found !== undefined && found !== null && found !== "") return found;
+    }
+    return undefined;
+  }
+  if (typeof value !== "object") return undefined;
+  const object = value as Record<string, unknown>;
+  for (const key of keys) {
+    const found = object[key];
+    if (found !== undefined && found !== null && found !== "") return found;
+  }
+  for (const item of Object.values(object)) {
+    const found = findFirstValueForKeys(item, keys);
+    if (found !== undefined && found !== null && found !== "") return found;
+  }
+  return undefined;
+}
+
 function extractPollingEndpoint(json: any, config: ProviderConfig) {
   return normalizePollingEndpoint(firstString(
     valueAtPath(json, config.pollUrlPath),
@@ -564,24 +789,55 @@ function extractPollingEndpoint(json: any, config: ProviderConfig) {
     json?.data?.data?.poll_url,
     json?.data?.data?.pollUrl,
     json?.result?.poll_url,
-    json?.result?.pollUrl
+    json?.result?.pollUrl,
+    findFirstValueForKeys(json?.choices, ["poll_url", "pollUrl", "polling_url", "pollingUrl"])
   ));
 }
 
-function findFirstBase64(value: unknown): string | undefined {
+function findFirstBase64(value: unknown, allowBare = false): string | undefined {
   if (!value) return undefined;
-  if (typeof value === "string" && value.length > 128 && /^[A-Za-z0-9+/=_-]+$/.test(value)) return value;
+  if (typeof value === "string") {
+    const dataUrl = embeddedDataUrls(value)[0];
+    if (dataUrl) return dataUrl;
+    if (allowBare && value.length > 128 && /^[A-Za-z0-9+/=_-]+$/.test(value)) return value;
+    const fencedJson = value.match(/```(?:json)?\s*([\s\S]*?)\s*```/i)?.[1];
+    const jsonCandidate = fencedJson || (/^\s*[\[{]/.test(value) ? value : "");
+    if (jsonCandidate) {
+      try {
+        return findFirstBase64(JSON.parse(jsonCandidate));
+      } catch {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
   if (Array.isArray(value)) {
     for (const item of value) {
-      const found = findFirstBase64(item);
+      const found = findFirstBase64(item, allowBare);
       if (found) return found;
     }
     return undefined;
   }
   if (typeof value === "object") {
     const object = value as Record<string, unknown>;
-    for (const key of ["b64_json", "base64", "image_base64", "data"]) {
-      const found = findFirstBase64(object[key]);
+    const structuredMimeType = String(object.mimeType || object.mime_type || "").trim().toLowerCase();
+    if (
+      structuredMimeType &&
+      /^(image|video)\/[a-z0-9.+-]+$/.test(structuredMimeType) &&
+      typeof object.data === "string" &&
+      object.data.length > 0 &&
+      /^[A-Za-z0-9+/=_-]+$/.test(object.data)
+    ) {
+      return `data:${structuredMimeType};base64,${object.data}`;
+    }
+    const preferredKeys = ["b64_json", "base64", "image_base64", "video_base64", "data", "content"];
+    for (const key of preferredKeys) {
+      const found = findFirstBase64(object[key], true);
+      if (found) return found;
+    }
+    for (const [key, item] of Object.entries(object)) {
+      if (preferredKeys.includes(key)) continue;
+      const found = findFirstBase64(item);
       if (found) return found;
     }
   }
@@ -606,7 +862,8 @@ function extractTaskId(json: any, config: ProviderConfig) {
     json?.data?.taskId,
     json?.data?.id,
     json?.result?.task_id,
-    json?.result?.id
+    json?.result?.id,
+    findFirstValueForKeys(json?.choices, ["task_id", "taskId", "job_id", "jobId"])
   );
 }
 
@@ -618,8 +875,21 @@ function extractStatus(json: any, config: ProviderConfig) {
     json?.data?.status,
     json?.data?.state,
     json?.result?.status,
-    json?.result?.state
+    json?.result?.state,
+    findFirstValueForKeys(json?.choices, ["status", "state"])
   ));
+}
+
+export function inspectNewApiMediaResponse(payload: unknown, config: Record<string, unknown> = {}) {
+  const providerConfig = config as ProviderConfig;
+  const configured = valueAtPath(payload, providerConfig.responseUrlPath || providerConfig.resultUrlPath);
+  return {
+    resultUrl: findFirstUrl(configured) || findFirstUrl(payload),
+    base64: findFirstBase64(configured) || findFirstBase64(payload),
+    taskId: extractTaskId(payload, providerConfig),
+    status: extractStatus(payload, providerConfig),
+    pollingEndpoint: extractPollingEndpoint(payload, providerConfig)
+  };
 }
 
 function renderEndpointTemplate(template: string, values: Record<string, unknown>) {
@@ -819,7 +1089,7 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
   const model = resolveModel(config, input.params);
   const body = buildRequestBody(input, config, model);
   const generationMode = resolveGenerationMode(config);
-  const endpoint = resolveCreateEndpoint(config);
+  const endpoint = resolveCreateEndpoint(config, model);
   const requestTimeoutMs = config.timeoutMs || GENERATION_PROVIDER_REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
@@ -865,10 +1135,13 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
     const base64 = findFirstBase64(configuredUrl) || findFirstBase64(json);
     const downloadOptions = { authorizationHeader: `Bearer ${apiKey}`, baseUrl };
     const expectedType = expectedAssetTypeFromConfig(config);
-    if (generationMode === "async_polling") {
-      const upstreamJobId = extractTaskId(json, config);
-      const upstreamStatus = extractStatus(json, config);
-      const providerPollingEndpoint = extractPollingEndpoint(json, config);
+    const upstreamJobId = extractTaskId(json, config);
+    const upstreamStatus = extractStatus(json, config);
+    const providerPollingEndpoint = extractPollingEndpoint(json, config);
+    const chatReturnedAsyncJob = resolveEndpointType(config) === "openai" && !resultUrl && !base64 && Boolean(
+      upstreamJobId || providerPollingEndpoint || pendingStatuses(config).includes(upstreamStatus)
+    );
+    if (generationMode === "async_polling" || chatReturnedAsyncJob) {
       const fallbackPollingEndpoint = upstreamJobId
         ? renderEndpointTemplate(resolvePollEndpoint(config), {
           task_id: upstreamJobId,
@@ -1090,6 +1363,8 @@ export async function testNewApiProviderConfig(
     toolKey: options.toolKey || "admin-newapi-test",
     prompt: options.prompt || "seeFactory admin NewAPI test",
     params,
+    inputAssets: options.inputAssets,
+    inputAssetSlots: options.inputAssetSlots,
     resultCount: 1
   };
   const model = resolveModel(config, params);
@@ -1103,7 +1378,7 @@ export async function testNewApiProviderConfig(
     providerName: provider.name,
     model,
     method,
-    endpoint: resolveCreateEndpoint(config),
+    endpoint: resolveCreateEndpoint(config, model),
     baseUrlOrigin: baseUrl ? safeOrigin(baseUrl) : undefined,
     timeoutMs,
     hasApiKey: Boolean(apiKey),

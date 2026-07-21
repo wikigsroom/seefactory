@@ -59,6 +59,16 @@ assert.equal(releaseStateDuringCatalogSync({
   pricingPending: false,
   existing: { status: "online", publicEnabled: true }
 }).publicEnabled, false);
+assert.equal(callablePublicationState({
+  channelPrefix: "tuzi",
+  pricingPending: false,
+  endpointRoutable: false
+}).publicEnabled, false);
+assert.equal(callablePublicationState({
+  channelPrefix: "tuzi",
+  pricingPending: false,
+  endpointRoutable: false
+}).disabledReason, "上游接口协议暂不支持");
 assert.equal(releaseStateDuringCatalogSync({
   channelPrefix: "tuzi",
   pricingPending: true,
@@ -79,6 +89,7 @@ for (const token of [
   "provider_model_listing_only",
   "generationSubmitted: false",
   "callablePublicationState",
+  "endpointRoutable: schema.endpointRoutable === true",
   "testProvider(provider)"
 ]) {
   assert.ok(publicationSource.includes(token), `callable publication must include ${token}`);

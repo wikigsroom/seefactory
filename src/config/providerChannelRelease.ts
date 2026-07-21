@@ -32,13 +32,19 @@ function forcedDisabledReason(channelPrefix: string, pricingPending: boolean) {
   return "";
 }
 
+function endpointDisabledReason(endpointRoutable: boolean | undefined) {
+  return endpointRoutable === false ? "上游接口协议暂不支持" : "";
+}
+
 export function releaseStateDuringCatalogSync(options: {
   channelPrefix: string;
   pricingPending: boolean;
+  endpointRoutable?: boolean;
   existing?: ExistingReleaseState;
 }): ProviderReleaseState {
   const existingSchema = recordOf(options.existing?.schema);
-  const disabledReason = forcedDisabledReason(options.channelPrefix, options.pricingPending);
+  const disabledReason = forcedDisabledReason(options.channelPrefix, options.pricingPending)
+    || endpointDisabledReason(options.endpointRoutable);
   if (disabledReason) {
     return {
       status: "testing",
@@ -63,8 +69,10 @@ export function releaseStateDuringCatalogSync(options: {
 export function callablePublicationState(options: {
   channelPrefix: string;
   pricingPending: boolean;
+  endpointRoutable?: boolean;
 }): ProviderReleaseState {
-  const disabledReason = forcedDisabledReason(options.channelPrefix, options.pricingPending);
+  const disabledReason = forcedDisabledReason(options.channelPrefix, options.pricingPending)
+    || endpointDisabledReason(options.endpointRoutable);
   if (disabledReason) {
     return {
       status: "testing",

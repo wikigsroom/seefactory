@@ -158,7 +158,8 @@ for (const pattern of [
   "provider: providerModel.providerKey",
   "priceCents,",
   "pricePoints: priceCents",
-  "status: options.status || \"online\"",
+  "status: selectedRoute ? options.status || \"online\" : \"testing\"",
+  "publicEnabled: Boolean(selectedRoute)",
   "const providerKey = capability.providerKey || capability.provider"
 ]) {
   assertIncludes(providerServiceSource, pattern, `Provider service contract must include ${pattern}.`);

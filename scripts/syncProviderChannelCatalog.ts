@@ -11,9 +11,13 @@ import {
   providerChannelDefinitions,
   providerChannelForModel,
   providerModelCatalog,
+  extractProviderEndpointTypes,
+  normalizeProviderEndpointTypes,
+  providerEndpointMetadataPresent,
   providerModelFamilyCatalog,
   providerModelKey,
-  providerModelPublicName
+  providerModelPublicName,
+  selectProviderEndpointRoute
 } from "../src/config/providerChannelCatalog.js";
 import {
   parseProviderUpstreamPricing,
@@ -22,6 +26,7 @@ import {
 import { ECONOMY_POINT_RATES } from "../src/services/economy.service.js";
 import { syncProviderGenerationTools } from "../src/services/provider-generation-tool-sync.service.js";
 import { releaseStateDuringCatalogSync } from "../src/config/providerChannelRelease.js";
+import { syncProviderModels, testProvider } from "../src/services/provider.service.js";
 
 const PRICING_PATH = "/api/pricing";
 
@@ -51,9 +56,17 @@ async function main() {
   const provider: any = await ProviderModel.findOne({ providerKey: "newapi", deletedAt: null });
   if (!provider) throw new Error("Provider newapi not found.");
 
-  const rawModels: any[] = await ProviderModelRawModel.find({ providerKey: "newapi" })
-    .select("upstreamModelName status")
-    .lean();
+  // Always route from the live /v1/models contract. Preview remains read-only;
+  // --apply refreshes the persisted snapshot after all catalog checks pass.
+  const liveModelsResult = await testProvider(provider);
+  if (!liveModelsResult.ok) {
+    throw new Error(liveModelsResult.error || "Provider model listing failed.");
+  }
+  const allowedPrefixes = providerChannelDefinitions.map((channel) => `${channel.prefix}.`);
+  const rawModels: any[] = (liveModelsResult.models || [])
+    .filter((item) => allowedPrefixes.some((prefix) => item.id.startsWith(prefix)))
+    .map((item) => ({ upstreamModelName: item.id, status: "available", raw: item.raw, syncedAt: new Date() }));
+  const rawModelByName = new Map(rawModels.map((item) => [String(item.upstreamModelName), item]));
   const actualIds = rawModels.map((item) => String(item.upstreamModelName)).sort();
   const catalogIds = providerModelCatalog.map((item) => item.upstreamModelName).sort();
   const missing = catalogIds.filter((id) => !actualIds.includes(id));
@@ -84,6 +97,27 @@ async function main() {
     ECONOMY_POINT_RATES.USD
   );
   const pricingByModelName = new Map(resolvedPricing.map((item) => [item.modelName, item]));
+  const endpointRoutingRows = providerModelCatalog.map((item) => {
+    const pricing = pricingByModelName.get(item.upstreamModelName);
+    if (!pricing) throw new Error(`Pricing definition missing for ${item.upstreamModelName}`);
+    const rawModel = rawModelByName.get(item.upstreamModelName) as any;
+    const rawHasEndpointMetadata = providerEndpointMetadataPresent(rawModel?.raw);
+    const endpointTypes = rawHasEndpointMetadata
+      ? extractProviderEndpointTypes(rawModel?.raw)
+      : normalizeProviderEndpointTypes(pricing.supportedEndpointTypes);
+    const existing = existingCapabilityByKey.get(providerModelKey(item.upstreamModelName)) as any;
+    const existingSchema = existing?.schema && typeof existing.schema === "object" ? existing.schema : {};
+    return {
+      item,
+      rawModel,
+      rawHasEndpointMetadata,
+      endpointTypes,
+      selectedRoute: selectProviderEndpointRoute({ modality: item.modality, endpointTypes, schema: existingSchema })
+    };
+  });
+  const endpointRoutingByModelName = new Map(
+    endpointRoutingRows.map((row) => [row.item.upstreamModelName, row])
+  );
   const fixedPricing = resolvedPricing.filter((item) => item.quotaType === 1);
   const meteredPricing = resolvedPricing.filter((item) => item.quotaType === 0);
   const providerToolsPreview = await syncProviderGenerationTools(false);
@@ -108,6 +142,16 @@ async function main() {
         .map((points) => [String(points), fixedPricing.filter((item) => item.pricePoints === points).length])
     ),
     meteredModels: meteredPricing.map((item) => item.modelName),
+    endpointRoutableCount: endpointRoutingRows.filter((row) => row.selectedRoute).length,
+    endpointUnroutableModels: endpointRoutingRows
+      .filter((row) => !row.selectedRoute)
+      .map((row) => row.item.upstreamModelName),
+    selectedEndpointTypeCounts: Object.fromEntries(
+      ["openai", "image-generation", "openai-video", "gemini"].map((endpointType) => [
+        endpointType,
+        endpointRoutingRows.filter((row) => row.selectedRoute?.endpointType === endpointType).length
+      ])
+    ),
     staleCapabilityCount,
     staleToolCount: providerToolsPreview.providerToolsDisabled + providerToolsPreview.legacyToolsDisabled,
     providerTools: providerToolsPreview,
@@ -143,6 +187,12 @@ async function main() {
   };
   provider.markModified("settings");
   await provider.save();
+  const modelSync = await syncProviderModels(provider);
+  if (!modelSync.ok || modelSync.syncedCount !== providerModelCatalog.length) {
+    throw new Error(
+      modelSync.error || `Provider model snapshot mismatch after sync: expected=${providerModelCatalog.length} actual=${modelSync.syncedCount}`
+    );
+  }
 
   for (const item of providerModelCatalog) {
     const channel = providerChannelForModel(item.upstreamModelName);
@@ -154,14 +204,24 @@ async function main() {
     const pricePoints = pricing.pricePoints ?? 0;
     const existing: any = existingCapabilityByKey.get(providerModelKey(item.upstreamModelName));
     const existingSchema = existing?.schema && typeof existing.schema === "object" ? existing.schema : {};
+    const routing = endpointRoutingByModelName.get(item.upstreamModelName)!;
+    const { rawModel, rawHasEndpointMetadata, endpointTypes, selectedRoute } = routing;
     const previousPricingVersion = Math.max(1, Number(existing?.pricingVersion || 1));
     const effectivePriceChanged = Number(existing?.pricePoints ?? existing?.priceCents ?? 0) !== pricePoints;
     const pricingVersion = effectivePriceChanged ? previousPricingVersion + 1 : previousPricingVersion;
-    const releaseState = releaseStateDuringCatalogSync({
+    const baseReleaseState = releaseStateDuringCatalogSync({
       channelPrefix: channel.prefix,
       pricingPending: !fixedPrice,
       existing
     });
+    const releaseState = selectedRoute ? baseReleaseState : {
+      ...baseReleaseState,
+      status: "testing" as const,
+      publicEnabled: false,
+      capabilityVerified: false,
+      callableConfigured: false,
+      disabledReason: "上游接口协议暂不支持"
+    };
     // Use the native collection so the migration also works while an older
     // production process is still running with a pre-channel Mongoose schema.
     await ModelCapabilityModel.collection.findOneAndUpdate(
@@ -197,6 +257,18 @@ async function main() {
             capabilityKey: capability.capabilityKey,
             inputModalities: capability.inputModalities,
             outputModalities: capability.outputModalities,
+            endpointTypes,
+            supportedEndpointTypes: endpointTypes,
+            endpointType: selectedRoute?.endpointType || null,
+            selectedEndpointType: selectedRoute?.endpointType || null,
+            selectedEndpoint: selectedRoute?.endpoint || null,
+            protocolRoute: selectedRoute?.protocolRoute || null,
+            mediaChatAdapter: selectedRoute?.mediaChatAdapter || false,
+            endpointMetadataPresent: rawHasEndpointMetadata || endpointTypes.length > 0,
+            endpointMetadataSource: rawHasEndpointMetadata ? "models" : endpointTypes.length > 0 ? "pricing" : "missing",
+            endpointMetadataSyncedAt: rawModel?.syncedAt || now,
+            endpointRoutable: Boolean(selectedRoute),
+            endpointRoutingError: selectedRoute ? null : "upstream_endpoint_not_supported",
             modelFamilyKey: item.familyKey,
             modelFamilyName: item.familyName,
             modelVariantName: item.variantName,

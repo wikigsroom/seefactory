@@ -8,6 +8,14 @@ assert.deepEqual(publicChannelAvailability({ status: "online", publicEnabled: tr
   availabilityStatus: "available",
   disabledReason: ""
 });
+assert.deepEqual(
+  publicChannelAvailability({ status: "online", publicEnabled: true, schema: { endpointRoutable: false } }),
+  { selectable: false, availabilityStatus: "disabled", disabledReason: "上游接口协议暂不支持" }
+);
+assert.equal(
+  publicChannelAvailability({ providerKey: "newapi", status: "online", publicEnabled: true, schema: {} }).selectable,
+  false
+);
 assert.equal(publicChannelAvailability({ status: "testing", publicEnabled: true, schema: {} }).disabledReason, "渠道测试中");
 assert.equal(publicChannelAvailability({ status: "offline", publicEnabled: true, schema: {} }).disabledReason, "渠道维护中");
 assert.equal(publicChannelAvailability({ status: "online", publicEnabled: false, schema: {} }).disabledReason, "暂未开放");
@@ -24,7 +32,7 @@ assert.ok(
   routes.includes("if (modelList.length) return Array.from(keys);"),
   "mode-level explicit model lists must not be expanded by tool-level labels"
 );
-for (const token of ["publicVisible: true", '"schema.pricingPending": { $ne: true }']) {
+for (const token of ["publicVisible: true", '"schema.pricingPending": { $ne: true }', '"schema.endpointRoutable": true']) {
   assert.ok(generation.includes(token), `generation submission must enforce ${token}`);
 }
 for (const token of ["ChannelOfferPublic:", "selectable:", "availabilityStatus:", "disabledReason:"]) {

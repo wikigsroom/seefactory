@@ -52,7 +52,8 @@ async function main() {
     const schema = recordOf(capability.schema);
     const release = callablePublicationState({
       channelPrefix: channel.prefix,
-      pricingPending: schema.pricingPending === true
+      pricingPending: schema.pricingPending === true,
+      endpointRoutable: schema.endpointRoutable === true
     });
     return { item, channel, capability, modelKey, release };
   });

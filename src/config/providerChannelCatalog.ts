@@ -1,5 +1,13 @@
 export type ProviderChannelType = "discount" | "stable";
 export type ProviderModelModality = "image" | "video" | "text";
+export type ProviderEndpointType = "openai" | "image-generation" | "openai-video" | "gemini";
+export type ProviderProtocolAdapter =
+  | "openai-chat-text"
+  | "openai-chat-image"
+  | "openai-chat-video"
+  | "openai-image-generation"
+  | "openai-video-generation"
+  | "gemini-generate-content";
 export type ProviderModelNodeType =
   | "text_to_text"
   | "text_to_image"
@@ -23,6 +31,199 @@ export type ProviderModelCatalogItem = {
   modality: ProviderModelModality;
   nodeType: ProviderModelNodeType;
 };
+
+export type ProviderEndpointRoute = {
+  endpointType: ProviderEndpointType;
+  endpoint: string;
+  adapter: ProviderProtocolAdapter;
+  protocolRoute: "openai_chat" | "openai_chat_media" | "openai_image_generation" | "openai_video" | "gemini";
+  mediaChatAdapter: boolean;
+  generationMode: "sync_result" | "async_polling";
+  manualOverride: boolean;
+};
+
+const KNOWN_ENDPOINT_TYPES = new Set<ProviderEndpointType>([
+  "openai",
+  "image-generation",
+  "openai-video",
+  "gemini"
+]);
+
+const ENDPOINT_TYPE_ALIASES: Record<string, ProviderEndpointType> = {
+  openai: "openai",
+  "chat-completions": "openai",
+  "chat_completion": "openai",
+  "image-generation": "image-generation",
+  "image_generation": "image-generation",
+  images: "image-generation",
+  "openai-video": "openai-video",
+  "openai_video": "openai-video",
+  video: "openai-video",
+  gemini: "gemini"
+};
+
+function record(value: unknown) {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function stringArray(value: unknown) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === "string") return value.split(",");
+  return [];
+}
+
+export function normalizeProviderEndpointTypes(value: unknown): ProviderEndpointType[] {
+  const normalized = stringArray(value)
+    .map((item) => ENDPOINT_TYPE_ALIASES[String(item || "").trim().toLowerCase()])
+    .filter((item): item is ProviderEndpointType => Boolean(item && KNOWN_ENDPOINT_TYPES.has(item)));
+  return [...new Set(normalized)];
+}
+
+export function providerEndpointMetadataPresent(raw: unknown) {
+  const source = record(raw);
+  return Object.prototype.hasOwnProperty.call(source, "supported_endpoint_types")
+    || Object.prototype.hasOwnProperty.call(source, "supportedEndpointTypes")
+    || Object.prototype.hasOwnProperty.call(source, "endpoint_types")
+    || Object.prototype.hasOwnProperty.call(source, "endpointTypes");
+}
+
+export function extractProviderEndpointTypes(raw: unknown): ProviderEndpointType[] {
+  const source = record(raw);
+  return normalizeProviderEndpointTypes(
+    source.supported_endpoint_types
+      ?? source.supportedEndpointTypes
+      ?? source.endpoint_types
+      ?? source.endpointTypes
+  );
+}
+
+function routeForEndpointType(
+  endpointType: ProviderEndpointType,
+  modality: ProviderModelModality,
+  manualOverride = false,
+  endpointOverride = ""
+): ProviderEndpointRoute | null {
+  if (endpointType === "openai") {
+    const adapter = modality === "image"
+      ? "openai-chat-image"
+      : modality === "video"
+        ? "openai-chat-video"
+        : "openai-chat-text";
+    return {
+      endpointType,
+      endpoint: endpointOverride || "/v1/chat/completions",
+      adapter,
+      protocolRoute: modality === "text" ? "openai_chat" : "openai_chat_media",
+      mediaChatAdapter: modality !== "text",
+      generationMode: "sync_result",
+      manualOverride
+    };
+  }
+  if (endpointType === "image-generation" && modality === "image") {
+    return {
+      endpointType,
+      endpoint: endpointOverride || "/v1/images/generations",
+      adapter: "openai-image-generation",
+      protocolRoute: "openai_image_generation",
+      mediaChatAdapter: false,
+      generationMode: "sync_result",
+      manualOverride
+    };
+  }
+  if (endpointType === "openai-video" && modality === "video") {
+    return {
+      endpointType,
+      endpoint: endpointOverride || "/v1/video/generations",
+      adapter: "openai-video-generation",
+      protocolRoute: "openai_video",
+      mediaChatAdapter: false,
+      generationMode: "async_polling",
+      manualOverride
+    };
+  }
+  if (endpointType === "gemini") {
+    // Gemini generateContent covers text and image media. Video generation uses
+    // a long-running operation contract and must be advertised separately.
+    if (modality === "video") return null;
+    return {
+      endpointType,
+      endpoint: endpointOverride || "/v1beta/models/{{model}}:generateContent",
+      adapter: "gemini-generate-content",
+      protocolRoute: "gemini",
+      mediaChatAdapter: false,
+      generationMode: "sync_result",
+      manualOverride
+    };
+  }
+  return null;
+}
+
+function endpointTypeFromOverride(override: Record<string, unknown>) {
+  const explicit = normalizeProviderEndpointTypes(
+    override.endpointType ?? override.selectedEndpointType
+  )[0];
+  if (explicit) return explicit;
+
+  const protocolRoute = String(override.protocolRoute || "").trim().toLowerCase();
+  if (protocolRoute === "openai_chat" || protocolRoute === "openai_chat_media") return "openai";
+  if (protocolRoute === "image_generation" || protocolRoute === "openai_image_generation") return "image-generation";
+  if (protocolRoute === "openai_video") return "openai-video";
+  if (protocolRoute === "gemini" || protocolRoute === "gemini_media") return "gemini";
+
+  const endpoint = String(override.chatEndpoint || override.createEndpoint || override.endpoint || "").trim().toLowerCase();
+  if (/\/chat\/completions(?:$|\?)/.test(endpoint)) return "openai";
+  if (/\/images\/generations(?:$|\?)/.test(endpoint)) return "image-generation";
+  if (/\/video\/generations(?:$|\?|\/)/.test(endpoint)) return "openai-video";
+  if (/\/v1beta\/models\//.test(endpoint) || /:generatecontent(?:$|\?)/.test(endpoint)) return "gemini";
+  return undefined;
+}
+
+function endpointOverrideValue(override: Record<string, unknown>) {
+  for (const value of [override.chatEndpoint, override.createEndpoint, override.endpoint]) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+export function selectProviderEndpointRoute(input: {
+  modality: ProviderModelModality;
+  endpointTypes: unknown;
+  schema?: unknown;
+}): ProviderEndpointRoute | null {
+  const schema = record(input.schema);
+  const overrides = [
+    record(schema.endpointRoutingOverride),
+    record(schema.newApi),
+    record(schema.runtime),
+    record(schema.providerRuntime)
+  ];
+  for (const override of overrides) {
+    const overrideType = endpointTypeFromOverride(override);
+    if (!overrideType) continue;
+    const route = routeForEndpointType(
+      overrideType,
+      input.modality,
+      true,
+      endpointOverrideValue(override)
+    );
+    if (route) return route;
+  }
+
+  const endpointTypes = normalizeProviderEndpointTypes(input.endpointTypes);
+  const priorities: Record<ProviderModelModality, ProviderEndpointType[]> = {
+    text: ["openai", "gemini"],
+    image: ["image-generation", "openai", "gemini"],
+    video: ["openai-video", "openai", "gemini"]
+  };
+  for (const endpointType of priorities[input.modality]) {
+    if (!endpointTypes.includes(endpointType)) continue;
+    const route = routeForEndpointType(endpointType, input.modality);
+    if (route) return route;
+  }
+  return null;
+}
 
 export const providerChannelDefinitions: ProviderChannelDefinition[] = [
   { prefix: "camel", type: "stable", label: "稳定渠道", publicSort: 200 },

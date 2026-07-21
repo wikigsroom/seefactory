@@ -275,6 +275,10 @@ async function resolvePublicChannelOffer(channelOfferId: string | undefined) {
     publicVisible: true,
     publicEnabled: { $ne: false },
     "schema.pricingPending": { $ne: true },
+    $or: [
+      { providerKey: { $ne: "newapi" } },
+      { "schema.endpointRoutable": true }
+    ],
     deletedAt: null
   }).lean();
   if (!capability) {
@@ -312,6 +316,13 @@ async function resolveTaskModel(tool: any, params: Record<string, unknown>, sele
     throw new ApiError(400, "MODEL_OFFLINE", "模型未上线，暂不能用于生成", {
       fieldErrors: { modelKey: "请选择已上线模型" },
       action: "fix_form"
+    });
+  }
+  if (String(capability.providerKey || capability.provider || "") === "newapi"
+    && capability.schema?.endpointRoutable !== true) {
+    throw new ApiError(409, "PROVIDER_ENDPOINT_UNROUTABLE", "上游接口协议暂不支持", {
+      fieldErrors: { modelKey: "当前模型暂时没有可用的上游接口协议" },
+      action: "refresh_quote"
     });
   }
   return {

@@ -47,7 +47,8 @@ assertIncludes(newApiProvider, "GENERATION_PROVIDER_REQUEST_TIMEOUT_MS", "NewAPI
 assertIncludes(newApiProvider, "NewAPI generation request timed out after", "NewAPI generation timeout error detail");
 
 assertIncludes(providerService, "generationRuntimeDefaults", "platform model runtime defaults");
-assertIncludes(providerService, 'generationMode: "async_polling"', "video model async runtime default");
+assertIncludes(providerService, 'selectedRoute.generationMode === "async_polling"', "native video endpoint async runtime selection");
+assertIncludes(providerService, "protocolRoute: selectedRoute.protocolRoute", "metadata-driven media protocol routing");
 assertIncludes(providerService, "pollGenerationProviderJob", "provider job polling bridge");
 assertIncludes(providerService, "settings.generationTimeoutMs", "provider generation timeout must not reuse model health timeout");
 
