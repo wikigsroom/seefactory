@@ -1376,6 +1376,7 @@ async function failProcessingTask(task: any, input: {
   providerKey?: string;
   newApiModel?: string;
   providerRequestId?: string;
+  providerJobId?: Types.ObjectId;
 }) {
   const failedTask = await GenerationTaskModel.findOneAndUpdate(
     { _id: task._id, status: "processing" },
@@ -1386,6 +1387,7 @@ async function failProcessingTask(task: any, input: {
         providerKey: input.providerKey,
         newApiModel: input.newApiModel,
         providerRequestId: input.providerRequestId,
+        ...(input.providerJobId ? { providerJobId: input.providerJobId } : {}),
         failureReason: input.failureReason,
         finishedAt: new Date()
       },
@@ -1436,6 +1438,8 @@ async function createProviderJobRecord(task: any, result: any, status: "processi
     pollingUrl: result.pollingUrl,
     requestPayload: result.requestPayload || {},
     responsePayload: result.responsePayload || {},
+    providerRequestId: result.requestId,
+    upstreamHttpStatus: result.upstreamHttpStatus,
     upstreamStatus: result.upstreamStatus,
     resultUrl: result.resultSourceUrl || result.resultUrls?.[0],
     resultDownloadAttempts: result.resultDownloadFailed ? 1 : 0,
@@ -1447,6 +1451,14 @@ async function createProviderJobRecord(task: any, result: any, status: "processi
     finishedAt: status === "processing" ? undefined : new Date()
   }], writeOptions(session));
   return rows[0];
+}
+
+async function recordFailedProviderAttempt(task: any, result: any) {
+  try {
+    return await createProviderJobRecord(task, result, "failed");
+  } catch {
+    return null;
+  }
 }
 
 async function attachPendingProviderJob(task: any, result: any) {
@@ -1513,6 +1525,8 @@ async function completeProcessingTask(task: any, result: any) {
           $set: {
             status: "succeeded",
             responsePayload: result.responsePayload || {},
+            providerRequestId: result.requestId,
+            upstreamHttpStatus: result.upstreamHttpStatus,
             upstreamStatus: result.upstreamStatus,
             resultUrl: result.resultSourceUrl || result.resultUrls?.[0],
             finishedAt: new Date()
@@ -1638,6 +1652,8 @@ export async function pollPendingGenerationProviderJobs(limit = 10, minAgeMs = 5
 
     if (result.pending) {
       job.responsePayload = result.responsePayload || job.responsePayload || {};
+      job.providerRequestId = result.requestId || job.providerRequestId;
+      job.upstreamHttpStatus = result.upstreamHttpStatus ?? job.upstreamHttpStatus;
       job.upstreamStatus = result.upstreamStatus || job.upstreamStatus;
       if (result.resultSourceUrl) {
         job.resultUrl = result.resultSourceUrl;
@@ -1682,6 +1698,8 @@ export async function pollPendingGenerationProviderJobs(limit = 10, minAgeMs = 5
 
     job.status = "failed";
     job.responsePayload = result.responsePayload || job.responsePayload || {};
+    job.providerRequestId = result.requestId || job.providerRequestId;
+    job.upstreamHttpStatus = result.upstreamHttpStatus ?? job.upstreamHttpStatus;
     job.upstreamStatus = result.upstreamStatus || job.upstreamStatus;
     if (result.resultSourceUrl) {
       job.resultUrl = result.resultSourceUrl;
@@ -1891,12 +1909,14 @@ export async function processGenerationTask(taskId: Types.ObjectId, options: { a
     }
   }
 
+  const failedProviderJob = await recordFailedProviderAttempt(task, result);
   return failProcessingTask(task, {
     failureReason: result.error || "生成服务暂不可用",
     rollbackReason: "generation_failed",
     providerAttempts: result.attempt,
     providerKey: result.providerKey,
     newApiModel: result.model,
-    providerRequestId: result.requestId
+    providerRequestId: result.requestId,
+    providerJobId: failedProviderJob?._id
   });
 }

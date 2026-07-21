@@ -39,6 +39,7 @@ export type NewApiAttemptResult = {
   pollingUrl?: string;
   requestPayload?: unknown;
   responsePayload?: unknown;
+  upstreamHttpStatus?: number;
   upstreamStatus?: string;
   resultSourceUrl?: string;
   resultDownloadFailed?: boolean;
@@ -1116,17 +1117,24 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
         requestId,
         model,
         attempt,
-        error: "NewAPI 响应不是合法 JSON"
+        requestPayload: body,
+        responsePayload: { rawText: text.slice(0, 4096) },
+        upstreamHttpStatus: response.status,
+        error: `NewAPI HTTP ${response.status}: 响应不是合法 JSON`
       };
     }
     if (!response.ok) {
+      const upstreamMessage = json?.error?.message || json?.message || "上游请求失败";
       return {
         ok: false,
         providerKey: provider.key,
         requestId,
         model,
         attempt,
-        error: json?.error?.message || json?.message || `NewAPI 请求失败：${response.status}`
+        requestPayload: body,
+        responsePayload: json,
+        upstreamHttpStatus: response.status,
+        error: `NewAPI HTTP ${response.status}: ${upstreamMessage}`
       };
     }
 
@@ -1511,10 +1519,13 @@ export async function pollNewApiGenerationJob(provider: any, job: any): Promise<
         model,
         attempt: 1,
         upstreamJobId,
-        error: "NewAPI poll response is not valid JSON"
+        responsePayload: { rawText: text.slice(0, 4096) },
+        upstreamHttpStatus: response.status,
+        error: `NewAPI poll HTTP ${response.status}: response is not valid JSON`
       };
     }
     if (!response.ok) {
+      const upstreamMessage = json?.error?.message || json?.message || "upstream poll failed";
       return {
         ok: false,
         providerMode: "async",
@@ -1524,7 +1535,8 @@ export async function pollNewApiGenerationJob(provider: any, job: any): Promise<
         attempt: 1,
         upstreamJobId,
         responsePayload: json,
-        error: json?.error?.message || json?.message || `NewAPI poll failed: ${response.status}`
+        upstreamHttpStatus: response.status,
+        error: `NewAPI poll HTTP ${response.status}: ${upstreamMessage}`
       };
     }
 

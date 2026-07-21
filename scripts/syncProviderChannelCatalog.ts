@@ -56,8 +56,8 @@ async function main() {
   const provider: any = await ProviderModel.findOne({ providerKey: "newapi", deletedAt: null });
   if (!provider) throw new Error("Provider newapi not found.");
 
-  // Always route from the live /v1/models contract. Preview remains read-only;
-  // --apply refreshes the persisted snapshot after all catalog checks pass.
+  // Live metadata proves model presence, while the curated per-model policy
+  // remains authoritative for endpoint selection. Preview stays read-only.
   const liveModelsResult = await testProvider(provider);
   if (!liveModelsResult.ok) {
     throw new Error(liveModelsResult.error || "Provider model listing failed.");
@@ -107,12 +107,17 @@ async function main() {
       : normalizeProviderEndpointTypes(pricing.supportedEndpointTypes);
     const existing = existingCapabilityByKey.get(providerModelKey(item.upstreamModelName)) as any;
     const existingSchema = existing?.schema && typeof existing.schema === "object" ? existing.schema : {};
+    const catalogRoutingSchema = {
+      ...existingSchema,
+      endpointRoutingOverride: item.endpointPolicy
+    };
     return {
       item,
       rawModel,
       rawHasEndpointMetadata,
       endpointTypes,
-      selectedRoute: selectProviderEndpointRoute({ modality: item.modality, endpointTypes, schema: existingSchema })
+      catalogRoutingSchema,
+      selectedRoute: selectProviderEndpointRoute({ modality: item.modality, endpointTypes, schema: catalogRoutingSchema })
     };
   });
   const endpointRoutingByModelName = new Map(
@@ -150,6 +155,18 @@ async function main() {
       ["openai", "image-generation", "openai-video", "gemini"].map((endpointType) => [
         endpointType,
         endpointRoutingRows.filter((row) => row.selectedRoute?.endpointType === endpointType).length
+      ])
+    ),
+    endpointPolicySourceCounts: Object.fromEntries(
+      [...new Set(providerModelCatalog.map((item) => item.endpointPolicy.source))].map((source) => [
+        source,
+        providerModelCatalog.filter((item) => item.endpointPolicy.source === source).length
+      ])
+    ),
+    endpointPolicyConfidenceCounts: Object.fromEntries(
+      ["observed", "contract", "declared"].map((confidence) => [
+        confidence,
+        providerModelCatalog.filter((item) => item.endpointPolicy.confidence === confidence).length
       ])
     ),
     staleCapabilityCount,
@@ -205,7 +222,7 @@ async function main() {
     const existing: any = existingCapabilityByKey.get(providerModelKey(item.upstreamModelName));
     const existingSchema = existing?.schema && typeof existing.schema === "object" ? existing.schema : {};
     const routing = endpointRoutingByModelName.get(item.upstreamModelName)!;
-    const { rawModel, rawHasEndpointMetadata, endpointTypes, selectedRoute } = routing;
+    const { rawModel, rawHasEndpointMetadata, endpointTypes, catalogRoutingSchema, selectedRoute } = routing;
     const previousPricingVersion = Math.max(1, Number(existing?.pricingVersion || 1));
     const effectivePriceChanged = Number(existing?.pricePoints ?? existing?.priceCents ?? 0) !== pricePoints;
     const pricingVersion = effectivePriceChanged ? previousPricingVersion + 1 : previousPricingVersion;
@@ -250,7 +267,7 @@ async function main() {
           deletedAt: null,
           deletedBy: null,
           schema: {
-            ...existingSchema,
+            ...catalogRoutingSchema,
             protocol: "QuantumNous/new-api-compatible",
             nodeType: item.nodeType,
             upstreamModelName: item.upstreamModelName,
@@ -269,6 +286,8 @@ async function main() {
             endpointMetadataSyncedAt: rawModel?.syncedAt || now,
             endpointRoutable: Boolean(selectedRoute),
             endpointRoutingError: selectedRoute ? null : "upstream_endpoint_not_supported",
+            endpointRoutingSource: item.endpointPolicy.source,
+            endpointRoutingConfidence: item.endpointPolicy.confidence,
             modelFamilyKey: item.familyKey,
             modelFamilyName: item.familyName,
             modelVariantName: item.variantName,

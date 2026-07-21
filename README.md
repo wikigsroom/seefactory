@@ -131,6 +131,13 @@ pnpm backend:bootstrap-admin
 
 ## Changelog
 
+### 2026-07-22 - Provider 前缀模型端点路由与失败诊断
+
+- 为清洗后的 49 个完整前缀模型名增加显式端点策略，目录同步仍使用 `/v1/models` 验证模型存在，但不再让通用的 `supported_endpoint_types=openai` 覆盖精确路由。
+- `sub2api.gpt-image-2` 固定使用 `/v1/images/generations`；`tuzi.gpt-image-2`、Nano Banana 与 Gemini Image 保持 `/v1/chat/completions` 媒体适配。当前汇总为 Chat 39、原生图片 10、原生视频 0。
+- Provider 同步失败和异步轮询失败统一持久化 `providerRequestId`、`upstreamHttpStatus`、请求/响应载荷与详细错误；同步失败也会创建并关联失败的 `ProviderJob`。
+- 端点目录、同步脚本、NewAPI 媒体适配和 ProviderJob 契约均增加离线回归；没有提交真实生图或生视频请求。
+
 ### 2026-07-17 - 生成渠道、报价、复用与上传契约
 
 - **N-002**：`ModelCapability` 增加公开渠道字段和价格版本；工具接口输出脱敏

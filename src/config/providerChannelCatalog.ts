@@ -30,6 +30,14 @@ export type ProviderModelCatalogItem = {
   variantName: string;
   modality: ProviderModelModality;
   nodeType: ProviderModelNodeType;
+  endpointPolicy: ProviderModelEndpointPolicy;
+};
+
+export type ProviderModelEndpointPolicy = {
+  endpointType: ProviderEndpointType;
+  endpoint: string;
+  source: "newapi_token_log" | "provider_family_contract" | "provider_protocol_contract" | "upstream_model_metadata";
+  confidence: "observed" | "contract" | "declared";
 };
 
 export type ProviderEndpointRoute = {
@@ -242,7 +250,86 @@ function model(
   modality: ProviderModelModality,
   nodeType: ProviderModelNodeType
 ): ProviderModelCatalogItem {
-  return { upstreamModelName, familyKey, familyName, variantName, modality, nodeType };
+  return {
+    upstreamModelName,
+    familyKey,
+    familyName,
+    variantName,
+    modality,
+    nodeType,
+    endpointPolicy: providerCatalogEndpointPolicy(upstreamModelName, modality)
+  };
+}
+
+const NATIVE_IMAGE_ENDPOINT_MODELS = new Set([
+  "camel.grok-imagine-image-pro",
+  "camel.kling-image",
+  "camel.mj_imagine",
+  "sidcloud.Qwen-Image-2.0",
+  "sidcloud.doubao-image",
+  "sidcloud.jimeng-image-5.0",
+  "sidcloud.kling-image",
+  "sidcloud.kling-image-v2",
+  "sub2api.gpt-image-2",
+  "tuzi.grok-imagine-image-pro"
+]);
+
+const CHAT_MEDIA_ENDPOINT_MODELS = new Set([
+  "sidcloud.nano-banana",
+  "tuzi.gpt-image-2",
+  "tuzi.nano-banana-2",
+  "weai.gemini-3-pro-image",
+  "weai.gemini-3-pro-image-preview",
+  "weai.gemini-3.0-pro-image",
+  "weai.gemini-3.0-pro-image-preview",
+  "weai.gemini-3.1-flash-image",
+  "weai.gemini-3.1-flash-image-preview",
+  "xiaoji.gemini-2.5-flash-image",
+  "xiaoji.gemini-3.1-flash-image",
+  "xiaoji.gemini-3.1-flash-lite-image"
+]);
+
+export function providerCatalogEndpointPolicy(
+  upstreamModelName: string,
+  modality: ProviderModelModality
+): ProviderModelEndpointPolicy {
+  if (modality === "text") {
+    return {
+      endpointType: "openai",
+      endpoint: "/v1/chat/completions",
+      source: "provider_protocol_contract",
+      confidence: "contract"
+    };
+  }
+  if (modality === "video") {
+    return {
+      endpointType: "openai",
+      endpoint: "/v1/chat/completions",
+      source: "upstream_model_metadata",
+      confidence: "declared"
+    };
+  }
+  if (NATIVE_IMAGE_ENDPOINT_MODELS.has(upstreamModelName)) {
+    return {
+      endpointType: "image-generation",
+      endpoint: "/v1/images/generations",
+      source: upstreamModelName === "sub2api.gpt-image-2"
+        ? "newapi_token_log"
+        : "provider_protocol_contract",
+      confidence: upstreamModelName === "sub2api.gpt-image-2" ? "observed" : "contract"
+    };
+  }
+  if (CHAT_MEDIA_ENDPOINT_MODELS.has(upstreamModelName)) {
+    return {
+      endpointType: "openai",
+      endpoint: "/v1/chat/completions",
+      source: upstreamModelName === "tuzi.gpt-image-2"
+        ? "newapi_token_log"
+        : "provider_family_contract",
+      confidence: upstreamModelName === "tuzi.gpt-image-2" ? "observed" : "contract"
+    };
+  }
+  throw new Error(`Endpoint policy missing for image model ${upstreamModelName}`);
 }
 
 export const providerModelCatalog: ProviderModelCatalogItem[] = [

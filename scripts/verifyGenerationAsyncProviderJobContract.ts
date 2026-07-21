@@ -45,6 +45,8 @@ assertIncludes(newApiProvider, "resultSourceUrl", "NewAPI result source URL pers
 assertIncludes(newApiProvider, "fetchGeneratedUrlForUpload", "NewAPI result download retry helper");
 assertIncludes(newApiProvider, "GENERATION_PROVIDER_REQUEST_TIMEOUT_MS", "NewAPI generation request timeout policy");
 assertIncludes(newApiProvider, "NewAPI generation request timed out after", "NewAPI generation timeout error detail");
+assertIncludes(newApiProvider, "upstreamHttpStatus", "NewAPI upstream HTTP status diagnostics");
+assertIncludes(newApiProvider, "responsePayload: json", "NewAPI upstream error response persistence");
 
 assertIncludes(providerService, "generationRuntimeDefaults", "platform model runtime defaults");
 assertIncludes(providerService, 'selectedRoute.generationMode === "async_polling"', "native video endpoint async runtime selection");
@@ -60,6 +62,8 @@ assertIncludes(generationService, "{ providerJobId: { $exists: false } }", "asyn
 assertIncludes(generationService, "RESULT_DOWNLOAD_MAX_ATTEMPTS", "result download retry ceiling");
 assertIncludes(generationService, "nextResultDownloadAt", "result download retry scheduling");
 assertIncludes(generationService, "job.pollingUrl = result.pollingUrl", "provider returned polling URL must be persisted across poll ticks");
+assertIncludes(generationService, "recordFailedProviderAttempt", "synchronous failed provider attempts must be persisted");
+assertIncludes(generationService, "providerJobId: failedProviderJob?._id", "failed task must retain its diagnostic ProviderJob");
 
 assertIncludes(generationWorker, "pollPendingGenerationProviderJobs", "generation worker provider job polling");
 assertIncludes(catalog, 'generationMode: "async_polling"', "catalog video model runtime schema");
@@ -80,6 +84,7 @@ console.log(JSON.stringify({
     "NewAPI sync/async mode contract",
     "video async create and poll endpoints",
     "ProviderJob persistence and polling",
+    "synchronous failure ProviderJob diagnostics",
     "worker polling loop",
     "model catalog runtime schema",
     "20-minute provider request timeout",

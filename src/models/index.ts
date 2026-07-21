@@ -364,6 +364,8 @@ const providerJobSchema = withBase(
     pollingUrl: { type: String },
     requestPayload: { type: Schema.Types.Mixed, default: {} },
     responsePayload: { type: Schema.Types.Mixed, default: {} },
+    providerRequestId: { type: String, index: true },
+    upstreamHttpStatus: { type: Number },
     upstreamStatus: { type: String },
     resultUrl: { type: String },
     resultDownloadAttempts: { type: Number, default: 0 },

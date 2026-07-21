@@ -217,6 +217,35 @@ try {
   globalThis.fetch = originalFetch;
 }
 
+globalThis.fetch = async () => new Response(JSON.stringify({ message: "Upstream request failed" }), {
+  status: 502,
+  headers: {
+    "content-type": "application/json",
+    "x-request-id": "offline-upstream-502"
+  }
+});
+try {
+  const upstreamFailure = await runNewApiGenerationWithProvider({
+    taskId: "offline-upstream-failure",
+    toolKey: "offline-native-image",
+    prompt: "Do not execute a real request",
+    params: { model: "sub2api.gpt-image-2" },
+    resultCount: 1
+  }, provider({
+    endpointType: "image-generation",
+    modality: "image",
+    endpoint: "/v1/images/generations",
+    model: "sub2api.gpt-image-2"
+  }));
+  assert.equal(upstreamFailure.ok, false);
+  assert.equal(upstreamFailure.requestId, "offline-upstream-502");
+  assert.equal(upstreamFailure.upstreamHttpStatus, 502);
+  assert.equal(upstreamFailure.error, "NewAPI HTTP 502: Upstream request failed");
+  assert.deepEqual(upstreamFailure.responsePayload, { message: "Upstream request failed" });
+} finally {
+  globalThis.fetch = originalFetch;
+}
+
 console.log(JSON.stringify({
   ok: true,
   routes: {
@@ -234,7 +263,8 @@ console.log(JSON.stringify({
     "structured-video",
     "structured-video-base64",
     "async-chat-json",
-    "dynamic-chat-async-dispatch"
+    "dynamic-chat-async-dispatch",
+    "structured-upstream-http-error"
   ],
   liveGenerationRequests: 0
 }, null, 2));

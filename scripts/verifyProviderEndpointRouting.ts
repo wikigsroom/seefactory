@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import {
   extractProviderEndpointTypes,
   normalizeProviderEndpointTypes,
+  providerModelCatalog,
   providerEndpointMetadataPresent,
   selectProviderEndpointRoute
 } from "../src/config/providerChannelCatalog.js";
@@ -103,13 +104,36 @@ assert.equal(legacyManualRoute?.endpointType, "image-generation");
 assert.equal(legacyManualRoute?.endpoint, "/legacy/v1/images/generations");
 assert.equal(legacyManualRoute?.manualOverride, true);
 
+const catalogRoutes = providerModelCatalog.map((item) => ({
+  item,
+  route: selectProviderEndpointRoute({
+    modality: item.modality,
+    endpointTypes: ["openai"],
+    schema: { endpointRoutingOverride: item.endpointPolicy }
+  })
+}));
+assert.ok(catalogRoutes.every(({ route }) => route?.manualOverride), "every curated model must use an explicit endpoint policy");
+assert.equal(catalogRoutes.filter(({ route }) => route?.endpointType === "openai").length, 39);
+assert.equal(catalogRoutes.filter(({ route }) => route?.endpointType === "image-generation").length, 10);
+assert.equal(catalogRoutes.filter(({ route }) => route?.endpointType === "openai-video").length, 0);
+const sub2apiImage = catalogRoutes.find(({ item }) => item.upstreamModelName === "sub2api.gpt-image-2")!;
+assert.equal(sub2apiImage.route?.endpoint, "/v1/images/generations");
+assert.equal(sub2apiImage.item.endpointPolicy.confidence, "observed");
+const tuziImage = catalogRoutes.find(({ item }) => item.upstreamModelName === "tuzi.gpt-image-2")!;
+assert.equal(tuziImage.route?.endpoint, "/v1/chat/completions");
+assert.equal(tuziImage.item.endpointPolicy.confidence, "observed");
+for (const item of providerModelCatalog.filter((entry) => entry.familyKey === "nano-banana" || entry.familyKey === "gemini-image")) {
+  assert.equal(item.endpointPolicy.endpoint, "/v1/chat/completions", `${item.upstreamModelName} must keep chat media compatibility`);
+}
+
 const syncSource = readFileSync(resolve("scripts/syncProviderChannelCatalog.ts"), "utf8");
 for (const token of [
   "testProvider(provider)",
   "syncProviderModels(provider)",
-  "Always route from the live /v1/models contract",
+  "curated per-model policy",
   "providerEndpointMetadataPresent",
   "selectProviderEndpointRoute",
+  "endpointRoutingOverride: item.endpointPolicy",
   "endpointTypes,",
   "selectedEndpoint: selectedRoute?.endpoint || null",
   'disabledReason: "上游接口协议暂不支持"',
@@ -136,8 +160,15 @@ console.log(JSON.stringify({
   nanoBananaRoute,
   openAiVideoRoute,
   nativeImagePreferred: true,
-  nativeVideoPreferred: true,
+  nativeVideoWhenDeclared: true,
   emptyEndpointMetadataBlocked: true,
   manualOverridePreserved: true,
+  catalogRouteCounts: {
+    openai: 39,
+    imageGeneration: 10,
+    openaiVideo: 0
+  },
+  sub2apiImageEndpoint: sub2apiImage.route?.endpoint,
+  tuziImageEndpoint: tuziImage.route?.endpoint,
   baseUrlV1Deduplicated: modelListUrl === "https://provider.invalid/v1/models"
 }, null, 2));
