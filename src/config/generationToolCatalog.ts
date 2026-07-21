@@ -1,3 +1,5 @@
+import { GENERATION_PROVIDER_REQUEST_TIMEOUT_MS } from "./generationTimeouts.js";
+
 export type GenerationToolMode = "image" | "text_to_video" | "image_to_video";
 
 export type GenerationToolCatalogItem = {
@@ -168,6 +170,7 @@ export function buildModelCapabilitySchema(item: GenerationToolCatalogItem, exis
     ? {
       generationMode: "async_polling",
       createEndpoint: "/v1/video/generations",
+      timeoutMs: GENERATION_PROVIDER_REQUEST_TIMEOUT_MS,
       pollEndpoint: "/v1/video/generations/{{task_id}}",
       taskIdPath: "task_id",
       statusPath: "status",
@@ -179,6 +182,7 @@ export function buildModelCapabilitySchema(item: GenerationToolCatalogItem, exis
     : {
       generationMode: "sync_result",
       endpoint: "/v1/images/generations",
+      timeoutMs: GENERATION_PROVIDER_REQUEST_TIMEOUT_MS,
       responseUrlPath: "data.0.url"
     };
   return {

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import {
+  GENERATION_PROCESSING_STALE_TIMEOUT_MS,
+  GENERATION_PROVIDER_REQUEST_TIMEOUT_MS
+} from "../src/config/generationTimeouts.js";
 
 const root = resolve(import.meta.dirname, "..");
 
@@ -17,6 +21,8 @@ const generationService = source("src/services/generation.service.ts");
 const providerService = source("src/services/provider.service.ts");
 const generationWorker = source("src/workers/generation.worker.ts");
 const catalog = source("src/config/generationToolCatalog.ts");
+const generationTimeouts = source("src/config/generationTimeouts.ts");
+const envSource = source("src/config/env.ts");
 
 assertIncludes(newApiProvider, 'generationMode?: "sync_result" | "async_polling"', "NewAPI provider mode contract");
 assertIncludes(newApiProvider, '"/v1/video/generations"', "NewAPI video create/poll endpoints");
@@ -37,6 +43,8 @@ assertIncludes(newApiProvider, "pendingStatuses(config).includes(upstreamStatus)
 assertIncludes(newApiProvider, "resultDownloadFailed", "NewAPI result download failure contract");
 assertIncludes(newApiProvider, "resultSourceUrl", "NewAPI result source URL persistence");
 assertIncludes(newApiProvider, "fetchGeneratedUrlForUpload", "NewAPI result download retry helper");
+assertIncludes(newApiProvider, "GENERATION_PROVIDER_REQUEST_TIMEOUT_MS", "NewAPI generation request timeout policy");
+assertIncludes(newApiProvider, "NewAPI generation request timed out after", "NewAPI generation timeout error detail");
 
 assertIncludes(providerService, "generationRuntimeDefaults", "platform model runtime defaults");
 assertIncludes(providerService, 'generationMode: "async_polling"', "video model async runtime default");
@@ -54,6 +62,16 @@ assertIncludes(generationService, "job.pollingUrl = result.pollingUrl", "provide
 assertIncludes(generationWorker, "pollPendingGenerationProviderJobs", "generation worker provider job polling");
 assertIncludes(catalog, 'generationMode: "async_polling"', "catalog video model runtime schema");
 assertIncludes(catalog, 'generationMode: "sync_result"', "catalog image model runtime schema");
+assertIncludes(catalog, "GENERATION_PROVIDER_REQUEST_TIMEOUT_MS", "catalog generation timeout policy");
+assertIncludes(generationTimeouts, "20 * 60 * 1000", "provider generation timeout must remain 20 minutes");
+assertIncludes(generationTimeouts, "25 * 60 * 1000", "stale generation recovery must remain above provider timeout");
+assertIncludes(envSource, "GENERATION_PROCESSING_STALE_TIMEOUT_MS", "worker stale timeout default policy");
+assert.equal(GENERATION_PROVIDER_REQUEST_TIMEOUT_MS, 1_200_000, "provider generation timeout must be 20 minutes");
+assert.equal(GENERATION_PROCESSING_STALE_TIMEOUT_MS, 1_500_000, "stale generation recovery must be 25 minutes");
+assert.ok(
+  GENERATION_PROCESSING_STALE_TIMEOUT_MS > GENERATION_PROVIDER_REQUEST_TIMEOUT_MS,
+  "stale generation recovery must remain above the longest provider request"
+);
 
 console.log(JSON.stringify({
   checked: [
@@ -61,6 +79,8 @@ console.log(JSON.stringify({
     "video async create and poll endpoints",
     "ProviderJob persistence and polling",
     "worker polling loop",
-    "model catalog runtime schema"
+    "model catalog runtime schema",
+    "20-minute provider request timeout",
+    "25-minute stale-task recovery guard"
   ]
 }, null, 2));

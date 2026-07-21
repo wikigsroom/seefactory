@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import { z } from "zod";
+import { GENERATION_PROCESSING_STALE_TIMEOUT_MS } from "./generationTimeouts.js";
 
 dotenv.config();
 
@@ -64,7 +65,7 @@ const schema = z.object({
   GENERATION_WORKER_ENABLED: envBoolean(true),
   GENERATION_WORKER_INTERVAL_MS: z.coerce.number().default(4000),
   GENERATION_WORKER_BATCH_SIZE: z.coerce.number().default(2),
-  GENERATION_PROCESSING_TIMEOUT_MS: z.coerce.number().default(600000),
+  GENERATION_PROCESSING_TIMEOUT_MS: z.coerce.number().default(GENERATION_PROCESSING_STALE_TIMEOUT_MS),
   PAYMENT_PROVIDER: z.string().default("crypto_bridge"),
   ALLOW_PRODUCTION_MOCK_RECHARGE: envBoolean(false),
   CRYPTO_PAYMENT_PROVIDER: z.string().default("crypto_bridge"),

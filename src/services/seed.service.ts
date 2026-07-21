@@ -15,6 +15,7 @@ import {
   WorkflowVersionModel
 } from "../models/index.js";
 import { syncPromptCaseContent } from "./case-content.service.js";
+import { GENERATION_PROVIDER_REQUEST_TIMEOUT_MS } from "../config/generationTimeouts.js";
 
 export const initialConfigs = [
   ["brand.name", "seeFactory"],
@@ -582,7 +583,7 @@ export const initialNewApiProviders = [
         input_images: "{{inputAssetUrls}}"
       },
       responseUrlPath: "data.0.url",
-      timeoutMs: 120000
+      timeoutMs: GENERATION_PROVIDER_REQUEST_TIMEOUT_MS
     }
   },
   {
@@ -604,7 +605,7 @@ export const initialNewApiProviders = [
         input_images: "{{inputAssetUrls}}"
       },
       responseUrlPath: "data.0.url",
-      timeoutMs: 300000
+      timeoutMs: GENERATION_PROVIDER_REQUEST_TIMEOUT_MS
     }
   }
 ];

@@ -1,5 +1,9 @@
 import { GenerationProviderConfigModel } from "../models/index.js";
 import { env } from "../config/env.js";
+import {
+  GENERATION_PROVIDER_POLL_TIMEOUT_MS,
+  GENERATION_PROVIDER_REQUEST_TIMEOUT_MS
+} from "../config/generationTimeouts.js";
 import { ApiError } from "../utils/apiError.js";
 import { createGenerationObjectKey, putObjectToOss } from "./storage.provider.js";
 
@@ -816,8 +820,9 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
   const body = buildRequestBody(input, config, model);
   const generationMode = resolveGenerationMode(config);
   const endpoint = resolveCreateEndpoint(config);
+  const requestTimeoutMs = config.timeoutMs || GENERATION_PROVIDER_REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), config.timeoutMs || 120000);
+  const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
   try {
     const response = await fetch(joinUrl(baseUrl, endpoint), {
       method: config.method || "POST",
@@ -1057,7 +1062,11 @@ async function callProvider(input: NewApiGenerationInput, provider: any, attempt
       providerKey: provider.key,
       model,
       attempt,
-      error: error instanceof Error ? error.message : "NewAPI 调用异常"
+      error: error instanceof Error && error.name === "AbortError"
+        ? `NewAPI generation request timed out after ${requestTimeoutMs}ms`
+        : error instanceof Error
+          ? error.message
+          : "NewAPI 调用异常"
     };
   } finally {
     clearTimeout(timeout);
@@ -1084,7 +1093,7 @@ export async function testNewApiProviderConfig(
     resultCount: 1
   };
   const model = resolveModel(config, params);
-  const timeoutMs = config.timeoutMs || 120000;
+  const timeoutMs = config.timeoutMs || GENERATION_PROVIDER_REQUEST_TIMEOUT_MS;
   const method = config.method || "POST";
   const requestPreview = buildRequestBody(input, config, model);
   const resultBase: NewApiProviderTestResult = {
@@ -1116,7 +1125,10 @@ export async function testNewApiProviderConfig(
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), Math.min(timeoutMs, 30000));
+  const timeout = setTimeout(
+    () => controller.abort(),
+    Math.min(timeoutMs, GENERATION_PROVIDER_POLL_TIMEOUT_MS)
+  );
   try {
     const response = await fetch(joinUrl(baseUrl, config.healthEndpoint), {
       method: config.healthMethod || "GET",
@@ -1194,7 +1206,13 @@ export async function pollNewApiGenerationJob(provider: any, job: any): Promise<
     upstreamJobId
   }) || pollingUrl(baseUrl, pollEndpoint);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), Math.min(config.timeoutMs || 120000, 30000));
+  const timeout = setTimeout(
+    () => controller.abort(),
+    Math.min(
+      config.timeoutMs || GENERATION_PROVIDER_REQUEST_TIMEOUT_MS,
+      GENERATION_PROVIDER_POLL_TIMEOUT_MS
+    )
+  );
   try {
     const response = await fetch(activePollingUrl, {
       method: "GET",
