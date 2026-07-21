@@ -193,6 +193,7 @@ function publicModelKeysFromOptions(options: Record<string, unknown> | undefined
   }
   const defaultModelKey = String(options?.defaultModelKey || "").trim();
   if (defaultModelKey) keys.add(defaultModelKey);
+  if (modelList.length) return Array.from(keys);
   const modelLabels = options?.modelLabels && typeof options.modelLabels === "object" && !Array.isArray(options.modelLabels)
     ? options.modelLabels as Record<string, unknown>
     : {};

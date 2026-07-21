@@ -20,6 +20,10 @@ const openapi = readFileSync(resolve("../docs/api/openapi.yaml"), "utf8");
 for (const token of ["publicVisible", "...availability", "channelOffers.find((offer) => offer.selectable)"]) {
   assert.ok(routes.includes(token), `public channel response must include ${token}`);
 }
+assert.ok(
+  routes.includes("if (modelList.length) return Array.from(keys);"),
+  "mode-level explicit model lists must not be expanded by tool-level labels"
+);
 for (const token of ["publicVisible: true", '"schema.pricingPending": { $ne: true }']) {
   assert.ok(generation.includes(token), `generation submission must enforce ${token}`);
 }
