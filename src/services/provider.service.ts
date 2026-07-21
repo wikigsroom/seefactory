@@ -147,10 +147,20 @@ function newApiRuntimeConfig(provider: any, capability: any) {
   const settings = safeJson(provider.settings);
   const schema = safeJson(capability.schema);
   const schemaRuntime = safeJson(schema.newApi || schema.runtime || schema.providerRuntime);
+  const configuredTimeoutMs = Number(
+    schemaRuntime.timeoutMs ??
+    settings.generationTimeoutMs ??
+    settings.timeoutMs ??
+    GENERATION_PROVIDER_REQUEST_TIMEOUT_MS
+  );
+  const generationTimeoutMs = Number.isFinite(configuredTimeoutMs) && configuredTimeoutMs > 0
+    ? configuredTimeoutMs
+    : GENERATION_PROVIDER_REQUEST_TIMEOUT_MS;
   return {
     ...generationRuntimeDefaults(capability),
     ...settings,
     ...schemaRuntime,
+    timeoutMs: generationTimeoutMs,
     apiKey: decryptProviderApiKey(provider.apiKeyEncrypted) || settings.apiKey,
     baseUrl: provider.endpointBaseUrl,
     model: capability.upstreamModelName || capability.modelKey,

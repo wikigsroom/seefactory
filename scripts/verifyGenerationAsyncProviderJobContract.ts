@@ -49,6 +49,7 @@ assertIncludes(newApiProvider, "NewAPI generation request timed out after", "New
 assertIncludes(providerService, "generationRuntimeDefaults", "platform model runtime defaults");
 assertIncludes(providerService, 'generationMode: "async_polling"', "video model async runtime default");
 assertIncludes(providerService, "pollGenerationProviderJob", "provider job polling bridge");
+assertIncludes(providerService, "settings.generationTimeoutMs", "provider generation timeout must not reuse model health timeout");
 
 assertIncludes(generationService, "ProviderJobModel", "generation service provider job persistence");
 assertIncludes(generationService, "attachPendingProviderJob", "pending provider job attachment");
