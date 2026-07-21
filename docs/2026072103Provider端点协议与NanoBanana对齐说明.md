@@ -2,6 +2,8 @@
 
 日期：2026-07-21
 
+> 2026-07-22 纠正：本说明最初把上游统一声明的 `openai` 误解为所有媒体模型都必须走 Chat。后续 NewAPI 任务日志证明 `sub2api.gpt-image-2` 必须走 `/v1/images/generations`，而 `tuzi.gpt-image-2` 走 `/v1/chat/completions`。当前实现和完整纠正清单以 `docs/2026072201Provider模型端点路由修复说明.md` 为准。
+
 ## 目标与边界
 
 本轮对齐 `sidclouds/ALADDIN_AI_APP` 及其配套后端在模型调度、媒体参数承接、异步任务和用户侧渠道状态上的行为。只处理新增/缺失的功能协议，不包含品牌、删减、主题或色调修改。
@@ -22,7 +24,7 @@
 | `openai-video` | 0/49 |
 | Nano Banana | `sidcloud.nano-banana`、`tuzi.nano-banana-2`，均为 `openai` |
 
-因此当前生产模型不能再按“图片固定 `/v1/images/generations`、视频固定 `/v1/video/generations`”调度。图片与视频都必须使用 `/v1/chat/completions` 的媒体适配。
+因此不能只根据模态固定端点，也不能把通用的 `openai` 声明等同于 Chat 端点。当前按完整前缀模型名执行显式端点策略。
 
 ## 完整差异编号
 
@@ -30,7 +32,7 @@
 | --- | --- | --- | --- | --- |
 | P-001 | 实时端点元数据 | 能力表依赖旧模型快照，可能没有 `supported_endpoint_types` | 目录同步先只读实时 `/v1/models`；`--apply` 再刷新快照和能力表 | 已对齐 |
 | P-002 | 端点类型规范化 | 未统一识别 `openai`、`image-generation`、`openai-video`、`gemini` 及别名 | 增加标准化、提取和显式空数组处理 | 已对齐 |
-| P-003 | 按模态路由 | 图片/视频仅按本地模态猜固定端点 | 图片优先 `image-generation > openai > gemini`；视频优先 `openai-video > openai`；文本优先 `openai > gemini` | 已对齐 |
+| P-003 | 按模型路由 | 图片/视频仅按本地模态或通用元数据猜端点 | 完整前缀模型名的显式策略优先；元数据仅作为未配置模型的后备 | 2026-07-22 已纠正 |
 | P-004 | Gemini 视频边界 | `gemini generateContent` 可能被误认为 Veo 长任务协议 | `gemini-only` 视频明确不可路由，等待上游声明 `openai-video` 或 `openai` | 已对齐 |
 | P-005 | OpenAI Chat 媒体请求 | 媒体模型没有 Chat 请求体适配 | 图片/视频构造 `messages`；文本提示词和多张参考图使用 `image_url` 内容块 | 已对齐 |
 | P-006 | Nano Banana 参数 | 缺少 NewAPI Gemini 图片配置透传 | Nano Banana/Gemini 图片写入 `extra_body.google.image_config.aspect_ratio/image_size` | 已对齐 |
@@ -39,17 +41,17 @@
 | P-009 | Chat 视频结果 | 只识别原生视频字段 | 解析结构化视频 URL、video data URL 和嵌套响应字段 | 已对齐 |
 | P-010 | Gemini 内联结果 | 未识别 `inlineData` | 按 `mimeType + data` 还原 data URL，再走统一 OSS 落盘 | 已对齐 |
 | P-011 | Chat 动态异步 | Chat 配置为同步时无法承接任务型响应 | 返回 `task_id/status/poll_url` 时自动转为 ProviderJob 异步轮询 | 已对齐 |
-| P-012 | 原生媒体协议 | 新适配可能破坏旧图片/视频接口 | 保留 `/v1/images/generations` 与 `/v1/video/generations`，仅在上游元数据声明时使用 | 已对齐 |
+| P-012 | 原生媒体协议 | 新适配可能破坏旧图片/视频接口 | 保留原生协议；原生图片可由逐模型策略启用，原生视频仅在有明确接口契约时启用 | 2026-07-22 已纠正 |
 | P-013 | 结果类型校验 | URL 可被误当成错误媒体类型 | 下载后校验 image/video MIME，再写 OSS 与资产记录 | 已对齐 |
 | P-014 | Base URL 拼接 | Base URL 已含 `/v1` 时可能请求 `/v1/v1/...` | 模型列表和生成请求均去重 `/v1` 路径 | 已对齐 |
 | P-015 | 未知协议发布 | 发布脚本可能把不可路由稳定渠道重新上线 | 同步、发布、公共列表、报价和任务提交均校验 `endpointRoutable` | 已对齐 |
 | P-016 | 不可用原因 | 内部错误码可能直接暴露给用户 | 用户显示“上游接口协议暂不支持”，Schema 保留机器码 `upstream_endpoint_not_supported` | 已对齐 |
 | P-017 | `sidcloud` 策略 | 协议修复可能误开放优惠渠道 | 19 个 `sidcloud` 模型继续强制 `testing + publicEnabled=false` | 保持策略 |
-| P-018 | 人工覆盖 | 历史模型的高级运行时设置可能丢失 | 兼容 `endpointRoutingOverride/newApi/runtime/providerRuntime`，但默认以实时元数据为准 | 已对齐 |
+| P-018 | 逐模型覆盖 | 历史模型的高级运行时设置可能丢失 | 兼容既有运行时覆盖，并以受版本管理的目录策略作为当前 49 个模型的权威路由 | 2026-07-22 已纠正 |
 | P-019 | Admin 可观测性 | 无法看到上游端点与最终路由 | Provider 模型和能力模型增加只读端点路由摘要 | 已对齐 |
 | P-020 | 用户端契约 | 多端可能各自判断渠道状态 | 全端继续统一消费 `channelOfferId/quoteId/selectable/disabledReason` | 已对齐 |
 | P-021 | 超时策略 | 长生成请求可能被 120 秒主动终止 | 创建请求 20 分钟；健康检查/轮询 30 秒；卡死回收 25 分钟 | 已对齐 |
-| P-022 | 回调差异 | 参考后端可给原生视频任务发送 callback；当前上游 49 个模型没有 `openai-video` | 当前全部媒体走 Chat；同步结果或 `task_id/poll_url` 均由现有流程承接，不发送无效 callback URL | 当前协议不适用 |
+| P-022 | 回调差异 | 原生视频任务可能需要 callback；当前通用 NewAPI 路由没有可直接证明的原生视频接口 | 21 个视频模型按当前上游声明保留 Chat；同步结果或 `task_id/poll_url` 由现有流程承接 | 当前协议不适用 |
 
 ## 最终路由矩阵
 
@@ -145,7 +147,8 @@ Nano Banana 不再调用 `/v1/images/generations`。当前 `sidcloud.nano-banana
 | 能力模型 | 49 |
 | `endpointRoutable=true` | 49 |
 | `openai_chat` | 6 |
-| `openai_chat_media` | 43 |
+| `openai_chat_media` | 33 |
+| `openai_image_generation` | 10 |
 | 公开可用模型 | 28 |
 | 可选媒体渠道 | 27/43 |
 | `sidcloud` 可选数 | 0/19 |

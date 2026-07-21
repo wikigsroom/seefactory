@@ -15,6 +15,15 @@
 
 ## Changelog
 
+### 2026-07-22 - Provider 前缀模型端点路由修复
+
+- 确认最近一次 `sub2api.gpt-image-2` 失败源于后端误用 `/v1/chat/completions`，并非上游模型不可用；该模型改为按完整前缀模型名固定使用 `/v1/images/generations`。
+- 端点选择从“49 个模型统一相信 `supported_endpoint_types=openai`”改为逐模型策略：39 个模型走 Chat、10 个图片模型走原生图片端点；`tuzi.gpt-image-2`、Nano Banana 和 Gemini Image 保留 Chat 媒体兼容。
+- 全量审计 49 个模型：2 个端点已有 NewAPI 历史日志实证，26 个按协议契约配置，21 个视频模型按上游声明保留 Chat；没有擅自启用当前通用路由不能证明存在的原生视频端点。
+- 同步与异步失败现在都会创建/更新 `ProviderJob`，保存上游请求 ID、HTTP 状态、请求体、响应体和详细错误，避免任务只留下笼统的“上游请求失败”。
+- 新增逐模型端点覆盖、HTTP 502 诊断和失败任务关联回归；本轮只做只读检查与离线 mock，不发起真实生图或生视频。完整编号、模型清单和证据边界见 `docs/2026072201Provider模型端点路由修复说明.md`。
+- Backend 提交 `2ce1d18` 已推送并部署；生产数据库回读为 49/49 可路由、28 个模型公开可用、`sidcloud` 0/19 可用。公开 API 与全部已部署站点烟测通过，最新生成记录保持不变。
+
 ### 2026-07-21 - 微信首页 Logo 迁移至 sidcloud.cn OSS
 
 - 微信小程序首页顶部 Logo 原先引用包内 `/static/logo-hero.png`，现已上传至 `https://sf-oss.sidcloud.cn/branding/seefactory/home/2026/07/lAJalmQyrdKWH7PXSK.png` 并改用该绝对 HTTPS 地址。
@@ -24,7 +33,7 @@
 ### 2026-07-21 - Provider 端点协议与 Nano Banana 全链路对齐
 
 - Provider 模型同步改为实时读取上游 `/v1/models` 的 `supported_endpoint_types`，并将端点类型、选中端点、协议路由、媒体 Chat 适配器和可路由状态写入模型能力 Schema；显式空端点或不兼容端点保持可见但不可选，不再按图片/视频类型猜测接口。
-- 当前清洗后的 49 个模型均声明 `openai`：22 个图片模型和 21 个视频模型统一通过 `/v1/chat/completions` 调度，6 个文本模型继续使用 OpenAI Chat；若上游以后声明 `image-generation` 或 `openai-video`，分别优先使用原生图片和视频端点。
+- 当时依据上游统一的 `openai` 声明把 22 个图片模型和 21 个视频模型都配置为 `/v1/chat/completions`；该结论已被后续任务日志证伪，并由 2026-07-22 的逐模型端点策略取代。
 - 新增 OpenAI Chat 媒体请求适配，支持文本、多参考图 `image_url`、Nano Banana/Gemini 的 `extra_body.google.image_config`，以及 Markdown URL、HTTP URL、data URL、结构化图片/视频字段和 Gemini `inlineData` 结果解析；Chat 返回任务 ID、状态或轮询地址时会自动转入既有 ProviderJob 异步流程。
 - 修复 Provider Base URL 已含 `/v1` 时可能形成 `/v1/v1/...` 的路径问题；保持生成请求 20 分钟、单次健康检查/轮询 30 秒和卡死任务 25 分钟回收策略。
 - 渠道发布、公共列表和服务端报价/提交入口全部增加 `endpointRoutable` 闸门；`sidcloud` 19 个渠道继续全部置灰，未知协议不能通过发布脚本或手工请求绕过。
