@@ -134,3 +134,42 @@ Nano Banana 不再调用 `/v1/images/generations`。当前 `sidcloud.nano-banana
 - 离线测试输出 `liveGenerationRequests: 0`。
 - 未运行 Docker、WSL 或其他本地虚拟化环境。
 - 未发起真实生图或生视频。
+
+## 生产落地结果
+
+| 检查项 | 生产结果 |
+| --- | --- |
+| Provider 状态 | `enabled` |
+| Provider 地址 | `http://43.160.221.28:3000/` |
+| Provider 生成超时 | `1,200,000 ms` |
+| 能力模型 | 49 |
+| `endpointRoutable=true` | 49 |
+| `openai_chat` | 6 |
+| `openai_chat_media` | 43 |
+| 公开可用模型 | 28 |
+| 可选媒体渠道 | 27/43 |
+| `sidcloud` 可选数 | 0/19 |
+| Nano Banana 默认渠道 | `newapi.tuzi.nano-banana-2`，可选 |
+| Nano Banana 优惠渠道 | `newapi.sidcloud.nano-banana`，显示但不可选 |
+| 首页工具 | 总数 18、推荐 6、生图 9、视频 9 |
+| 已部署 | Backend、Admin、TMA |
+| 已编译归档 | 微信、支付宝、抖音、QQ、Android APK Web |
+
+部署前后最新生成记录均为 `6a5f3d564aa4da17e548a1a0`，状态 `failed`，创建时间 `2026-07-21T09:35:18.899Z`，失败原因为旧记录 `This operation was aborted`。记录未变化，证明本轮目录同步、发布和烟测没有提交真实生成。
+
+## 提交与正式分支
+
+| 仓库/分支 | 提交 | 内容 |
+| --- | --- | --- |
+| Backend `codex/fuse-generation-core` | `0a52258` | Provider 端点路由与媒体适配 |
+| Admin `codex/fuse-generation-core` | `c0d3f9c` | 端点路由只读审计列 |
+| App `main` | `67d5346` | 公共源码对齐后的运行端体积预算 |
+| App `tma` | `c09ec93` | TMA 公共源码与预算同步 |
+| App `wechat` | `1c9abf2` | 微信小程序公共源码与预算同步 |
+| App `alipay` | `118f248` | 支付宝小程序公共源码与预算同步 |
+| App `douyin` | `2c52bc4` | 抖音小程序公共源码与预算同步 |
+| App `qq` | `07b1ded` | QQ 小程序公共源码与预算同步 |
+| App `android` | `5aa9a5e` | Android 公共源码、Agent 门禁与预算同步 |
+| App `apk` | `c1b7992` | APK 公共源码、Agent 门禁与预算同步 |
+
+根工作区仅承载文档和部署编排，没有配置远端；根提交保留在本地分支。Backend、Admin 与 App 各正式分支均已推送到对应 GitHub 仓库。

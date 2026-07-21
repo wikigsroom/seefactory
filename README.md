@@ -24,6 +24,7 @@
 - 渠道发布、公共列表和服务端报价/提交入口全部增加 `endpointRoutable` 闸门；`sidcloud` 19 个渠道继续全部置灰，未知协议不能通过发布脚本或手工请求绕过。
 - Admin 的 Provider 模型与能力模型列表新增只读“端点路由”审计列；Dashboard、H5、TMA、微信、支付宝、抖音、QQ 和 APK Web 已确认共用既有 `channelOfferId + quoteId + selectable + disabledReason` 契约，无需改变用户端提交格式。
 - 新增端点路由和 NewAPI 媒体适配离线回归，完整 Backend 校验通过；测试明确记录 `liveGenerationRequests=0`，本轮未发起真实生图或生视频。完整差异编号、路由矩阵和验收口径见 `docs/2026072103Provider端点协议与NanoBanana对齐说明.md`。
+- 已完成生产 Backend、模型目录、渠道发布、Admin 和 TMA 部署；微信、支付宝、抖音、QQ、Android APK Web 生产产物分别编译并归档。线上为 49/49 可路由、28 个模型公开可用、27 个媒体渠道可选，最新生成记录在部署前后保持不变。
 
 ### 2026-07-21 - Provider 生成请求超时调整为 20 分钟
 
