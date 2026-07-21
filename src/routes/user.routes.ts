@@ -2087,7 +2087,7 @@ userRouter.get("/app/config", asyncHandler(async (_req, res) => {
   ok(res, {
     brand: {
       name: configMap["brand.name"] || "seeFactory",
-      logoUrl: configMap["brand.logoUrl"] || "docs/logo.png",
+      logoUrl: configMap["brand.logoUrl"] || "https://sf-oss.sidcloud.cn/branding/seefactory/home/2026/07/lAJalmQyrdKWH7PXSK.png",
       faviconUrl: configMap["brand.faviconUrl"]
     },
     home: {

@@ -93,6 +93,9 @@ for (const pattern of [
 ]) {
   assertIncludes(seedServiceSource, pattern, `Initial AppConfig seed must point to reachable dashboard home asset: ${pattern}.`);
 }
+const requiredBrandLogoUrl = "https://sf-oss.sidcloud.cn/branding/seefactory/home/2026/07/lAJalmQyrdKWH7PXSK.png";
+assertIncludes(seedServiceSource, requiredBrandLogoUrl, "Initial AppConfig seed must use the approved sidcloud.cn OSS logo URL.");
+assertIncludes(userRoutesSource, requiredBrandLogoUrl, "/app/config fallback must use the approved sidcloud.cn OSS logo URL.");
 assert.ok(!seedServiceSource.includes("cdn.seefactory.ai/config/home"), "Initial AppConfig seed must not point home media to unresolved cdn.seefactory.ai URLs.");
 
 for (const pattern of [

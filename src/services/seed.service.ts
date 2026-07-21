@@ -19,7 +19,7 @@ import { GENERATION_PROVIDER_REQUEST_TIMEOUT_MS } from "../config/generationTime
 
 export const initialConfigs = [
   ["brand.name", "seeFactory"],
-  ["brand.logoUrl", "docs/logo.png"],
+  ["brand.logoUrl", "https://sf-oss.sidcloud.cn/branding/seefactory/home/2026/07/lAJalmQyrdKWH7PXSK.png"],
   ["home.videoUrl", "/home-bg.mp4"],
   ["home.posterUrl", "/home-bg-poster.jpg"],
   ["home.fallbackMode", "deep_motion_poster"],
