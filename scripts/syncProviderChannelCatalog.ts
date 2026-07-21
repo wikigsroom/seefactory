@@ -3,8 +3,7 @@ import {
   ComponentDefinitionModel,
   ModelCapabilityModel,
   ProviderModel,
-  ProviderModelRawModel,
-  ToolModel
+  ProviderModelRawModel
 } from "../src/models/index.js";
 import { connectMongo, disconnectMongo } from "../src/db/mongoose.js";
 import {
@@ -21,6 +20,7 @@ import {
   resolveProviderCatalogPricing
 } from "../src/config/providerPricing.js";
 import { ECONOMY_POINT_RATES } from "../src/services/economy.service.js";
+import { syncProviderGenerationTools } from "../src/services/provider-generation-tool-sync.service.js";
 
 const PRICING_PATH = "/api/pricing";
 
@@ -41,18 +41,6 @@ async function fetchProviderPricing(endpointBaseUrl: string) {
   } finally {
     clearTimeout(timer);
   }
-}
-
-function toolModelKeys(tool: any) {
-  const keys = new Set<string>();
-  const options = tool.options || {};
-  for (const key of Array.isArray(options.models) ? options.models : []) keys.add(String(key));
-  if (options.defaultModelKey) keys.add(String(options.defaultModelKey));
-  for (const mode of Array.isArray(tool.modes) ? tool.modes : []) {
-    for (const key of Array.isArray(mode.allowedModels) ? mode.allowedModels : []) keys.add(String(key));
-    if (mode.defaultModelKey) keys.add(String(mode.defaultModelKey));
-  }
-  return [...keys].filter(Boolean);
 }
 
 async function main() {
@@ -83,11 +71,6 @@ async function main() {
     !item.deletedAt && !desiredModelKeySet.has(String(item.modelKey))
   )).length;
 
-  const tools: any[] = await ToolModel.find({ enabled: true, deletedAt: null }).select("_id toolKey options modes").lean();
-  const staleTools = tools.filter((tool) => {
-    const keys = toolModelKeys(tool);
-    return keys.length > 0 && keys.every((key) => !desiredModelKeySet.has(key));
-  });
   const staleComponentCount = await ComponentDefinitionModel.countDocuments({
     enabled: true,
     deletedAt: null,
@@ -102,6 +85,7 @@ async function main() {
   const pricingByModelName = new Map(resolvedPricing.map((item) => [item.modelName, item]));
   const fixedPricing = resolvedPricing.filter((item) => item.quotaType === 1);
   const meteredPricing = resolvedPricing.filter((item) => item.quotaType === 0);
+  const providerToolsPreview = await syncProviderGenerationTools(false);
 
   const preview = {
     apply,
@@ -124,7 +108,8 @@ async function main() {
     ),
     meteredModels: meteredPricing.map((item) => item.modelName),
     staleCapabilityCount,
-    staleToolCount: staleTools.length,
+    staleToolCount: providerToolsPreview.providerToolsDisabled + providerToolsPreview.legacyToolsDisabled,
+    providerTools: providerToolsPreview,
     staleComponentCount
   };
 
@@ -255,14 +240,11 @@ async function main() {
     { providerKey: "newapi", upstreamModelName: { $in: catalogIds } },
     { $set: { status: "mapped" } }
   );
-  const disabledTools = await ToolModel.updateMany(
-    { _id: { $in: staleTools.map((tool) => tool._id) } },
-    { $set: { enabled: false } }
-  );
   const disabledComponents = await ComponentDefinitionModel.updateMany(
     { enabled: true, deletedAt: null, modelKey: { $nin: desiredModelKeys } },
     { $set: { enabled: false } }
   );
+  const providerTools = await syncProviderGenerationTools(true);
 
   const result = {
     ...preview,
@@ -272,8 +254,9 @@ async function main() {
     meteredPricesPending: meteredPricing.length,
     staleCapabilitiesDisabled: staleCapabilities.modifiedCount,
     rawModelsMapped: mappedRawModels.modifiedCount,
-    staleToolsDisabled: disabledTools.modifiedCount,
-    staleComponentsDisabled: disabledComponents.modifiedCount
+    staleToolsDisabled: providerTools.providerToolsDisabled + providerTools.legacyToolsDisabled,
+    staleComponentsDisabled: disabledComponents.modifiedCount,
+    providerTools
   };
   await AuditLogModel.create({
     action: "sync_provider_channel_catalog",
