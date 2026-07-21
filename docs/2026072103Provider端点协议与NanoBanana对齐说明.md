@@ -1,0 +1,136 @@
+# Provider 端点协议与 Nano Banana 对齐说明
+
+日期：2026-07-21
+
+## 目标与边界
+
+本轮对齐 `sidclouds/ALADDIN_AI_APP` 及其配套后端在模型调度、媒体参数承接、异步任务和用户侧渠道状态上的行为。只处理新增/缺失的功能协议，不包含品牌、删减、主题或色调修改。
+
+验收边界严格限定为上游 `/v1/models`、`/api/pricing` 只读检查、离线请求/响应夹具、编译、契约测试和公开接口烟测。未提交真实生图或生视频请求。
+
+## 上游事实
+
+| 项目 | 当前结果 |
+| --- | --- |
+| 清洗后模型总数 | 49 |
+| 渠道前缀 | `camel`、`sidcloud`、`sub2api`、`tuzi`、`weai`、`xiaoji` |
+| 图片模型 | 22 |
+| 视频模型 | 21 |
+| 文本模型 | 6 |
+| `supported_endpoint_types=openai` | 49/49 |
+| `image-generation` | 0/49 |
+| `openai-video` | 0/49 |
+| Nano Banana | `sidcloud.nano-banana`、`tuzi.nano-banana-2`，均为 `openai` |
+
+因此当前生产模型不能再按“图片固定 `/v1/images/generations`、视频固定 `/v1/video/generations`”调度。图片与视频都必须使用 `/v1/chat/completions` 的媒体适配。
+
+## 完整差异编号
+
+| 编号 | 对齐项 | 原状态/风险 | 最终实现 | 状态 |
+| --- | --- | --- | --- | --- |
+| P-001 | 实时端点元数据 | 能力表依赖旧模型快照，可能没有 `supported_endpoint_types` | 目录同步先只读实时 `/v1/models`；`--apply` 再刷新快照和能力表 | 已对齐 |
+| P-002 | 端点类型规范化 | 未统一识别 `openai`、`image-generation`、`openai-video`、`gemini` 及别名 | 增加标准化、提取和显式空数组处理 | 已对齐 |
+| P-003 | 按模态路由 | 图片/视频仅按本地模态猜固定端点 | 图片优先 `image-generation > openai > gemini`；视频优先 `openai-video > openai`；文本优先 `openai > gemini` | 已对齐 |
+| P-004 | Gemini 视频边界 | `gemini generateContent` 可能被误认为 Veo 长任务协议 | `gemini-only` 视频明确不可路由，等待上游声明 `openai-video` 或 `openai` | 已对齐 |
+| P-005 | OpenAI Chat 媒体请求 | 媒体模型没有 Chat 请求体适配 | 图片/视频构造 `messages`；文本提示词和多张参考图使用 `image_url` 内容块 | 已对齐 |
+| P-006 | Nano Banana 参数 | 缺少 NewAPI Gemini 图片配置透传 | Nano Banana/Gemini 图片写入 `extra_body.google.image_config.aspect_ratio/image_size` | 已对齐 |
+| P-007 | 多参考图去重 | 扁平素材与槽位素材可能重复发送 | 合并 `inputAssets/inputAssetSlots` 并按 URL 去重，保留顺序 | 已对齐 |
+| P-008 | Chat 图片结果 | 只识别原生 `data[0].url` | 解析 Markdown URL、裸 HTTP URL、data URL、结构化 `image_url` | 已对齐 |
+| P-009 | Chat 视频结果 | 只识别原生视频字段 | 解析结构化视频 URL、video data URL 和嵌套响应字段 | 已对齐 |
+| P-010 | Gemini 内联结果 | 未识别 `inlineData` | 按 `mimeType + data` 还原 data URL，再走统一 OSS 落盘 | 已对齐 |
+| P-011 | Chat 动态异步 | Chat 配置为同步时无法承接任务型响应 | 返回 `task_id/status/poll_url` 时自动转为 ProviderJob 异步轮询 | 已对齐 |
+| P-012 | 原生媒体协议 | 新适配可能破坏旧图片/视频接口 | 保留 `/v1/images/generations` 与 `/v1/video/generations`，仅在上游元数据声明时使用 | 已对齐 |
+| P-013 | 结果类型校验 | URL 可被误当成错误媒体类型 | 下载后校验 image/video MIME，再写 OSS 与资产记录 | 已对齐 |
+| P-014 | Base URL 拼接 | Base URL 已含 `/v1` 时可能请求 `/v1/v1/...` | 模型列表和生成请求均去重 `/v1` 路径 | 已对齐 |
+| P-015 | 未知协议发布 | 发布脚本可能把不可路由稳定渠道重新上线 | 同步、发布、公共列表、报价和任务提交均校验 `endpointRoutable` | 已对齐 |
+| P-016 | 不可用原因 | 内部错误码可能直接暴露给用户 | 用户显示“上游接口协议暂不支持”，Schema 保留机器码 `upstream_endpoint_not_supported` | 已对齐 |
+| P-017 | `sidcloud` 策略 | 协议修复可能误开放优惠渠道 | 19 个 `sidcloud` 模型继续强制 `testing + publicEnabled=false` | 保持策略 |
+| P-018 | 人工覆盖 | 历史模型的高级运行时设置可能丢失 | 兼容 `endpointRoutingOverride/newApi/runtime/providerRuntime`，但默认以实时元数据为准 | 已对齐 |
+| P-019 | Admin 可观测性 | 无法看到上游端点与最终路由 | Provider 模型和能力模型增加只读端点路由摘要 | 已对齐 |
+| P-020 | 用户端契约 | 多端可能各自判断渠道状态 | 全端继续统一消费 `channelOfferId/quoteId/selectable/disabledReason` | 已对齐 |
+| P-021 | 超时策略 | 长生成请求可能被 120 秒主动终止 | 创建请求 20 分钟；健康检查/轮询 30 秒；卡死回收 25 分钟 | 已对齐 |
+| P-022 | 回调差异 | 参考后端可给原生视频任务发送 callback；当前上游 49 个模型没有 `openai-video` | 当前全部媒体走 Chat；同步结果或 `task_id/poll_url` 均由现有流程承接，不发送无效 callback URL | 当前协议不适用 |
+
+## 最终路由矩阵
+
+| 模态 | 上游端点类型 | 请求端点 | 适配器 | 任务模式 | 是否可发布 |
+| --- | --- | --- | --- | --- | --- |
+| 文本 | `openai` | `/v1/chat/completions` | OpenAI Chat Text | 同步 | 是 |
+| 文本 | `gemini` | `/v1beta/models/{model}:generateContent` | Gemini Generate Content | 同步 | 是 |
+| 图片 | `image-generation` | `/v1/images/generations` | OpenAI Image | 同步 | 是 |
+| 图片 | `openai` | `/v1/chat/completions` | OpenAI Chat Image | 同步或响应驱动异步 | 是 |
+| 图片 | `gemini` | `/v1beta/models/{model}:generateContent` | Gemini Generate Content | 同步 | 是 |
+| 视频 | `openai-video` | `/v1/video/generations` | OpenAI Video | 异步轮询 | 是 |
+| 视频 | `openai` | `/v1/chat/completions` | OpenAI Chat Video | 同步或响应驱动异步 | 是 |
+| 视频 | `gemini` | 不调度 | 无可靠 Veo 长任务协议 | 无 | 否 |
+| 任意 | 空/未知 | 不调度 | 无 | 无 | 否，显示但置灰 |
+
+## Nano Banana 兼容细节
+
+Nano Banana 不再调用 `/v1/images/generations`。当前 `sidcloud.nano-banana` 与 `tuzi.nano-banana-2` 都按上游声明走 `/v1/chat/completions`。
+
+文本生图使用字符串消息内容；图生图或多参考图使用以下结构：
+
+```json
+{
+  "model": "tuzi.nano-banana-2",
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        { "type": "text", "text": "用户提示词" },
+        { "type": "image_url", "image_url": { "url": "https://..." } }
+      ]
+    }
+  ],
+  "stream": false,
+  "extra_body": {
+    "google": {
+      "image_config": {
+        "aspect_ratio": "16:9",
+        "image_size": "2K"
+      }
+    }
+  }
+}
+```
+
+响应可以是 Markdown 图片、HTTP URL、data URL、结构化图片字段或 Gemini `inlineData`。所有媒体在创建平台资产前仍需通过 MIME 类型校验并写入 OSS。
+
+## 渠道发布结果
+
+| 项目 | 数量/策略 |
+| --- | --- |
+| 目录模型 | 49 |
+| 固定价格且非强制禁用 | 28 |
+| 其中可调用媒体渠道 | 27 |
+| `sidcloud` 强制置灰 | 19 |
+| 按量计费待实现 | 5 |
+| 最终不可用模型 | 21（两类有 3 个重叠） |
+
+发布脚本不再只检查“模型存在+价格完成”，还必须确认 `schema.endpointRoutable=true`。服务端报价和生成提交也使用同一条件，不能通过直接构造 HTTP 请求绕过前端灰态。
+
+## 前端同步结论
+
+| 前端 | 处理结果 |
+| --- | --- |
+| H5 Main | 既有渠道灰态与报价契约可直接消费后端新状态 |
+| TMA | 与 Main 生成源码一致 |
+| 微信小程序 | 与 Main 生成源码一致，生产 API 地址不变 |
+| 支付宝小程序 | 与 Main 生成源码一致 |
+| 抖音小程序 | 与 Main 生成源码一致 |
+| QQ 小程序 | 与 Main 生成源码一致 |
+| APK Web | 与 Main 生成源码一致 |
+| PC Dashboard | 已有渠道灰态、报价和任务提交契约，无字段变更 |
+| Admin | 增加只读端点路由审计列 |
+
+## 回归与验收
+
+- Backend 完整 `pnpm verify` 通过。
+- Admin 契约检查与生产构建通过。
+- Dashboard 契约检查通过。
+- App 生成核心升级检查和 Main/TMA/微信/支付宝/抖音/QQ/APK 分支差异检查通过。
+- 离线媒体测试覆盖 OpenAI Chat 图片、视频、Nano Banana、多参考图、原生图片、原生视频、Gemini、Markdown/data URL、结构化结果和动态异步任务。
+- 离线测试输出 `liveGenerationRequests: 0`。
+- 未运行 Docker、WSL 或其他本地虚拟化环境。
+- 未发起真实生图或生视频。

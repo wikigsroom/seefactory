@@ -15,6 +15,16 @@
 
 ## Changelog
 
+### 2026-07-21 - Provider 端点协议与 Nano Banana 全链路对齐
+
+- Provider 模型同步改为实时读取上游 `/v1/models` 的 `supported_endpoint_types`，并将端点类型、选中端点、协议路由、媒体 Chat 适配器和可路由状态写入模型能力 Schema；显式空端点或不兼容端点保持可见但不可选，不再按图片/视频类型猜测接口。
+- 当前清洗后的 49 个模型均声明 `openai`：22 个图片模型和 21 个视频模型统一通过 `/v1/chat/completions` 调度，6 个文本模型继续使用 OpenAI Chat；若上游以后声明 `image-generation` 或 `openai-video`，分别优先使用原生图片和视频端点。
+- 新增 OpenAI Chat 媒体请求适配，支持文本、多参考图 `image_url`、Nano Banana/Gemini 的 `extra_body.google.image_config`，以及 Markdown URL、HTTP URL、data URL、结构化图片/视频字段和 Gemini `inlineData` 结果解析；Chat 返回任务 ID、状态或轮询地址时会自动转入既有 ProviderJob 异步流程。
+- 修复 Provider Base URL 已含 `/v1` 时可能形成 `/v1/v1/...` 的路径问题；保持生成请求 20 分钟、单次健康检查/轮询 30 秒和卡死任务 25 分钟回收策略。
+- 渠道发布、公共列表和服务端报价/提交入口全部增加 `endpointRoutable` 闸门；`sidcloud` 19 个渠道继续全部置灰，未知协议不能通过发布脚本或手工请求绕过。
+- Admin 的 Provider 模型与能力模型列表新增只读“端点路由”审计列；Dashboard、H5、TMA、微信、支付宝、抖音、QQ 和 APK Web 已确认共用既有 `channelOfferId + quoteId + selectable + disabledReason` 契约，无需改变用户端提交格式。
+- 新增端点路由和 NewAPI 媒体适配离线回归，完整 Backend 校验通过；测试明确记录 `liveGenerationRequests=0`，本轮未发起真实生图或生视频。完整差异编号、路由矩阵和验收口径见 `docs/2026072103Provider端点协议与NanoBanana对齐说明.md`。
+
 ### 2026-07-21 - Provider 生成请求超时调整为 20 分钟
 
 - 图片和视频的上游 Provider 创建请求默认超时从 120 秒统一调整为 20 分钟（`1,200,000 ms`），并写入模型运行时目录与旧 NewAPI 种子配置。
