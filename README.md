@@ -15,6 +15,12 @@
 
 ## Changelog
 
+### 2026-07-21 - 首页推荐模型顺序调整
+
+- 首页推荐模型由 8 个收敛为 6 个，固定顺序为：GPT-Image 2、Nano Banana、Grok Imagine Image Pro、Seedance 2.0、Sora 2、Kling Video。
+- Gemini Image 与 Wan 2.7 仅取消首页推荐标记，仍保留在 AI 生图、AI 生视频完整模型列表及对应渠道中。
+- Provider 生成工具目录回归测试新增推荐 Key 与顺序的精确断言，防止后续同步恢复旧清单或改变展示顺序。
+
 ### 2026-07-21 - Provider 用户调用状态修复
 
 - 修复 Provider 目录/价格同步每次都把全部模型强制重置为 `testing`、`publicEnabled=false` 的问题；同步流程现在保留非强制禁用渠道已有的运营发布状态，不会让已经开放的渠道在再次同步后全部变灰。
