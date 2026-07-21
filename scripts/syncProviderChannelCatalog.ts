@@ -21,6 +21,7 @@ import {
 } from "../src/config/providerPricing.js";
 import { ECONOMY_POINT_RATES } from "../src/services/economy.service.js";
 import { syncProviderGenerationTools } from "../src/services/provider-generation-tool-sync.service.js";
+import { releaseStateDuringCatalogSync } from "../src/config/providerChannelRelease.js";
 
 const PRICING_PATH = "/api/pricing";
 
@@ -152,12 +153,15 @@ async function main() {
     const fixedPrice = pricing.quotaType === 1;
     const pricePoints = pricing.pricePoints ?? 0;
     const existing: any = existingCapabilityByKey.get(providerModelKey(item.upstreamModelName));
+    const existingSchema = existing?.schema && typeof existing.schema === "object" ? existing.schema : {};
     const previousPricingVersion = Math.max(1, Number(existing?.pricingVersion || 1));
     const effectivePriceChanged = Number(existing?.pricePoints ?? existing?.priceCents ?? 0) !== pricePoints;
     const pricingVersion = effectivePriceChanged ? previousPricingVersion + 1 : previousPricingVersion;
-    const disabledReason = !fixedPrice
-      ? "按量计费暂未开放"
-      : channel.prefix === "sidcloud" ? "优惠渠道暂未开放" : "";
+    const releaseState = releaseStateDuringCatalogSync({
+      channelPrefix: channel.prefix,
+      pricingPending: !fixedPrice,
+      existing
+    });
     // Use the native collection so the migration also works while an older
     // production process is still running with a pre-channel Mongoose schema.
     await ModelCapabilityModel.collection.findOneAndUpdate(
@@ -167,7 +171,7 @@ async function main() {
           name: item.upstreamModelName,
           publicName: providerModelPublicName(item),
           publicVisible: true,
-          publicEnabled: false,
+          publicEnabled: releaseState.publicEnabled,
           qualityLabel: channel.label,
           publicSort: channel.publicSort,
           modality: item.modality,
@@ -178,7 +182,7 @@ async function main() {
           nodeType: item.nodeType,
           inputModalities: capability.inputModalities,
           outputModalities: capability.outputModalities,
-          status: "testing",
+          status: releaseState.status,
           pricePoints,
           priceCents: pricePoints,
           pricingVersion,
@@ -186,6 +190,7 @@ async function main() {
           deletedAt: null,
           deletedBy: null,
           schema: {
+            ...existingSchema,
             protocol: "QuantumNous/new-api-compatible",
             nodeType: item.nodeType,
             upstreamModelName: item.upstreamModelName,
@@ -198,9 +203,10 @@ async function main() {
             channelPrefix: channel.prefix,
             channelType: channel.type,
             channelLabel: channel.label,
-            capabilityVerified: false,
+            capabilityVerified: releaseState.capabilityVerified,
+            callableConfigured: releaseState.callableConfigured,
             pricingPending: !fixedPrice,
-            ...(disabledReason ? { disabledReason } : {}),
+            disabledReason: releaseState.disabledReason,
             upstreamPricing: {
               sourceUrl: pricingSourceUrl,
               pricingVersion: pricingSnapshot.pricingVersion,
