@@ -1303,6 +1303,64 @@ function jsonStringList(value: unknown) {
     .filter(Boolean);
 }
 
+function endpointTypeList(value: unknown) {
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (!text) return [];
+    try {
+      return endpointTypeList(JSON.parse(text));
+    } catch {
+      return text.split(",").map((item) => item.trim()).filter(Boolean);
+    }
+  }
+  return jsonStringList(value);
+}
+
+function modelRoutingSchema(row: Row) {
+  return parseObjectValue(row.schema || row.mappedSchemaJson || row.mapped_schema_json);
+}
+
+function modelEndpointTypes(row: Row) {
+  const schema = modelRoutingSchema(row);
+  const raw = parseObjectValue(row.raw || row.rawJson || row.raw_json);
+  return uniqueJsonList([
+    ...endpointTypeList(row.endpointTypes),
+    ...endpointTypeList(row.supportedEndpointTypes),
+    ...endpointTypeList(row.supported_endpoint_types),
+    ...endpointTypeList(schema.endpointTypes),
+    ...endpointTypeList(schema.supportedEndpointTypes),
+    ...endpointTypeList(raw.supported_endpoint_types),
+    ...endpointTypeList(raw.supportedEndpointTypes)
+  ]);
+}
+
+function modelRoutingValue(row: Row, key: string) {
+  const schema = modelRoutingSchema(row);
+  const value = row[key] ?? schema[key];
+  return typeof value === "boolean" ? String(value) : String(value || "").trim();
+}
+
+function modelRoutingSummary(row: Row) {
+  const endpointTypes = modelEndpointTypes(row);
+  const selectedEndpointType = modelRoutingValue(row, "selectedEndpointType") || modelRoutingValue(row, "endpointType");
+  const selectedEndpoint = modelRoutingValue(row, "selectedEndpoint");
+  const protocolRoute = modelRoutingValue(row, "protocolRoute");
+  const mediaChatAdapter = modelRoutingValue(row, "mediaChatAdapter");
+  const endpointMetadataPresent = modelRoutingValue(row, "endpointMetadataPresent");
+  const endpointMetadataSource = modelRoutingValue(row, "endpointMetadataSource") || (endpointTypes.length ? "raw.supported_endpoint_types" : "");
+  const endpointRoutable = modelRoutingValue(row, "endpointRoutable");
+  return [
+    endpointTypes.length ? `types=${endpointTypes.join(", ")}` : "types=-",
+    selectedEndpointType ? `selectedType=${selectedEndpointType}` : "",
+    selectedEndpoint ? `selected=${selectedEndpoint}` : "",
+    protocolRoute ? `route=${protocolRoute}` : "",
+    mediaChatAdapter ? `mediaChatAdapter=${mediaChatAdapter}` : "",
+    endpointMetadataPresent ? `metadata=${endpointMetadataPresent}` : "",
+    endpointMetadataSource ? `source=${endpointMetadataSource}` : "",
+    endpointRoutable ? `routable=${endpointRoutable}` : ""
+  ].filter(Boolean).join(" | ");
+}
+
 function uniqueJsonList(values: unknown[]) {
   return Array.from(new Set(values.map((item) => String(item || "").trim()).filter(Boolean)));
 }
@@ -2318,6 +2376,7 @@ export function ResourcePage({
     }
     if (resource === "provider-models") {
       return [
+        { key: "endpointRouting", label: "端点路由", render: (row: Row) => <span className="line-clamp-2" title={modelRoutingSummary(row)}>{displayText(modelRoutingSummary(row))}</span> },
         { key: "providerKey", label: "供应方" },
         { key: "upstreamModelName", label: "上游模型" },
         { key: "status", label: "上游状态", render: (row: Row) => <Status value={String(row.status || "-")} /> },
@@ -2329,6 +2388,7 @@ export function ResourcePage({
     }
     if (resource === "models") {
       return [
+        { key: "endpointRouting", label: "端点路由", render: (row: Row) => <span className="line-clamp-2" title={modelRoutingSummary(row)}>{displayText(modelRoutingSummary(row))}</span> },
         { key: "modelKey", label: "模型标识" },
         { key: "name", label: "名称" },
         { key: "publicName", label: "用户端渠道" },

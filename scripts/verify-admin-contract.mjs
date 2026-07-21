@@ -235,8 +235,23 @@ assertIncludesAll(resourcePageSource, "Model provider workflow contract", [
   "function providerModelFormValue",
   "protocol: \"QuantumNous/new-api-compatible\"",
   "row.status === \"disabled\" ? \"offline\" : \"online\"",
-  "const mappingKeys = [\"modelKey\", \"name\", \"nodeType\", \"capabilityKey\", \"modality\", \"priceCents\", \"latencyMs\", \"publicName\", \"publicEnabled\", \"qualityLabel\", \"publicSort\", \"schema\"]",
+  "const mappingKeys = [\"modelKey\", \"name\", \"nodeType\", \"capabilityKey\", \"modality\", \"priceCents\", \"latencyMs\", \"publicName\", \"publicVisible\", \"publicEnabled\", \"qualityLabel\", \"publicSort\", \"schema\"]",
   "cleaned.status = \"online\""
+]);
+
+assertIncludesAll(resourcePageSource, "Provider endpoint routing audit contract", [
+  "function modelEndpointTypes",
+  "function modelRoutingSummary",
+  "supported_endpoint_types",
+  "supportedEndpointTypes",
+  "selectedEndpointType",
+  "selectedEndpoint",
+  "protocolRoute",
+  "mediaChatAdapter",
+  "endpointMetadataPresent",
+  "endpointMetadataSource",
+  "endpointRoutable",
+  'key: "endpointRouting", label: "端点路由"'
 ]);
 
 assertIncludesAll(resourcePageSource, "Generation core admin contract", [
