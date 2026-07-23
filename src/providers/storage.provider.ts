@@ -77,7 +77,8 @@ function uploadUrl() {
 }
 
 function downloadBaseUrl() {
-  return uploadUrl().replace(/\/$/, "");
+  // Mini programs must download through an approved public/CNAME domain.
+  return publicBaseUrl().replace(/\/$/, "");
 }
 
 const localStorageRoot = path.resolve(process.cwd(), "runtime", "storage");

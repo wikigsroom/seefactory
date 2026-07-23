@@ -41,8 +41,8 @@ assert.equal(byKey.source, "signed-oss-key");
 assert.ok(byKey.expiresAt, "Signed download response must expose expiresAt.");
 
 const signedUrl = new URL(byKey.url || "");
-assert.equal(signedUrl.hostname, "seefactory-download-contract.oss-cn-hangzhou.aliyuncs.com");
-assert.equal(signedUrl.pathname, `/${ossKey}`);
+assert.equal(signedUrl.hostname, "cdn.seefactory-download.example");
+assert.equal(signedUrl.pathname, `/assets/${ossKey}`);
 assert.equal(signedUrl.searchParams.get("OSSAccessKeyId"), "downloadContractAccessKeyId");
 assert.ok(Number(signedUrl.searchParams.get("Expires")) > Math.floor(Date.now() / 1000));
 assert.ok((signedUrl.searchParams.get("Signature") || "").length > 0);
@@ -107,6 +107,7 @@ assertNotIncludes(
 console.log(JSON.stringify({
   checked: [
     "configured OSS signed GET download URL",
+    "signed download URL uses the configured public allowlist domain",
     "download URL query signature parameters",
     "STS security-token propagation",
     "default download URL TTL",
