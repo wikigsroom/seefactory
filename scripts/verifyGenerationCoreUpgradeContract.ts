@@ -61,6 +61,7 @@ for (const pattern of ["const channelOfferId =", "await createGenerationQuote({"
 for (const pattern of [
   'userRouter.post("/generation-quotes"',
   'userRouter.post("/works/:id/reuse-context"',
+  'clientRuntime: String(req.header("x-client-runtime") || "")',
   "channelOffers",
   "defaultChannelOfferId",
   "WORK_REUSE_FORBIDDEN"
@@ -102,7 +103,11 @@ for (const pattern of [
   '"h5-x"',
   '"telegram-tma"',
   '"wechat-miniapp"',
-  '"signed-post"'
+  '"signed-post"',
+  "signedPostUploadUrl",
+  "isMiniappClientRuntime",
+  "normalizedUploadMimeType",
+  '"Content-Type": mimeType'
 ]) includes(storage, pattern, `storage policy must include ${pattern}`);
 
 for (const pattern of [

@@ -131,6 +131,13 @@ pnpm backend:bootstrap-admin
 
 ## Changelog
 
+### 2026-07-25 - 小程序 OSS 直传域名与 MIME 修复
+
+- `/assets/upload-token` 继续从 `X-Client-Runtime` 获取运行端；四类小程序的 signed POST 上传地址改为 OSS 公开 CNAME，避免返回未加入 `uploadFile` 合法域名的原始 Bucket 地址。
+- 上传策略在客户端未提供 MIME 时按最终对象扩展名推断，并始终把相同 MIME 写入 Policy 条件、`Content-Type` 表单字段和响应；signed PUT 保持原端点和同一 MIME。
+- OSS 运行状态新增小程序上传端点 Origin，端到端脚本默认模拟 `wechat-miniapp` 且省略 MIME，验证 CNAME、MIME 推断、签名 POST、资产记录和下载回读。
+- 前后端允许格式补齐 GIF 与 M4V；真实验收只使用自动清理的 1×1 PNG，不调用生成 Provider。
+
 ### 2026-07-25 - Provider 多参考图数量策略修复
 
 - 对照 `sidclouds/ALADDIN_AI_APP` 最新 `main@2e0a4dd` 的 `multiUpload`、素材槽位和追加上传逻辑，确认微信选图 API 与用户端均支持多图，原问题来自 Provider 工具同步把全部 `uploadMax/referenceUploadMax` 固定为 1。

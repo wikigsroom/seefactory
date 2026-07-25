@@ -42,12 +42,12 @@ const uploadLimits: Record<UploadPolicyInput["contentType"], {
 }> = {
   image: {
     maxSize: 20 * 1024 * 1024,
-    extensions: ["jpg", "jpeg", "png", "webp"],
+    extensions: ["jpg", "jpeg", "png", "webp", "gif"],
     mimePrefixes: ["image/"]
   },
   video: {
     maxSize: 500 * 1024 * 1024,
-    extensions: ["mp4", "mov", "webm"],
+    extensions: ["mp4", "mov", "webm", "m4v"],
     mimePrefixes: ["video/"]
   },
   audio: {
@@ -57,9 +57,33 @@ const uploadLimits: Record<UploadPolicyInput["contentType"], {
   },
   file: {
     maxSize: 20 * 1024 * 1024,
-    extensions: ["jpg", "jpeg", "png", "webp", "mp4", "mov", "webm", "mp3", "wav", "m4a", "aac"],
+    extensions: ["jpg", "jpeg", "png", "webp", "gif", "mp4", "mov", "webm", "m4v", "mp3", "wav", "m4a", "aac"],
     mimePrefixes: ["image/", "video/", "audio/", "application/octet-stream"]
   }
+};
+
+const miniappClientRuntimes = new Set([
+  "wechat-miniapp",
+  "alipay-miniapp",
+  "douyin-miniapp",
+  "qq-miniapp"
+]);
+
+const mimeTypeByExtension: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+  m4v: "video/x-m4v",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
+  aac: "audio/aac",
+  bin: "application/octet-stream"
 };
 
 function isOssConfigured() {
@@ -74,6 +98,15 @@ function uploadUrl() {
   if (env.ALIYUN_OSS_UPLOAD_URL) return env.ALIYUN_OSS_UPLOAD_URL;
   const bucket = env.ALIYUN_OSS_BUCKET || "seefactory";
   return `https://${bucket}.${env.ALIYUN_OSS_REGION}.aliyuncs.com`;
+}
+
+function isMiniappClientRuntime(value?: string) {
+  return miniappClientRuntimes.has(String(value || "").trim().toLowerCase());
+}
+
+function signedPostUploadUrl(input: UploadPolicyInput) {
+  // Mini program uploadFile domain allow-lists are separate from download lists.
+  return isMiniappClientRuntime(input.clientRuntime) ? publicBaseUrl() : uploadUrl();
 }
 
 function downloadBaseUrl() {
@@ -180,6 +213,7 @@ export function getOssRuntimeStatus() {
     region: env.ALIYUN_OSS_REGION,
     publicBaseUrlOrigin: safeUrlOrigin(publicBaseUrl()),
     uploadEndpointOrigin: safeUrlOrigin(uploadUrl()),
+    miniappUploadEndpointOrigin: safeUrlOrigin(publicBaseUrl()),
     checks
   };
 }
@@ -194,6 +228,13 @@ function normalizeExt(input: UploadPolicyInput) {
   if (input.contentType === "video") return "mp4";
   if (input.contentType === "audio") return "mp3";
   return "bin";
+}
+
+function normalizedUploadMimeType(input: UploadPolicyInput, ossKey: string) {
+  const provided = String(input.mimeType || "").split(";", 1)[0].trim().toLowerCase();
+  if (provided) return provided;
+  const ext = path.extname(ossKey).replace(".", "").toLowerCase();
+  return mimeTypeByExtension[ext] || "application/octet-stream";
 }
 
 export function validateUploadInput(input: UploadPolicyInput) {
@@ -433,7 +474,7 @@ function signedPutUpload(input: UploadPolicyInput, ossKey: string, expiresIn = 9
 function uploadModeFor(input: UploadPolicyInput) {
   if (input.uploadMode) return input.uploadMode;
   const runtime = String(input.clientRuntime || "").trim().toLowerCase();
-  if (["wechat-miniapp", "alipay-miniapp", "douyin-miniapp", "qq-miniapp"].includes(runtime)) {
+  if (isMiniappClientRuntime(runtime)) {
     return "signed-post";
   }
   return ["h5-google", "h5-x", "telegram-tma", "android-apk", "admin-web", "dashboard-web"].includes(runtime)
@@ -509,11 +550,7 @@ export function createUploadPolicy(input: UploadPolicyInput) {
   const ossKey = createOssObjectKey(input);
   const objectPrefix = normalizeObjectPrefix(input);
   const limit = uploadLimits[input.contentType];
-  const contentTypePrefix = input.mimeType
-    ? input.mimeType
-    : input.contentType === "file"
-      ? ""
-      : `${input.contentType}/`;
+  const mimeType = normalizedUploadMimeType(input, ossKey);
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
   const selectedUploadMode = uploadModeFor(input);
   const policy = {
@@ -521,14 +558,14 @@ export function createUploadPolicy(input: UploadPolicyInput) {
     conditions: [
       ["content-length-range", 1, limit.maxSize],
       ["starts-with", "$key", `${objectPrefix}/`],
-      ["starts-with", "$Content-Type", contentTypePrefix]
+      ["starts-with", "$Content-Type", mimeType]
     ]
   };
   const policyBase64 = Buffer.from(JSON.stringify(policy)).toString("base64");
   const signature = configured ? signPolicy(policyBase64) : "";
 
   if (selectedUploadMode === "signed-put" && configured) {
-    const put = signedPutUpload(input, ossKey);
+    const put = signedPutUpload({ ...input, mimeType }, ossKey);
     return {
       provider: "aliyun-oss",
       configured,
@@ -541,7 +578,7 @@ export function createUploadPolicy(input: UploadPolicyInput) {
       expiresIn: 900,
       maxSize: limit.maxSize,
       allowedExtensions: limit.extensions,
-      mimeType: input.mimeType,
+      mimeType,
       note: "请使用签名 URL 通过 PUT 直传到阿里云 OSS。"
     };
   }
@@ -550,21 +587,21 @@ export function createUploadPolicy(input: UploadPolicyInput) {
     provider: "aliyun-oss",
     configured,
     uploadMode: "signed-post",
-    uploadUrl: uploadUrl(),
+    uploadUrl: signedPostUploadUrl(input),
     ossKey,
     publicUrl: ossPublicUrl(ossKey),
     expiresAt,
     expiresIn: 900,
     maxSize: limit.maxSize,
     allowedExtensions: limit.extensions,
-    mimeType: input.mimeType,
+    mimeType,
     fields: {
       key: ossKey,
       policy: policyBase64,
       signature,
       OSSAccessKeyId: env.ALIYUN_OSS_ACCESS_KEY_ID || "",
       success_action_status: "200",
-      ...(input.mimeType ? { "Content-Type": input.mimeType } : {}),
+      "Content-Type": mimeType,
       ...(env.ALIYUN_OSS_SECURITY_TOKEN ? { "x-oss-security-token": env.ALIYUN_OSS_SECURITY_TOKEN } : {})
     },
     note: configured

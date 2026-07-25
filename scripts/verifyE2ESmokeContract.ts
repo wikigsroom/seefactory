@@ -39,11 +39,14 @@ includesAll(generationSmoke, "generation E2E smoke", [
 
 includesAll(ossSmoke, "OSS upload E2E smoke", [
   "OSS_E2E_LIVE",
+  "OSS_E2E_CLIENT_RUNTIME",
   "sf-oss.sidcloud.cn",
   "createUploadPolicy",
   "validateUploadedAssetRecord",
   "resolveDownloadUrl",
   "signed POST",
+  "miniapp signed POST uses the allowlisted public origin",
+  "missing client MIME is inferred and signed",
   "public OSS URL is reachable",
   "public URL host matches expected OSS domain"
 ]);

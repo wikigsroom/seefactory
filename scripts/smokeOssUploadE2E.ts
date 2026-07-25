@@ -17,6 +17,7 @@ import {
 const liveMode = process.env.OSS_E2E_LIVE === "1";
 const keepRecords = process.env.OSS_E2E_KEEP_RECORDS === "1";
 const expectedHost = String(process.env.OSS_E2E_EXPECT_PUBLIC_HOST || "sf-oss.sidcloud.cn").trim();
+const clientRuntime = String(process.env.OSS_E2E_CLIENT_RUNTIME || "wechat-miniapp").trim();
 const smokeId = `oss-e2e-${Date.now()}`;
 const onePixelPng = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
@@ -89,12 +90,23 @@ async function main() {
       userId: user._id.toString(),
       contentType: "image",
       filename: "seefactory-oss-smoke.png",
-      mimeType: "image/png",
-      size: onePixelPng.byteLength
+      size: onePixelPng.byteLength,
+      clientRuntime
     });
     const publicUrl = new URL(policy.publicUrl);
+    const uploadUrl = new URL(policy.uploadUrl);
     if (expectedHost && publicUrl.host !== expectedHost) {
       throw new Error(`OSS public host mismatch: expected ${expectedHost}, actual ${publicUrl.host}.`);
+    }
+    if (clientRuntime.endsWith("-miniapp") && uploadUrl.origin !== publicUrl.origin) {
+      throw new Error(`Miniapp upload origin must match the allowlisted public origin: ${uploadUrl.origin} != ${publicUrl.origin}.`);
+    }
+    if (policy.uploadMode !== "signed-post") {
+      throw new Error(`OSS upload smoke requires signed-post mode, actual ${policy.uploadMode}.`);
+    }
+    const signedPostFields = policy.fields as Record<string, string>;
+    if (policy.mimeType !== "image/png" || signedPostFields["Content-Type"] !== "image/png") {
+      throw new Error("Upload policy must infer image/png and include the signed Content-Type field.");
     }
 
     if (!liveMode) {
@@ -105,6 +117,8 @@ async function main() {
           "OSS runtime status readable",
           "upload policy can be generated",
           "public URL host matches expected OSS domain",
+          "miniapp signed POST uses the allowlisted public origin",
+          "missing client MIME is inferred and signed",
           "asset creation and network upload are intentionally skipped in dry-run"
         ],
         ossStatus: {
@@ -118,6 +132,9 @@ async function main() {
           uploadMode: policy.uploadMode,
           uploadUrl: policy.uploadUrl,
           publicUrl: policy.publicUrl,
+          mimeType: policy.mimeType,
+          contentTypeField: signedPostFields["Content-Type"],
+          clientRuntime,
           maxSize: policy.maxSize,
           configured: policy.configured
         }
@@ -129,12 +146,12 @@ async function main() {
       throw new Error("OSS credentials are not configured; live upload smoke cannot run.");
     }
 
-    const postResult = await postToOss(policy.uploadUrl, policy.fields);
+    const postResult = await postToOss(policy.uploadUrl, signedPostFields);
     const assetInput = validateUploadedAssetRecord({
       userId: user._id.toString(),
       contentType: "image",
       filename: policy.ossKey,
-      mimeType: "image/png",
+      mimeType: policy.mimeType,
       size: onePixelPng.byteLength,
       url: policy.publicUrl,
       ossKey: policy.ossKey
@@ -144,7 +161,7 @@ async function main() {
       type: "image",
       url: assetInput.url,
       ossKey: assetInput.ossKey,
-      mimeType: "image/png",
+      mimeType: policy.mimeType,
       size: onePixelPng.byteLength
     });
     assetId = asset._id;
