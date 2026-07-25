@@ -9,12 +9,19 @@ import {
 
 export type ProviderGenerationCategory = "image" | "video";
 
+export type ProviderReferenceImagePolicy = {
+  minCount: number;
+  maxCount: number;
+  required: boolean;
+};
+
 export type ProviderGenerationModeDefinition = {
   modeKey: Exclude<ProviderModelNodeType, "text_to_text" | "text_to_image">;
   name: string;
   modelItems: ProviderModelCatalogItem[];
   modelKeys: string[];
   defaultModelKey: string;
+  referenceImages: ProviderReferenceImagePolicy;
 };
 
 export type ProviderGenerationToolDefinition = {
@@ -84,6 +91,47 @@ function modeName(nodeType: ProviderModelNodeType) {
   return "图文生图";
 }
 
+export function providerReferenceImagePolicy(nodeType: ProviderModelNodeType): ProviderReferenceImagePolicy {
+  if (nodeType === "text_image_to_image") {
+    return { minCount: 0, maxCount: 6, required: false };
+  }
+  if (nodeType === "text_image_to_video") {
+    return { minCount: 0, maxCount: 1, required: false };
+  }
+  if (nodeType === "image_to_video") {
+    return { minCount: 1, maxCount: 1, required: true };
+  }
+  return { minCount: 0, maxCount: 0, required: false };
+}
+
+export function providerReferenceAssetSlots(mode: ProviderGenerationModeDefinition) {
+  const policy = mode.referenceImages;
+  if (policy.maxCount < 1) return [];
+  return [{
+    slotKey: policy.maxCount > 1 ? "reference_images" : "reference_image",
+    label: policy.maxCount > 1 ? "参考图片" : "参考图",
+    type: "image",
+    acceptTypes: ["image"],
+    minCount: policy.minCount,
+    maxCount: policy.maxCount,
+    multiple: policy.maxCount > 1,
+    required: policy.required
+  }];
+}
+
+export function providerReferenceUploadOptions(mode: ProviderGenerationModeDefinition) {
+  const policy = mode.referenceImages;
+  return {
+    uploadMin: policy.minCount,
+    uploadMax: policy.maxCount,
+    acceptAssetTypes: ["image"],
+    referenceAcceptAssetTypes: ["image"],
+    referenceUploadMin: policy.minCount,
+    referenceUploadMax: policy.maxCount,
+    allowReferenceUpload: policy.maxCount > 0 && !policy.required
+  };
+}
+
 function definitionOrder(item: ProviderGenerationToolDefinition) {
   const families = categoryOrder[item.category];
   const familyIndex = families.indexOf(item.familyKey);
@@ -119,7 +167,8 @@ export function providerGenerationToolCatalog(): ProviderGenerationToolDefinitio
           name: modeName(nodeType),
           modelItems: sortedItems,
           modelKeys: sortedItems.map((item) => providerModelKey(item.upstreamModelName)),
-          defaultModelKey: providerModelKey(sortedItems[0].upstreamModelName)
+          defaultModelKey: providerModelKey(sortedItems[0].upstreamModelName),
+          referenceImages: providerReferenceImagePolicy(nodeType)
         };
       });
       return {

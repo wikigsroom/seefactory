@@ -1,6 +1,8 @@
 import { generationToolCatalog, resolutionSpecForTool } from "../config/generationToolCatalog.js";
 import {
   providerGenerationModelLabels,
+  providerReferenceAssetSlots,
+  providerReferenceUploadOptions,
   providerGenerationToolCatalog,
   type ProviderGenerationModeDefinition,
   type ProviderGenerationToolDefinition
@@ -25,6 +27,10 @@ export type ProviderGenerationToolSyncResult = {
   videoToolCount: number;
   recommendedToolCount: number;
   generationModelCount: number;
+  multiReferenceModeCount: number;
+  optionalSingleReferenceModeCount: number;
+  requiredSingleReferenceModeCount: number;
+  noReferenceModeCount: number;
   missingModelKeys: string[];
   unavailableOnlyToolKeys: string[];
   providerToolsDisabled: number;
@@ -37,19 +43,6 @@ function fieldsForMode(modeKey: ProviderGenerationModeDefinition["modeKey"]) {
   return ["prompt", "style", "ratio", "resolution", "duration", "model"];
 }
 
-function assetSlotsForMode(modeKey: ProviderGenerationModeDefinition["modeKey"]) {
-  if (modeKey !== "image_to_video") return [];
-  return [{
-    slotKey: "reference_image",
-    label: "参考图",
-    type: "image",
-    acceptTypes: ["image"],
-    minCount: 1,
-    maxCount: 1,
-    required: true
-  }];
-}
-
 function modeOptions(definition: ProviderGenerationToolDefinition, mode: ProviderGenerationModeDefinition) {
   const resolutionMode = definition.category === "image"
     ? "image"
@@ -59,7 +52,6 @@ function modeOptions(definition: ProviderGenerationToolDefinition, mode: Provide
     mode: resolutionMode
   });
   const imageMode = definition.category === "image";
-  const requiredReference = mode.modeKey === "image_to_video";
   return {
     styles: imageMode
       ? ["电影感", "商业摄影", "品牌插画", "赛博霓虹"]
@@ -71,13 +63,7 @@ function modeOptions(definition: ProviderGenerationToolDefinition, mode: Provide
     allowCustomResolution: resolutionSpec.allowCustomResolution,
     customResolution: resolutionSpec.customResolution,
     ...(imageMode ? {} : { durations: ["5 秒", "8 秒", "12 秒"] }),
-    uploadMin: requiredReference ? 1 : 0,
-    uploadMax: 1,
-    acceptAssetTypes: ["image"],
-    referenceAcceptAssetTypes: ["image"],
-    referenceUploadMin: requiredReference ? 1 : 0,
-    referenceUploadMax: 1,
-    allowReferenceUpload: !requiredReference
+    ...providerReferenceUploadOptions(mode)
   };
 }
 
@@ -100,7 +86,7 @@ function toolDocument(
     costPoints: capabilityPrice(capabilityByKey.get(mode.defaultModelKey)),
     allowedModels: mode.modelKeys,
     defaultModelKey: mode.defaultModelKey,
-    assetSlots: assetSlotsForMode(mode.modeKey),
+    assetSlots: providerReferenceAssetSlots(mode),
     options: modeOptions(definition, mode),
     enabled: true,
     default: mode.defaultModelKey === definition.defaultModelKey
@@ -148,6 +134,7 @@ function toolDocument(
 
 export async function syncProviderGenerationTools(apply: boolean): Promise<ProviderGenerationToolSyncResult> {
   const definitions = providerGenerationToolCatalog();
+  const modes = definitions.flatMap((definition) => definition.modes);
   const desiredToolKeys = definitions.map((definition) => definition.toolKey);
   const desiredModelKeys = [...new Set(definitions.flatMap((definition) => definition.modelKeys))];
   const capabilities = await ModelCapabilityModel.find({
@@ -181,6 +168,10 @@ export async function syncProviderGenerationTools(apply: boolean): Promise<Provi
     videoToolCount: definitions.filter((definition) => definition.category === "video").length,
     recommendedToolCount: definitions.filter((definition) => definition.homeRecommended).length,
     generationModelCount: desiredModelKeys.length,
+    multiReferenceModeCount: modes.filter((mode) => mode.referenceImages.maxCount > 1).length,
+    optionalSingleReferenceModeCount: modes.filter((mode) => mode.referenceImages.maxCount === 1 && !mode.referenceImages.required).length,
+    requiredSingleReferenceModeCount: modes.filter((mode) => mode.referenceImages.maxCount === 1 && mode.referenceImages.required).length,
+    noReferenceModeCount: modes.filter((mode) => mode.referenceImages.maxCount === 0).length,
     missingModelKeys,
     unavailableOnlyToolKeys,
     providerToolsDisabled,
