@@ -70,6 +70,7 @@
     "tools:sync-generation": "tsx scripts/syncGenerationTools.ts",
     "provider-channels:sync": "tsx scripts/syncProviderChannelCatalog.ts",
     "provider-channels:publish-callable": "tsx scripts/publishProviderCallableChannels.ts",
+    "provider:bootstrap-env": "tsx scripts/bootstrapProviderFromEnv.ts",
     "components:sync": "tsx scripts/syncWorkflowComponents.ts"
   },
   "dependencies": {

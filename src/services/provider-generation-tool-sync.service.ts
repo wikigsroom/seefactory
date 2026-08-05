@@ -206,6 +206,21 @@ export async function syncProviderGenerationTools(apply: boolean): Promise<Provi
     );
   }
 
+  await ToolModel.updateMany(
+    {
+      toolKey: { $nin: desiredToolKeys },
+      deletedAt: null,
+      $or: [
+        { homeRecommended: true },
+        { homeTabs: "recommended" }
+      ]
+    },
+    {
+      $set: { homeRecommended: false, updatedAt: now },
+      $pull: { homeTabs: "recommended" }
+    }
+  );
+
   const disabledProvider = await ToolModel.updateMany(
     staleProviderFilter,
     { $set: { enabled: false, updatedAt: now } }

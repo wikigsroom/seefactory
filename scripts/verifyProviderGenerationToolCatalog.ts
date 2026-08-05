@@ -9,6 +9,7 @@ import {
   providerReferenceAssetSlots,
   providerReferenceUploadOptions
 } from "../src/config/providerGenerationToolCatalog.js";
+import { initialTools } from "../src/services/seed.service.js";
 
 const definitions = providerGenerationToolCatalog();
 const imageTools = definitions.filter((definition) => definition.category === "image");
@@ -32,6 +33,11 @@ assert.deepEqual(
     "provider-sora-2-video",
     "provider-kling-video-video"
   ]
+);
+assert.deepEqual(
+  initialTools.filter((tool) => tool.homeRecommended || tool.homeTabs.includes("recommended")),
+  [],
+  "base seed tools must not re-enter the Provider-only home recommendations"
 );
 assert.equal(generationModels.length, 43);
 assert.equal(textModels.length, 6);

@@ -131,6 +131,13 @@ pnpm backend:bootstrap-admin
 
 ## Changelog
 
+### 2026-08-05 - 宝塔后端与 Provider 灾后恢复
+
+- 新增 `provider:bootstrap-env`，从 `NEWAPI_BASE_URL` 与 `NEWAPI_API_KEY/NEWAPI_KEYS` 幂等恢复唯一 `newapi` Provider，并软删除其他遗留 Provider；日志只输出地址与密钥是否已配置，不输出密钥内容。
+- 新库恢复后依次执行基础种子、Provider 模型与价格同步、可调用渠道发布、生成工具同步和组件同步；上游模型列表验证成功且 `generationSubmitted=false`，当前目录为 49 个模型、28 个可选模型、21 个置灰模型、18 个生成工具和 28 个组件。
+- 修正灾后新库会把 3 个旧示例工具重新加入首页推荐的问题：种子默认不再推荐旧工具，Provider 工具同步也会清除非当前 Provider 工具的推荐标记，首页稳定保持 6 个推荐模型。
+- 宝塔恢复阶段使用 Node.js 22.23.2 编译并运行 `dist/src/server.js`，监听 `31087`；依赖安装使用 `pnpm install --frozen-lockfile --ignore-scripts`，避免为生产部署放开未审批的依赖安装脚本。
+
 ### 2026-07-25 - 小程序 OSS 直传域名与 MIME 修复
 
 - `/assets/upload-token` 继续从 `X-Client-Runtime` 获取运行端；四类小程序的 signed POST 上传地址改为 OSS 公开 CNAME，避免返回未加入 `uploadFile` 合法域名的原始 Bucket 地址。
