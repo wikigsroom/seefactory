@@ -15,6 +15,14 @@
 
 ## Changelog
 
+### 2026-08-05 - 宝塔服务器重置后站点恢复
+
+- 在不使用 Docker、WSL 或其他虚拟化环境的前提下，重新建立 `seefactory.xyz`、`admin.seefactory.xyz`、`app.seefactory.xyz`、`tma.seefactory.xyz`、`api.seefactory.xyz` 与 `seefactory-api.sidcloud.cn` 六个宝塔站点；四个静态前端重新构建部署，两个 API 域名统一反向代理到 `127.0.0.1:31087`。
+- 通过宝塔安装并管理 MongoDB 8.0.17、Node.js 22.23.2、pnpm 与 PM2，将 Backend 注册为 `seefactory_backend` Node 项目并开启随宝塔启动；六个域名均已部署有效 Let's Encrypt 证书，公网逐项返回 HTTP 200。
+- 从本机保留的受忽略环境文件恢复微信、抖音和支付宝凭据，重新生成 JWT 安全密钥，并把唯一 NewAPI Provider 恢复到既定地址；只读取 `/v1/models` 和 `/api/pricing`，未提交真实生图或视频任务。
+- 新 MongoDB 完成基础种子、49 个前缀模型、18 个 Provider 生成工具和 28 个组件同步；当前 28 个模型可选、21 个置灰，首页只保留既定 6 个推荐模型。同步逻辑会主动清除非 Provider 工具的旧推荐标记，防止新库种子污染首页顺序。
+- 服务器重置前的 MongoDB 业务数据与旧生产 `.env` 不在服务器或仓库中，无法凭代码还原。阿里云 OSS Bucket/AccessKey、Telegram、QQ、Google、X 和支付桥凭据仍需从对应平台重新提供；在此之前文件上传及这些外部渠道不应视为已恢复。完整记录见 `docs/2026080501宝塔站点重置恢复说明.md`。
+
 ### 2026-07-25 - 小程序图片上传失败系统修复
 
 - 定位到生产签名策略把微信、支付宝、抖音和 QQ 小程序直传地址返回为原始阿里云 Bucket 域名，而平台 `uploadFile` 合法域名使用公开 CNAME；小程序请求 API 成功后会在 OSS 直传阶段失败。
