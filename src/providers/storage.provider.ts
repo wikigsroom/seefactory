@@ -729,6 +729,7 @@ export function createUploadPolicy(input: UploadPolicyInput) {
       declaredSize: input.size,
       expiresAt: new Date(expiresAt).getTime()
     };
+    const uploadToken = createLocalUploadToken(grant);
     return {
       provider: "local",
       configured: true,
@@ -736,11 +737,12 @@ export function createUploadPolicy(input: UploadPolicyInput) {
       uploadUrl: localUploadEndpoint(),
       httpMethod: "POST",
       headers: {
-        "x-upload-token": createLocalUploadToken(grant)
+        "x-upload-token": uploadToken
       },
       fields: {
         key: ossKey,
-        "Content-Type": mimeType
+        "Content-Type": mimeType,
+        "x-upload-token": uploadToken
       },
       ossKey,
       publicUrl: ossPublicUrl(ossKey),

@@ -33,6 +33,7 @@ assert.equal(new URL(policy.publicUrl).origin, "https://seefactory-api.sidcloud.
 const uploadHeaders = policy.headers as Record<string, string>;
 const uploadToken = uploadHeaders["x-upload-token"];
 assert.ok(uploadToken);
+assert.equal(policy.fields["x-upload-token"], uploadToken);
 const grant = storage.verifyLocalUploadToken(uploadToken);
 assert.equal(grant.ossKey, policy.ossKey);
 assert.equal(grant.mimeType, "image/png");
@@ -54,7 +55,6 @@ try {
 
   const upload = await fetch(`${localBase}/assets/local-upload`, {
     method: "POST",
-    headers: { "x-upload-token": uploadToken },
     body: form
   });
   assert.equal(upload.status, 200, await upload.text());
@@ -81,6 +81,7 @@ console.log(JSON.stringify({
   checked: [
     "local recovery upload policy",
     "short-lived signed upload token",
+    "legacy miniapp signed form token fallback",
     "multipart upload through the public API route",
     "download through the API file route",
     "tampered upload token rejection"

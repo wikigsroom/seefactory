@@ -102,6 +102,13 @@ const uploadRateLimit = rateLimit({
 });
 
 mkdirSync(localUploadTempDirectory(), { recursive: true });
+
+function localUploadToken(req: Request) {
+  const body = req.body && typeof req.body === "object" ? req.body as Record<string, unknown> : {};
+  const raw = req.header("x-upload-token") || String(body["x-upload-token"] || "");
+  return verifyLocalUploadToken(raw);
+}
+
 const localUploadMultipart = multer({
   storage: multer.diskStorage({
     destination: localUploadTempDirectory(),
@@ -111,22 +118,16 @@ const localUploadMultipart = multer({
     fileSize: MAX_LOCAL_UPLOAD_BYTES,
     files: 1,
     fields: 16
+  },
+  fileFilter: (req, _file, callback) => {
+    try {
+      localUploadToken(req);
+      callback(null, true);
+    } catch (error) {
+      callback(error as Error);
+    }
   }
 });
-
-function localUploadToken(req: Request) {
-  const raw = req.header("x-upload-token");
-  return verifyLocalUploadToken(raw);
-}
-
-function requireLocalUploadToken(req: Request, _res: Response, next: NextFunction) {
-  try {
-    localUploadToken(req);
-    next();
-  } catch (error) {
-    next(error);
-  }
-}
 
 function parseLocalUploadMultipart(req: Request, res: Response, next: NextFunction) {
   localUploadMultipart.single("file")(req, res, (error) => {
@@ -138,7 +139,23 @@ function parseLocalUploadMultipart(req: Request, res: Response, next: NextFuncti
       ));
       return;
     }
-    next(error);
+    if (error) {
+      next(error);
+      return;
+    }
+    try {
+      localUploadToken(req);
+      next();
+    } catch (tokenError) {
+      const tempFilePath = req.file?.path;
+      if (!tempFilePath) {
+        next(tokenError);
+        return;
+      }
+      rm(tempFilePath, { force: true })
+        .then(() => next(tokenError))
+        .catch(next);
+    }
   });
 }
 
@@ -3378,7 +3395,6 @@ userRouter.get("/workflow-runs/:id/nodes", requireAuth, asyncHandler(async (req,
 userRouter.post(
   "/assets/local-upload",
   uploadRateLimit,
-  requireLocalUploadToken,
   parseLocalUploadMultipart,
   asyncHandler(async (req, res) => {
     const tempFilePath = req.file?.path;

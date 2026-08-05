@@ -137,6 +137,7 @@ pnpm backend:bootstrap-admin
 ### 2026-08-06 - 本地对象存储灾备与公网上传闭环
 
 - 当 OSS Bucket 或 AccessKey 不完整时，Storage Provider 自动启用本地灾备模式；`/assets/upload-token` 返回 `provider=local`、同源 signed POST 地址与 `x-upload-token`，令牌绑定对象 Key、类型、MIME、大小和 15 分钟有效期，并使用时间安全比较校验签名。
+- 同一短期令牌同时放入请求头与 multipart 表单字段：新客户端使用请求头，尚未重新提审的旧小程序会原样提交策略表单，因此无需等待平台发版即可使用灾备上传；服务端在接受文件流前校验令牌，并在解析异常时清理临时文件。
 - 新增 `/assets/local-upload` multipart 入口，按图片 20 MB、视频 500 MB、音频 100 MB 的既有类型限制落盘；临时文件仅允许位于 `.incoming`，最终文件只能写入规范化对象 Key，部署目录与持久化目录分离，代码更新不会清空素材。
 - 本地文件通过 `/files/*` 公开回读，资产 URL 与对象 Key 仍执行同源、HTTPS 和当前用户前缀校验；服务端生成结果与导出写入继续通过 `putObjectToOss` 统一接口，在灾备模式下自动落本地存储。
 - 新增 `verify:local-upload-recovery` 离线端到端回归和 `smoke:public-upload-recovery` 公网运维验收。线上验收创建临时用户与会话，上传并下载 68 字节 PNG 后物理删除文件和测试记录，全程不调用生成 Provider。

@@ -120,7 +120,6 @@ async function main() {
     form.append("file", new Blob([fixture], { type: policy.mimeType }), "seefactory-upload-recovery.png");
     const uploadResponse = await fetch(policy.uploadUrl, {
       method: "POST",
-      headers: policy.headers,
       body: form
     });
     await readEnvelope(uploadResponse, "upload fixture");
@@ -161,6 +160,7 @@ async function main() {
       downloadStatus: downloadResponse.status,
       bytes: downloaded.byteLength,
       cleanup: "physical file and temporary database records",
+      tokenTransport: "signed multipart field (legacy miniapp compatible)",
       generationSubmitted: false
     }, null, 2));
   } finally {
