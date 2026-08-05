@@ -333,7 +333,7 @@ function assertPromptCasesOpenApiContract() {
 }
 
 function assertAssetsAndGenerationTasksOpenApiContract() {
-  const uploadPolicyBlock = normalizedOpenApiSource.match(/  \/assets\/upload-token:\n[\s\S]*?\n  \/assets:/)?.[0] || "";
+  const uploadPolicyBlock = normalizedOpenApiSource.match(/  \/assets\/upload-token:\n[\s\S]*?\n  \/assets\/local-upload:/)?.[0] || "";
   assertIncludes(uploadPolicyBlock, "$ref: \"#/components/responses/UploadPolicyResponse\"", "/assets/upload-token must use UploadPolicyResponse.");
   assert.ok(!uploadPolicyBlock.includes("#/components/responses/DataResponse"), "/assets/upload-token must not fall back to generic DataResponse.");
 

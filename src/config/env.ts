@@ -88,7 +88,8 @@ const schema = z.object({
   ALIYUN_OSS_UPLOAD_URL: z.string().optional(),
   ALIYUN_OSS_PUBLIC_BASE_URL: z.string().optional(),
   ALIYUN_OSS_CDN_BASE_URL: z.string().optional(),
-  ALIYUN_OSS_DOWNLOAD_URL_EXPIRES_SECONDS: z.coerce.number().default(900)
+  ALIYUN_OSS_DOWNLOAD_URL_EXPIRES_SECONDS: z.coerce.number().default(900),
+  LOCAL_STORAGE_ROOT: z.string().optional()
 });
 
 type RuntimeEnv = z.infer<typeof schema>;

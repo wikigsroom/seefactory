@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 const apiBase = "https://api.seefactory.xyz/api/v1";
+const allowEmptyGallery = process.argv.includes("--allow-empty-gallery");
 const defaultAttempts = 2;
 const defaultFetchTimeoutMs = 12000;
 const assetFetchTimeoutMs = 8000;
@@ -149,7 +150,10 @@ function assetUrlsFromText(text: string, origin: string) {
   const chunkVersion = versionMatch?.[1] ? `?v=${versionMatch[1]}` : "";
   for (const match of text.matchAll(/\.e\((\d+)\)/g)) {
     const chunkId = match[1];
-    if (chunkId) urls.add(new URL(`/chunk/${chunkId}.js${chunkVersion}`, origin).toString());
+    if (!chunkId) continue;
+    const namedChunkPattern = new RegExp(`\\b${chunkId}===([A-Za-z_$][\\w$]*)\\?["']([^"']+)["']:\\1\\b`);
+    const assetName = text.match(namedChunkPattern)?.[2] || chunkId;
+    urls.add(new URL(`/chunk/${assetName}.js${chunkVersion}`, origin).toString());
   }
   return [...urls];
 }
@@ -362,6 +366,10 @@ async function verifyPublicApi() {
   for (const [path, label] of publicLists) {
     const payload = await fetchJson(`${apiBase}${path}`);
     const list = listFromEnvelope(payload, path);
+    if (path.startsWith("/gallery/works") && allowEmptyGallery && list.length === 0) {
+      counts[path] = 0;
+      continue;
+    }
     assert.ok(list.length > 0, `${label} must not be empty on the current deployment.`);
     counts[path] = list.length;
     if (path.startsWith("/case-contents")) {
@@ -373,11 +381,19 @@ async function verifyPublicApi() {
       firstGalleryWork = list[0] as PublicWork;
     }
   }
-  for (const type of ["prompt", "work", "workflow"]) {
+  const requiredCaseContentTypes = allowEmptyGallery ? ["prompt", "workflow"] : ["prompt", "work", "workflow"];
+  for (const type of requiredCaseContentTypes) {
     assert.ok(caseContentTypes.has(type), `/case-contents must include ${type} case content on the current deployment.`);
   }
-  assert.ok(firstGalleryWork, "Public gallery works must include at least one item.");
-  const galleryDownload = await verifyPublicGalleryDownload(firstGalleryWork);
+  assert.ok(firstGalleryWork || allowEmptyGallery, "Public gallery works must include at least one item.");
+  const galleryDownload = firstGalleryWork
+    ? await verifyPublicGalleryDownload(firstGalleryWork)
+    : {
+        checkedUnauthenticatedDownloadGuard: false,
+        downloadEnabled: false,
+        workId: null,
+        skippedReason: "empty recovery database"
+      };
   return { counts, galleryDownload, caseContentTypes: Array.from(caseContentTypes).sort() };
 }
 
@@ -440,8 +456,12 @@ console.log(JSON.stringify({
     "deployed-site smoke uses bounded request, asset and task timeouts",
     "API health endpoint is reachable",
     "public AppConfig exposes seeFactory brand",
-    "public tools, models, unified case contents, workflow cases and gallery works are non-empty",
-    "unified CaseContent contains prompt, work and workflow cases",
+    allowEmptyGallery
+      ? "public tools, models, unified case contents and workflow cases are non-empty; gallery empty state is accepted explicitly"
+      : "public tools, models, unified case contents, workflow cases and gallery works are non-empty",
+    allowEmptyGallery
+      ? "unified CaseContent contains prompt and workflow cases; work cases follow recovered gallery data"
+      : "unified CaseContent contains prompt, work and workflow cases",
     "Admin/App/TMA/Dashboard static sites return production assets",
     "browser static bundles exclude bare process global references",
     "static bundles exclude local/origin API markers",
@@ -451,8 +471,12 @@ console.log(JSON.stringify({
     "Dashboard production SPA serves deep-linked workspace routes",
     "Dashboard production HTML exposes public website SEO and share metadata",
     "Dashboard production CSS keeps mobile model rows as card layout",
-    "public gallery detail exposes prompt, params and preview media",
-    "public gallery download URL rejects anonymous requests"
+    allowEmptyGallery
+      ? "public gallery endpoint exposes a valid empty recovery state"
+      : "public gallery detail exposes prompt, params and preview media",
+    allowEmptyGallery
+      ? "public gallery download guard is deferred until recovered works exist"
+      : "public gallery download URL rejects anonymous requests"
   ],
   apiCounts: apiResult.counts,
   caseContentTypes: apiResult.caseContentTypes,

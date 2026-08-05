@@ -1,4 +1,7 @@
-import { Router, type Request } from "express";
+import { mkdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { Router, type NextFunction, type Request, type Response } from "express";
+import multer from "multer";
 import { nanoid } from "nanoid";
 import { Types } from "mongoose";
 import { z } from "zod";
@@ -69,7 +72,16 @@ import {
 } from "../services/wallet.service.js";
 import { getCreditPolicy, getRechargePolicy } from "../services/credit-config.service.js";
 import { cnyCentsForPoints, TELEGRAM_STARS_PER_POINT } from "../services/economy.service.js";
-import { createUploadPolicy, getLocalStoredObject, resolveDownloadUrl, validateUploadedAssetRecord } from "../providers/storage.provider.js";
+import {
+  createUploadPolicy,
+  getLocalStoredObject,
+  localUploadTempDirectory,
+  MAX_LOCAL_UPLOAD_BYTES,
+  resolveDownloadUrl,
+  storeLocalUploadedFile,
+  validateUploadedAssetRecord,
+  verifyLocalUploadToken
+} from "../providers/storage.provider.js";
 import { ApiError, assertFound } from "../utils/apiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { getPagination, regexKeyword } from "../utils/pagination.js";
@@ -88,6 +100,47 @@ const uploadRateLimit = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   max: env.RATE_LIMIT_UPLOAD_MAX
 });
+
+mkdirSync(localUploadTempDirectory(), { recursive: true });
+const localUploadMultipart = multer({
+  storage: multer.diskStorage({
+    destination: localUploadTempDirectory(),
+    filename: (_req, _file, callback) => callback(null, `${Date.now()}-${nanoid(18)}.part`)
+  }),
+  limits: {
+    fileSize: MAX_LOCAL_UPLOAD_BYTES,
+    files: 1,
+    fields: 16
+  }
+});
+
+function localUploadToken(req: Request) {
+  const raw = req.header("x-upload-token");
+  return verifyLocalUploadToken(raw);
+}
+
+function requireLocalUploadToken(req: Request, _res: Response, next: NextFunction) {
+  try {
+    localUploadToken(req);
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+function parseLocalUploadMultipart(req: Request, res: Response, next: NextFunction) {
+  localUploadMultipart.single("file")(req, res, (error) => {
+    if (error instanceof multer.MulterError) {
+      next(new ApiError(
+        error.code === "LIMIT_FILE_SIZE" ? 413 : 422,
+        error.code === "LIMIT_FILE_SIZE" ? "UPLOAD_FILE_TOO_LARGE" : "UPLOAD_MULTIPART_INVALID",
+        error.code === "LIMIT_FILE_SIZE" ? "文件大小超过上传限制" : "上传文件表单无效"
+      ));
+      return;
+    }
+    next(error);
+  });
+}
 
 const generationRateLimit = rateLimit({
   scope: "generation",
@@ -3321,6 +3374,34 @@ userRouter.get("/workflow-runs/:id/nodes", requireAuth, asyncHandler(async (req,
   const result = await syncWorkflowRunStatus(new Types.ObjectId(req.params.id), req.auth!.objectId);
   ok(res, result.nodes.map(toWorkflowRunNodePayload));
 }));
+
+userRouter.post(
+  "/assets/local-upload",
+  uploadRateLimit,
+  requireLocalUploadToken,
+  parseLocalUploadMultipart,
+  asyncHandler(async (req, res) => {
+    const tempFilePath = req.file?.path;
+    if (!req.file || !tempFilePath) {
+      throw new ApiError(422, "UPLOAD_FILE_REQUIRED", "请选择需要上传的文件");
+    }
+    try {
+      const grant = localUploadToken(req);
+      const stored = await storeLocalUploadedFile({
+        ossKey: grant.ossKey,
+        tempFilePath,
+        contentType: grant.contentType,
+        mimeType: grant.mimeType,
+        size: req.file.size,
+        declaredSize: grant.declaredSize,
+        maxSize: grant.maxSize
+      });
+      ok(res, stored);
+    } finally {
+      await rm(tempFilePath, { force: true });
+    }
+  })
+);
 
 userRouter.post("/assets/upload-token", requireAuth, uploadRateLimit, (req, res) => {
   const body = z.object({

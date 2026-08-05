@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { nanoid } from "nanoid";
 import { env, isProduction } from "../config/env.js";
@@ -17,7 +17,7 @@ export type UploadPolicyInput = {
 };
 
 export type PutObjectResult = {
-  provider: "aliyun-oss";
+  provider: "aliyun-oss" | "local";
   configured: boolean;
   ossKey: string;
   publicUrl: string;
@@ -90,6 +90,10 @@ function isOssConfigured() {
   return Boolean(env.ALIYUN_OSS_BUCKET && env.ALIYUN_OSS_ACCESS_KEY_ID && env.ALIYUN_OSS_ACCESS_KEY_SECRET);
 }
 
+function isLocalStorageActive() {
+  return !isOssConfigured();
+}
+
 function publicBaseUrl() {
   return (env.ALIYUN_OSS_PUBLIC_BASE_URL || env.ALIYUN_OSS_CDN_BASE_URL || "https://cdn.seefactory.ai").replace(/\/$/, "");
 }
@@ -114,7 +118,26 @@ function downloadBaseUrl() {
   return publicBaseUrl().replace(/\/$/, "");
 }
 
-const localStorageRoot = path.resolve(process.cwd(), "runtime", "storage");
+const localStorageRoot = path.resolve(env.LOCAL_STORAGE_ROOT || path.resolve(process.cwd(), "runtime", "storage"));
+const localUploadTempRoot = path.join(localStorageRoot, ".incoming");
+
+export const MAX_LOCAL_UPLOAD_BYTES = Math.max(...Object.values(uploadLimits).map((limit) => limit.maxSize));
+
+function publicApiBaseUrl() {
+  return (env.PUBLIC_API_BASE_URL || "https://api.seefactory.xyz/api/v1").replace(/\/$/, "");
+}
+
+function localPublicBaseUrl() {
+  return `${publicApiBaseUrl()}/files`;
+}
+
+export function localUploadEndpoint() {
+  return `${publicApiBaseUrl()}/assets/local-upload`;
+}
+
+export function localUploadTempDirectory() {
+  return localUploadTempRoot;
+}
 
 function localStoredObjectPath(ossKey: string) {
   const normalized = normalizeOssKey(ossKey);
@@ -144,8 +167,47 @@ async function writeLocalStoredObject(ossKey: string, body: string | Buffer | Ui
   return filePath;
 }
 
+export async function storeLocalUploadedFile(input: {
+  ossKey: string;
+  tempFilePath: string;
+  contentType: UploadPolicyInput["contentType"];
+  mimeType: string;
+  size: number;
+  declaredSize?: number;
+  maxSize: number;
+}) {
+  const ossKey = normalizeOssKey(input.ossKey);
+  const tempFilePath = path.resolve(input.tempFilePath);
+  if (!tempFilePath.startsWith(`${localUploadTempRoot}${path.sep}`)) {
+    throw new ApiError(403, "LOCAL_UPLOAD_TEMP_FILE_FORBIDDEN", "上传临时文件路径不合法");
+  }
+  validateUploadInput({
+    userId: "local-upload",
+    contentType: input.contentType,
+    filename: ossKey,
+    mimeType: input.mimeType,
+    size: input.size
+  });
+  if (input.size < 1 || input.size > input.maxSize) {
+    throw new ApiError(413, "UPLOAD_FILE_TOO_LARGE", "文件大小超过上传令牌限制");
+  }
+  if (input.declaredSize && input.declaredSize !== input.size) {
+    throw new ApiError(422, "UPLOAD_FILE_SIZE_MISMATCH", "实际文件大小与上传申请不一致");
+  }
+  const destination = localStoredObjectPath(ossKey);
+  await mkdir(path.dirname(destination), { recursive: true });
+  await rm(destination, { force: true });
+  await rename(tempFilePath, destination);
+  return {
+    provider: "local" as const,
+    configured: true,
+    ossKey,
+    publicUrl: ossPublicUrl(ossKey)
+  };
+}
+
 export async function getLocalStoredObject(ossKey: string) {
-  if (isOssConfigured()) return null;
+  if (!isLocalStorageActive()) return null;
   const filePath = localStoredObjectPath(ossKey);
   try {
     const info = await stat(filePath);
@@ -170,8 +232,30 @@ function safeUrlOrigin(value: string) {
 
 export function getOssRuntimeStatus() {
   const configured = isOssConfigured();
+  const localActive = isLocalStorageActive();
   const publicBaseConfigured = Boolean(env.ALIYUN_OSS_PUBLIC_BASE_URL || env.ALIYUN_OSS_CDN_BASE_URL);
-  const checks = [
+  const checks = localActive ? [
+    {
+      key: "localStorage",
+      label: "本地对象存储",
+      ok: true,
+      required: true
+    },
+    {
+      key: "publicApiBaseUrl",
+      label: "公开 API 文件域名",
+      ok: /^https:\/\//.test(publicApiBaseUrl()),
+      required: true,
+      message: publicApiBaseUrl()
+    },
+    {
+      key: "aliyunOss",
+      label: "阿里云 OSS",
+      ok: false,
+      required: false,
+      message: "OSS 凭据缺失，当前使用服务器本地对象存储灾备链路"
+    }
+  ] : [
     {
       key: "bucket",
       label: "OSS Bucket",
@@ -206,14 +290,15 @@ export function getOssRuntimeStatus() {
   ];
 
   return {
-    provider: "aliyun-oss",
-    status: configured && (!isProduction || publicBaseConfigured) ? "ok" : "degraded",
-    configured,
+    provider: localActive ? "local" : "aliyun-oss",
+    status: localActive || (configured && (!isProduction || publicBaseConfigured)) ? "ok" : "degraded",
+    configured: localActive || configured,
+    mode: localActive ? "recovery-local" : "aliyun-oss",
     requiredInProduction: true,
     region: env.ALIYUN_OSS_REGION,
-    publicBaseUrlOrigin: safeUrlOrigin(publicBaseUrl()),
-    uploadEndpointOrigin: safeUrlOrigin(uploadUrl()),
-    miniappUploadEndpointOrigin: safeUrlOrigin(publicBaseUrl()),
+    publicBaseUrlOrigin: safeUrlOrigin(localActive ? localPublicBaseUrl() : publicBaseUrl()),
+    uploadEndpointOrigin: safeUrlOrigin(localActive ? localUploadEndpoint() : uploadUrl()),
+    miniappUploadEndpointOrigin: safeUrlOrigin(localActive ? localUploadEndpoint() : publicBaseUrl()),
     checks
   };
 }
@@ -363,8 +448,88 @@ export function createExportObjectKey(exportTaskId: string, ext = "csv") {
   return `exports/${exportTaskId}.${safeExt}`;
 }
 
+export type LocalUploadGrant = {
+  version: 1;
+  ossKey: string;
+  contentType: UploadPolicyInput["contentType"];
+  mimeType: string;
+  maxSize: number;
+  declaredSize?: number;
+  expiresAt: number;
+};
+
+function signLocalUploadGrant(encodedPayload: string) {
+  return crypto
+    .createHmac("sha256", env.JWT_ACCESS_SECRET)
+    .update(encodedPayload)
+    .digest("base64url");
+}
+
+function createLocalUploadToken(grant: LocalUploadGrant) {
+  const encodedPayload = Buffer.from(JSON.stringify(grant)).toString("base64url");
+  return `${encodedPayload}.${signLocalUploadGrant(encodedPayload)}`;
+}
+
+export function verifyLocalUploadToken(token?: string): LocalUploadGrant {
+  if (!isLocalStorageActive()) {
+    throw new ApiError(409, "LOCAL_UPLOAD_DISABLED", "本地上传链路当前未启用");
+  }
+  const [encodedPayload, suppliedSignature, extra] = String(token || "").trim().split(".");
+  if (!encodedPayload || !suppliedSignature || extra) {
+    throw new ApiError(401, "LOCAL_UPLOAD_TOKEN_INVALID", "上传令牌无效，请重新选择文件");
+  }
+  const expectedSignature = signLocalUploadGrant(encodedPayload);
+  const supplied = Buffer.from(suppliedSignature);
+  const expected = Buffer.from(expectedSignature);
+  if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
+    throw new ApiError(401, "LOCAL_UPLOAD_TOKEN_INVALID", "上传令牌无效，请重新选择文件");
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(Buffer.from(encodedPayload, "base64url").toString("utf8"));
+  } catch {
+    throw new ApiError(401, "LOCAL_UPLOAD_TOKEN_INVALID", "上传令牌无效，请重新选择文件");
+  }
+  if (!raw || typeof raw !== "object") {
+    throw new ApiError(401, "LOCAL_UPLOAD_TOKEN_INVALID", "上传令牌无效，请重新选择文件");
+  }
+  const input = raw as Partial<LocalUploadGrant>;
+  const contentType = String(input.contentType || "") as UploadPolicyInput["contentType"];
+  const mimeType = String(input.mimeType || "").trim().toLowerCase();
+  const maxSize = Number(input.maxSize || 0);
+  const expiresAt = Number(input.expiresAt || 0);
+  if (
+    input.version !== 1
+    || !(contentType in uploadLimits)
+    || !mimeType
+    || !Number.isFinite(maxSize)
+    || maxSize < 1
+    || maxSize > MAX_LOCAL_UPLOAD_BYTES
+    || !Number.isFinite(expiresAt)
+  ) {
+    throw new ApiError(401, "LOCAL_UPLOAD_TOKEN_INVALID", "上传令牌无效，请重新选择文件");
+  }
+  if (expiresAt <= Date.now()) {
+    throw new ApiError(401, "LOCAL_UPLOAD_TOKEN_EXPIRED", "上传令牌已过期，请重新选择文件");
+  }
+  if (!uploadLimits[contentType].mimePrefixes.some((prefix) => mimeType.startsWith(prefix))) {
+    throw new ApiError(401, "LOCAL_UPLOAD_TOKEN_INVALID", "上传令牌中的文件类型无效");
+  }
+  return {
+    version: 1,
+    ossKey: normalizeOssKey(input.ossKey),
+    contentType,
+    mimeType,
+    maxSize,
+    declaredSize: input.declaredSize ? Number(input.declaredSize) : undefined,
+    expiresAt
+  };
+}
+
 export function ossPublicUrl(ossKey: string) {
-  return `${publicBaseUrl()}/${ossKey.replace(/^\/+/, "")}`;
+  const baseUrl = isLocalStorageActive() ? localPublicBaseUrl() : publicBaseUrl();
+  return `${baseUrl}/${ossKey.replace(/^\/+/, "")}`;
 }
 
 function signPolicy(policyBase64: string) {
@@ -491,8 +656,8 @@ export async function putObjectToOss(ossKey: string, body: string | Buffer | Uin
     }
     await writeLocalStoredObject(ossKey, body);
     return {
-      provider: "aliyun-oss",
-      configured,
+      provider: "local",
+      configured: true,
       ossKey,
       publicUrl
     };
@@ -553,6 +718,41 @@ export function createUploadPolicy(input: UploadPolicyInput) {
   const mimeType = normalizedUploadMimeType(input, ossKey);
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
   const selectedUploadMode = uploadModeFor(input);
+
+  if (!configured) {
+    const grant: LocalUploadGrant = {
+      version: 1,
+      ossKey,
+      contentType: input.contentType,
+      mimeType,
+      maxSize: limit.maxSize,
+      declaredSize: input.size,
+      expiresAt: new Date(expiresAt).getTime()
+    };
+    return {
+      provider: "local",
+      configured: true,
+      uploadMode: "signed-post",
+      uploadUrl: localUploadEndpoint(),
+      httpMethod: "POST",
+      headers: {
+        "x-upload-token": createLocalUploadToken(grant)
+      },
+      fields: {
+        key: ossKey,
+        "Content-Type": mimeType
+      },
+      ossKey,
+      publicUrl: ossPublicUrl(ossKey),
+      expiresAt,
+      expiresIn: 900,
+      maxSize: limit.maxSize,
+      allowedExtensions: limit.extensions,
+      mimeType,
+      note: "OSS 凭据不可用，当前通过公开 API 域名上传到服务器本地对象存储。"
+    };
+  }
+
   const policy = {
     expiration: expiresAt,
     conditions: [
@@ -562,7 +762,7 @@ export function createUploadPolicy(input: UploadPolicyInput) {
     ]
   };
   const policyBase64 = Buffer.from(JSON.stringify(policy)).toString("base64");
-  const signature = configured ? signPolicy(policyBase64) : "";
+  const signature = signPolicy(policyBase64);
 
   if (selectedUploadMode === "signed-put" && configured) {
     const put = signedPutUpload({ ...input, mimeType }, ossKey);
@@ -663,11 +863,11 @@ export function resolveDownloadUrl(input?: string | ResolveDownloadUrlInput) {
       url: ossPublicUrl(ossKey),
       expiresIn: null,
       expiresAt: null,
-      provider: "aliyun-oss",
+      provider: "local",
       permanent: true,
       signed: false,
-      configured,
-      source: "unsigned-oss-key",
+      configured: true,
+      source: "local-object-key",
       env: env.NODE_ENV
     };
   }
@@ -675,10 +875,10 @@ export function resolveDownloadUrl(input?: string | ResolveDownloadUrlInput) {
     url: payload.url,
     expiresIn: null,
     expiresAt: null,
-    provider: "aliyun-oss",
+    provider: configured ? "aliyun-oss" : "local",
     permanent: true,
     signed: false,
-    configured,
+    configured: configured || isLocalStorageActive(),
     source: payload.url ? "fallback-url" : "empty",
     env: env.NODE_ENV
   };

@@ -19,7 +19,7 @@ backend/
 - 点数体系：点数规则、新用户福利、充值规则、生成消耗、失败回退均由 Admin 配置。
 - 生成任务：创建任务时扣点，进入队列后由 worker 拉取，单用户最多 5 个排队/生成中任务，单次生成固定 1 个结果。
 - NewAPI 接入：支持多个 NewAPI 渠道配置，按排序循环尝试，单任务最多 5 次，失败切换下一个可用渠道。
-- 阿里云 OSS：上传素材、生成结果、导出文件统一走 OSS；生成结果会从 NewAPI URL/base64 下载或解码后重新入库 OSS。
+- 对象存储：凭据完整时使用阿里云 OSS signed PUT/POST；灾备模式使用带短期签名令牌的本地持久化存储，生成结果和导出文件继续复用同一 Provider 接口。
 - 支付体系：微信、支付宝、抖音、QQ、Telegram Stars、Crypto bridge；用户端按运行端筛选渠道。
 - Admin API：用户、身份、工具、案例、作品、广场、点数、支付、NewAPI、协议、导出、审计、系统 readiness 等后台资源。
 - 安全边界：敏感字段在列表/公开接口中隐藏，写操作记录审计日志，生产环境禁止 mock 支付和开发登录误用。
@@ -84,6 +84,8 @@ ALIYUN_OSS_REGION=oss-cn-hangzhou
 ALIYUN_OSS_BUCKET=your-bucket
 ALIYUN_OSS_ACCESS_KEY_ID=your-access-key-id
 ALIYUN_OSS_ACCESS_KEY_SECRET=your-access-key-secret
+PUBLIC_API_BASE_URL=https://api.example.com/api/v1
+LOCAL_STORAGE_ROOT=/opt/seeFactoryMiniApp/storage
 
 TELEGRAM_BOT_TOKEN=your-telegram-bot-token
 ```
@@ -104,6 +106,7 @@ SUPER_ADMIN_NICKNAME=超级管理员
 
 ```bash
 pnpm backend:bootstrap-admin
+pnpm smoke:public-upload-recovery
 ```
 
 脚本具备幂等保护，已有 `super_admin` 时会拒绝覆盖。
@@ -130,6 +133,15 @@ pnpm backend:bootstrap-admin
 - 生产环境不使用仓库内 `.env.example` 占位值，不提交 `.env`、日志、构建产物和 `node_modules`。
 
 ## Changelog
+
+### 2026-08-06 - 本地对象存储灾备与公网上传闭环
+
+- 当 OSS Bucket 或 AccessKey 不完整时，Storage Provider 自动启用本地灾备模式；`/assets/upload-token` 返回 `provider=local`、同源 signed POST 地址与 `x-upload-token`，令牌绑定对象 Key、类型、MIME、大小和 15 分钟有效期，并使用时间安全比较校验签名。
+- 新增 `/assets/local-upload` multipart 入口，按图片 20 MB、视频 500 MB、音频 100 MB 的既有类型限制落盘；临时文件仅允许位于 `.incoming`，最终文件只能写入规范化对象 Key，部署目录与持久化目录分离，代码更新不会清空素材。
+- 本地文件通过 `/files/*` 公开回读，资产 URL 与对象 Key 仍执行同源、HTTPS 和当前用户前缀校验；服务端生成结果与导出写入继续通过 `putObjectToOss` 统一接口，在灾备模式下自动落本地存储。
+- 新增 `verify:local-upload-recovery` 离线端到端回归和 `smoke:public-upload-recovery` 公网运维验收。线上验收创建临时用户与会话，上传并下载 68 字节 PNG 后物理删除文件和测试记录，全程不调用生成 Provider。
+- 部署站点验收默认仍要求公开作品非空；服务器重置且旧作品无备份时，可显式使用 `pnpm verify:deployed-sites -- --allow-empty-gallery` 验证合法空态，其余公开目录与静态站点断言不放宽。
+- OpenAPI 已补充本地上传端点与 `local` Provider 响应；完整 `pnpm verify` 通过。生产环境严格校验仍要求正式 OSS 凭据，当前灾备实例保持 `NODE_ENV=development` 且 `ALLOW_DEV_LOGIN=false`。
 
 ### 2026-08-05 - 宝塔后端与 Provider 灾后恢复
 
