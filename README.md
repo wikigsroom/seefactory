@@ -19,6 +19,7 @@
 
 - 在旧阿里云 OSS AccessKey 无法从服务器、仓库、部署归档或历史会话中找回的情况下，新增后端本地对象存储灾备链路：上传策略继续由登录态签发，短期 HMAC 上传令牌绑定用户对象 Key、素材类型、MIME、声明大小和过期时间，文件持久化到 `/opt/seeFactoryMiniApp/storage`，公开访问统一使用已加入小程序白名单的 `https://seefactory-api.sidcloud.cn/api/v1/files/...`。
 - 新增受限 multipart 上传端点 `/api/v1/assets/local-upload`，保留 `/assets/upload-token -> 上传 -> /assets` 的既有客户端流程；H5、TMA、微信、支付宝、抖音、QQ 和 Android 全部转发策略响应中的上传请求头，因此无需平台端改用另一套素材协议。OSS 凭据重新配置完整后，存储 Provider 会自动恢复原有 OSS signed PUT/POST 路径。
+- 本地灾备策略同时把同一短期令牌放入 multipart 表单字段，当前已发布但尚未带请求头透传的旧小程序也能立即使用；新包继续优先发送请求头，不需要等待微信、支付宝、抖音或 QQ 平台重新提审才恢复上传。
 - 修复宝塔 API 站点的两层拦截：Nginx 上传上限由 `50m` 对齐到后端视频上限 `500m`；新增 `^~ /api/v1/files/` 代理，防止宝塔默认图片静态规则抢占 `.png/.jpg` 下载并重写到 `/404.html`。两个 API 域名的配置已通过 `nginx -t` 并热重载。
 - 完成后端全量校验及 H5、TMA、微信、支付宝、抖音、QQ、Android Web 发布构建。公网闭环使用自动清理的 1x1 PNG 验证登录鉴权、令牌签发、上传、资产入库和下载，状态依次为 `200/200/201/200`，下载字节一致；测试文件和临时数据库记录均已物理清理，`generationSubmitted=false`。
 - 宝塔 Node 项目 `seefactory_backend` 已重新部署、重启并保持开机启动，运行用户 `www` 对持久化目录可写。服务器重置前的 MongoDB 业务数据仍无可用备份，Telegram、QQ、Google、X、Crypto bridge 与正式 OSS 凭据仍需从各平台重新签发；恢复边界见 `docs/2026080501宝塔站点重置恢复说明.md`。

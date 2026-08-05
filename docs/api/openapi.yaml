@@ -4143,7 +4143,7 @@ components:
           type: string
         fields:
           type: object
-          description: signed-post 表单字段。OSS 模式允许包含 policy、signature、OSSAccessKeyId 和安全 token，但不得包含 AccessKeySecret。
+          description: signed-post 表单字段。OSS 模式允许包含 policy、signature、OSSAccessKeyId 和安全 token，但不得包含 AccessKeySecret。本地灾备模式同时返回短期 x-upload-token 表单字段以兼容尚未发版的旧小程序。
           additionalProperties:
             type: string
         note:
