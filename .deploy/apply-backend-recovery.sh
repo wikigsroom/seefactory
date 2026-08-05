@@ -3,6 +3,7 @@ set -euo pipefail
 
 ARCHIVE="${1:-/tmp/seefactory-backend-recovery.tgz}"
 APP="/opt/seeFactoryMiniApp/backend"
+STORAGE="/opt/seeFactoryMiniApp/storage"
 STAGE="/tmp/seefactory-backend-recovery-stage"
 BACKUP="/opt/seeFactoryMiniApp/backups/backend-recovery-$(date +%Y%m%d%H%M%S)"
 NODE_VERSION="v22.23.2"
@@ -17,7 +18,7 @@ esac
 test -f "$ARCHIVE"
 test -x "$PNPM"
 rm -rf "$STAGE"
-mkdir -p "$STAGE" "$APP" "$BACKUP"
+mkdir -p "$STAGE" "$APP" "$BACKUP" "$STORAGE"
 tar -xzf "$ARCHIVE" -C "$STAGE"
 test -f "$STAGE/package.json"
 test -f "$STAGE/src/server.ts"
@@ -38,7 +39,7 @@ rm -rf "$APP/.recovery"
 cd "$APP"
 "$PNPM" install --frozen-lockfile --ignore-scripts
 "$PNPM" build
-chown -R www:www "$APP"
+chown -R www:www "$APP" "$STORAGE"
 chmod 600 "$APP/.env"
 
 echo "Backend code and environment restored to $APP"

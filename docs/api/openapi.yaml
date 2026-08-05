@@ -892,6 +892,38 @@ paths:
         "200":
           $ref: "#/components/responses/UploadPolicyResponse"
 
+  /assets/local-upload:
+    post:
+      tags: [Assets]
+      security: []
+      summary: 使用短期签名令牌上传到服务器本地对象存储
+      parameters:
+        - name: x-upload-token
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          $ref: "#/components/responses/DataResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "413":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ErrorResponse"
+
   /files/{path}:
     get:
       tags: [Assets]
@@ -4070,12 +4102,12 @@ components:
 
     UploadPolicy:
       type: object
-      description: 用户端直传阿里云 OSS 的临时策略。浏览器可使用 signed-put，小程序继续使用 signed-post；均不包含 OSS AccessKeySecret。
+      description: 用户端上传临时策略。OSS 可用时直传阿里云；灾备模式通过公开 API 域名写入服务器本地对象存储，均不包含长期密钥。
       required: [provider, configured, uploadMode, uploadUrl, ossKey, publicUrl, expiresAt, expiresIn, maxSize, allowedExtensions, fields, note]
       properties:
         provider:
           type: string
-          enum: [aliyun-oss]
+          enum: [aliyun-oss, local]
         configured:
           type: boolean
         uploadMode:
@@ -4085,10 +4117,10 @@ components:
           type: string
         httpMethod:
           type: string
-          enum: [PUT]
+          enum: [POST, PUT]
         headers:
           type: object
-          description: signed-put 请求必须原样携带的请求头。
+          description: signed-put 或本地灾备上传请求必须原样携带的请求头。
           additionalProperties:
             type: string
         ossKey:
@@ -4111,7 +4143,7 @@ components:
           type: string
         fields:
           type: object
-          description: OSS signed-post 表单字段，允许包含 policy、signature、OSSAccessKeyId 和安全 token，但不得包含 AccessKeySecret。
+          description: signed-post 表单字段。OSS 模式允许包含 policy、signature、OSSAccessKeyId 和安全 token，但不得包含 AccessKeySecret。
           additionalProperties:
             type: string
         note:

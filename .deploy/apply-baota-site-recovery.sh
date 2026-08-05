@@ -80,6 +80,19 @@ location ^~ /.well-known/acme-challenge/ {
     default_type text/plain;
 }
 
+location ^~ /api/v1/files/ {
+    proxy_pass http://127.0.0.1:31087;
+    proxy_http_version 1.1;
+    proxy_set_header Host \$host;
+    proxy_set_header X-Real-IP \$remote_addr;
+    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+    proxy_connect_timeout 15s;
+    proxy_send_timeout 300s;
+    proxy_read_timeout 300s;
+    proxy_buffering off;
+}
+
 location / {
     proxy_pass http://127.0.0.1:31087;
     proxy_http_version 1.1;
@@ -93,7 +106,7 @@ location / {
     proxy_send_timeout 300s;
     proxy_read_timeout 300s;
     proxy_buffering off;
-    client_max_body_size 50m;
+    client_max_body_size 500m;
 }
 NGINX
 }
