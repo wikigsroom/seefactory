@@ -44,8 +44,6 @@ chown -R ubuntu:ubuntu "$APP" || true
 
 if id ubuntu >/dev/null 2>&1; then
   su - ubuntu -c "cd '$APP' && if command -v pnpm >/dev/null 2>&1; then if [ ! -d node_modules ]; then pnpm install --frozen-lockfile; fi; pnpm build; else if [ ! -d node_modules ]; then npm install; fi; npm run build; fi"
-  su - ubuntu -c "cd '$APP' && pm2 restart seefactory-backend --update-env"
-  su - ubuntu -c "pm2 save" || true
 else
   cd "$APP"
   if command -v pnpm >/dev/null 2>&1; then
@@ -55,8 +53,21 @@ else
     if [ ! -d node_modules ]; then npm install; fi
     npm run build
   fi
+fi
+
+if systemctl cat seefactory-backend.service >/dev/null 2>&1; then
+  chown -R www:www "$APP"
+  chmod 600 "$APP/.env"
+  systemctl restart seefactory-backend.service
+elif id ubuntu >/dev/null 2>&1 && su - ubuntu -c "pm2 describe seefactory-backend" >/dev/null 2>&1; then
+  su - ubuntu -c "cd '$APP' && pm2 restart seefactory-backend --update-env"
+  su - ubuntu -c "pm2 save" || true
+elif pm2 describe seefactory-backend >/dev/null 2>&1; then
   pm2 restart seefactory-backend --update-env
   pm2 save || true
+else
+  echo "No managed seefactory-backend service was found. Run apply-backend-systemd-service.sh first." >&2
+  exit 1
 fi
 
 for attempt in $(seq 1 30); do

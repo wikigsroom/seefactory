@@ -81,16 +81,12 @@ location ^~ /.well-known/acme-challenge/ {
 }
 
 location ^~ /api/v1/files/ {
-    proxy_pass http://127.0.0.1:31087;
-    proxy_http_version 1.1;
-    proxy_set_header Host \$host;
-    proxy_set_header X-Real-IP \$remote_addr;
-    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto \$scheme;
-    proxy_connect_timeout 15s;
-    proxy_send_timeout 300s;
-    proxy_read_timeout 300s;
-    proxy_buffering off;
+    alias /opt/seeFactoryMiniApp/storage/;
+    autoindex off;
+    etag on;
+    expires 4h;
+    add_header Access-Control-Allow-Origin "*" always;
+    add_header Cross-Origin-Resource-Policy "cross-origin" always;
 }
 
 location / {
