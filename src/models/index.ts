@@ -466,6 +466,17 @@ const workSchema = withBase(
     .index({ galleryVisible: 1, galleryStatus: 1, galleryFeatured: -1, gallerySort: -1, galleryPublishedAt: -1 })
 );
 
+const workShareSnapshotSchema = withBase(
+  new Schema({
+    ticket: { type: String, required: true, trim: true },
+    workId: { type: String, required: true, trim: true, index: true },
+    payload: { type: Schema.Types.Mixed, required: true },
+    source: { type: String, enum: ["current_work", "recovered_history"], default: "current_work", index: true },
+    lastResolvedAt: { type: Date }
+  }).index({ ticket: 1 }, { unique: true })
+    .index({ source: 1, workId: 1 })
+);
+
 const workFavoriteSchema = withBase(
   new Schema({
     userId: { type: objectId, ref: "User", required: true, index: true },
@@ -976,6 +987,7 @@ export const ProviderJobModel = modelOf("ProviderJob", providerJobSchema);
 export const GenerationTaskModel = modelOf("GenerationTask", generationTaskSchema);
 export const GenerationProviderConfigModel = modelOf("GenerationProviderConfig", providerConfigSchema);
 export const WorkModel = modelOf("Work", workSchema);
+export const WorkShareSnapshotModel = modelOf("WorkShareSnapshot", workShareSnapshotSchema);
 export const WorkFavoriteModel = modelOf("WorkFavorite", workFavoriteSchema);
 export const WorkflowModel = modelOf("Workflow", workflowSchema);
 export const WorkflowVersionModel = modelOf("WorkflowVersion", workflowVersionSchema);

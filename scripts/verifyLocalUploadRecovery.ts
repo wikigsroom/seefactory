@@ -62,7 +62,18 @@ try {
   const publicPath = new URL(policy.publicUrl).pathname.replace(/^\/api\/v1/, "");
   const download = await fetch(`${localBase}${publicPath}`);
   assert.equal(download.status, 200);
+  assert.equal(download.headers.get("accept-ranges"), "bytes");
+  assert.equal(download.headers.get("access-control-allow-origin"), "*");
+  assert.equal(download.headers.get("cross-origin-resource-policy"), "cross-origin");
   assert.deepEqual(Buffer.from(await download.arrayBuffer()), imageBytes);
+
+  const partialDownload = await fetch(`${localBase}${publicPath}`, {
+    headers: { range: "bytes=0-0" }
+  });
+  assert.equal(partialDownload.status, 206);
+  assert.equal(partialDownload.headers.get("content-range"), `bytes 0-0/${imageBytes.length}`);
+  assert.equal(Number(partialDownload.headers.get("content-length")), 1);
+  assert.deepEqual(Buffer.from(await partialDownload.arrayBuffer()), imageBytes.subarray(0, 1));
 
   const rejected = await fetch(`${localBase}/assets/local-upload`, {
     method: "POST",
@@ -83,7 +94,8 @@ console.log(JSON.stringify({
     "short-lived signed upload token",
     "legacy miniapp signed form token fallback",
     "multipart upload through the public API route",
-    "download through the API file route",
+    "cross-origin download through the API file route",
+    "single-byte HTTP range download",
     "tampered upload token rejection"
   ],
   generationSubmitted: false

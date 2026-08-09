@@ -19,7 +19,8 @@ import {
   UserModel,
   WalletTransactionModel,
   WorkFavoriteModel,
-  WorkModel
+  WorkModel,
+  WorkShareSnapshotModel
 } from "../src/models/index.js";
 
 type IndexSpec = Record<string, 1 | -1 | "text">;
@@ -84,6 +85,8 @@ assertIndex(WorkModel, { userId: 1, deletedAt: 1, createdAt: -1 });
 assertIndex(WorkModel, { userId: 1, toolKey: 1, createdAt: -1 });
 assertIndex(WorkModel, { shareTicket: 1 }, { unique: true, sparse: true });
 assertIndex(WorkModel, { galleryVisible: 1, galleryStatus: 1, galleryFeatured: -1, gallerySort: -1, galleryPublishedAt: -1 });
+assertIndex(WorkShareSnapshotModel, { ticket: 1 }, { unique: true });
+assertIndex(WorkShareSnapshotModel, { source: 1, workId: 1 });
 assertIndex(WorkFavoriteModel, { userId: 1, workId: 1 }, { unique: true });
 assertIndex(WorkFavoriteModel, { userId: 1, deletedAt: 1, createdAt: -1 });
 

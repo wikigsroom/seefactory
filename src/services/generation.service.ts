@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
 import mongoose, { Types, type ClientSession } from "mongoose";
-import { nanoid } from "nanoid";
 import { BUSINESS_LIMITS, PUBLIC_DOWNLOAD_DEFAULT } from "../config/business.js";
 import {
   AssetModel,
@@ -1124,8 +1123,7 @@ export async function createGenerationTask(options: {
         status: "queued",
         downloadEnabled: PUBLIC_DOWNLOAD_DEFAULT,
         galleryVisible: false,
-        galleryStatus: "private",
-        shareTicket: nanoid(24)
+        galleryStatus: "private"
       }], writeOptions(session));
       taskResult = taskRows[0];
       workResult = workRows[0];

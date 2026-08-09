@@ -36,6 +36,7 @@ import {
   WalletWithdrawalModel,
   WorkFavoriteModel,
   WorkModel,
+  WorkShareSnapshotModel,
   WorkflowCreatorIncomeModel,
   WorkflowManifestModel,
   WorkflowModel,
@@ -71,6 +72,7 @@ import {
   walletPaymentMessages
 } from "../services/wallet.service.js";
 import { getCreditPolicy, getRechargePolicy } from "../services/credit-config.service.js";
+import { findRecoveredWorkSnapshotById, findWorkShareSnapshot, upsertWorkShareSnapshot } from "../services/work-share.service.js";
 import { cnyCentsForPoints, TELEGRAM_STARS_PER_POINT } from "../services/economy.service.js";
 import {
   createUploadPolicy,
@@ -192,7 +194,10 @@ userRouter.get("/files/*", asyncHandler(async (req, res) => {
     throw new ApiError(404, "FILE_NOT_FOUND", "文件不存在");
   }
   res.setHeader("content-type", file.contentType);
-  res.setHeader("content-length", String(file.size));
+  res.setHeader("accept-ranges", "bytes");
+  res.setHeader("access-control-allow-origin", "*");
+  res.setHeader("cross-origin-resource-policy", "cross-origin");
+  res.setHeader("cache-control", "public, max-age=14400");
   res.sendFile(file.filePath);
 }));
 
@@ -1793,6 +1798,25 @@ function toPublicGalleryWorkPayload(work: any, options: { favorited?: boolean } 
       avatarUrl: work.userId?.avatarUrl || ""
     }
   };
+}
+
+function toStoredSharePayload(snapshot: any) {
+  return {
+    ...(snapshot?.payload || {}),
+    id: String(snapshot?.workId || snapshot?.payload?.id || ""),
+    shareTicket: snapshot?.ticket || snapshot?.payload?.shareTicket,
+    favorited: false
+  };
+}
+
+async function persistCurrentWorkShareSnapshot(work: any, payload?: Record<string, unknown>) {
+  if (!work?.shareTicket || work?.status !== "success") return;
+  await upsertWorkShareSnapshot({
+    ticket: work.shareTicket,
+    workId: String(work._id || work.id),
+    payload: payload || toPublicGalleryWorkPayload(work),
+    source: "current_work"
+  });
 }
 
 async function favoriteWorkIdSet(userId: Types.ObjectId | undefined, workIds: unknown[]) {
@@ -3590,10 +3614,16 @@ userRouter.post("/works/:id/reuse-context", requireAuth, asyncHandler(async (req
   const body = z.object({
     shareTicket: z.string().trim().max(128).optional()
   }).parse(req.body || {});
-  const work: any = assertFound(
-    await WorkModel.findOne({ _id: req.params.id, deletedAt: null }).lean(),
-    "作品不存在"
-  );
+  let work: any = Types.ObjectId.isValid(req.params.id)
+    ? await WorkModel.findOne({ _id: req.params.id, deletedAt: null }).lean()
+    : null;
+  if (!work && body.shareTicket) {
+    const snapshot: any = await findWorkShareSnapshot(body.shareTicket);
+    if (snapshot && snapshot.workId === req.params.id) {
+      work = { ...(snapshot.payload || {}), _id: snapshot.workId, userId: null };
+    }
+  }
+  work = assertFound(work, "作品不存在");
   const isOwner = String(work.userId) === req.auth!.userId;
   const isShared = Boolean(body.shareTicket && work.shareTicket && body.shareTicket === work.shareTicket);
   const isPublic = await isAppFeatureEnabled("gallery") && workIsPubliclyCollectable(work);
@@ -3607,6 +3637,9 @@ userRouter.post("/works/:id/reuse-context", requireAuth, asyncHandler(async (req
 }));
 
 userRouter.delete("/works/:id", requireAuth, asyncHandler(async (req, res) => {
+  const work: any = await WorkModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, deletedAt: null })
+    .populate("userId", "nickname avatarUrl");
+  if (work) await persistCurrentWorkShareSnapshot(work);
   await WorkModel.updateOne({ _id: req.params.id, userId: req.auth!.objectId }, { deletedAt: new Date(), deletedBy: req.auth!.objectId });
   ok(res, true);
 }));
@@ -3618,7 +3651,8 @@ userRouter.post("/works/clear-failed", requireAuth, asyncHandler(async (req, res
 
 userRouter.post("/works/:id/share-ticket", requireAuth, asyncHandler(async (req, res) => {
   const work = assertFound(
-    await WorkModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, status: "success", deletedAt: null }),
+    await WorkModel.findOne({ _id: req.params.id, userId: req.auth!.objectId, status: "success", deletedAt: null })
+      .populate("userId", "nickname avatarUrl"),
     "仅成功作品可分享"
   );
   if (work.lockedUntilPurchase) {
@@ -3626,15 +3660,33 @@ userRouter.post("/works/:id/share-ticket", requireAuth, asyncHandler(async (req,
   }
   work.shareTicket ||= nanoid(24);
   await work.save();
+  await persistCurrentWorkShareSnapshot(work);
   ok(res, { shareTicket: work.shareTicket, shareUrl: `/share/${work.shareTicket}` });
 }));
 
 userRouter.get("/works/share/:ticket", optionalAuth, asyncHandler(async (req, res) => {
   const ticket = z.string().trim().min(8).parse(req.params.ticket);
-  const work = assertFound(
-    await WorkModel.findOne({ shareTicket: ticket, status: "success", deletedAt: null }).populate("userId", "nickname avatarUrl"),
-    "分享作品不存在或已失效"
-  ) as any;
+  const work: any = await WorkModel.findOne({ shareTicket: ticket, status: "success", deletedAt: null })
+    .populate("userId", "nickname avatarUrl");
+  if (!work) {
+    const snapshot: any = assertFound(
+      await findWorkShareSnapshot(ticket),
+      "分享作品不存在或已失效"
+    );
+    const payload: any = toStoredSharePayload(snapshot);
+    if (payload.lockedUntilPurchase) {
+      throw new ApiError(403, "WORK_LOCKED_UNTIL_WORKFLOW_PURCHASE", "试运行作品购买模板后才可分享");
+    }
+    if (shouldIncrementPublicWorkView(req, snapshot.workId, "share")) {
+      await WorkShareSnapshotModel.updateOne(
+        { _id: snapshot._id },
+        { $inc: { "payload.viewCount": 1 }, $set: { lastResolvedAt: new Date() } }
+      );
+      payload.viewCount = Number(payload.viewCount || 0) + 1;
+    }
+    ok(res, payload);
+    return;
+  }
   if (work.lockedUntilPurchase) {
     throw new ApiError(403, "WORK_LOCKED_UNTIL_WORKFLOW_PURCHASE", "试运行作品购买模板后才可分享");
   }
@@ -3645,7 +3697,9 @@ userRouter.get("/works/share/:ticket", optionalAuth, asyncHandler(async (req, re
   const favorite = req.auth
     ? await WorkFavoriteModel.findOne({ userId: req.auth.objectId, workId: work._id, deletedAt: null }).select("_id").lean()
     : null;
-  ok(res, toPublicGalleryWorkPayload(work, { favorited: Boolean(favorite) }));
+  const payload = toPublicGalleryWorkPayload(work, { favorited: Boolean(favorite) });
+  await persistCurrentWorkShareSnapshot(work, payload);
+  ok(res, payload);
 }));
 
 userRouter.post("/works/:id/favorite", requireAuth, asyncHandler(async (req, res) => {
@@ -3712,11 +3766,21 @@ userRouter.delete("/works/:id/favorite", requireAuth, asyncHandler(async (req, r
 
 userRouter.get("/works/:id/download-url", requireAuth, asyncHandler(async (req, res) => {
   const query: Record<string, unknown> = { _id: req.params.id, deletedAt: null };
-  const work = assertFound(await WorkModel.findOne(query), "作品不存在");
+  const shareTicket = typeof req.query.shareTicket === "string" ? req.query.shareTicket : "";
+  const work = Types.ObjectId.isValid(req.params.id) ? await WorkModel.findOne(query) : null;
+  if (!work) {
+    const snapshot: any = shareTicket ? await findWorkShareSnapshot(shareTicket) : null;
+    const payload: any = snapshot && snapshot.workId === req.params.id ? toStoredSharePayload(snapshot) : null;
+    if (!payload) throw new ApiError(404, "NOT_FOUND", "作品不存在");
+    if (payload.lockedUntilPurchase || payload.downloadEnabled === false) {
+      throw new ApiError(403, "DOWNLOAD_FORBIDDEN", "该作品暂不支持下载");
+    }
+    ok(res, resolveDownloadUrl({ url: payload.resultUrls?.[0] || payload.coverUrl }));
+    return;
+  }
   const isOwner = req.auth?.userId === work.userId.toString();
   const galleryEnabled = await isAppFeatureEnabled("gallery");
   const isPublic = galleryEnabled && work.galleryVisible && work.galleryStatus === "published" && work.downloadEnabled;
-  const shareTicket = typeof req.query.shareTicket === "string" ? req.query.shareTicket : "";
   const isShared = Boolean(shareTicket && work.shareTicket && shareTicket === work.shareTicket && work.downloadEnabled !== false);
   if (work.lockedUntilPurchase) {
     throw new ApiError(403, "WORK_LOCKED_UNTIL_WORKFLOW_PURCHASE", "试运行作品购买模板后才可下载");
@@ -3771,22 +3835,66 @@ userRouter.get("/gallery/works", optionalAuth, asyncHandler(async (req, res) => 
   const query: Record<string, unknown> = { galleryVisible: true, galleryStatus: "published", status: "success", lockedUntilPurchase: { $ne: true }, deletedAt: null };
   if (req.query.toolKey) query.toolKey = req.query.toolKey;
   if (req.query.featured) query.galleryFeatured = req.query.featured === "true";
-  const [works, total] = await Promise.all([
-    WorkModel.find(query).sort({ galleryFeatured: -1, gallerySort: -1, galleryPublishedAt: -1 }).skip(skip).limit(pageSize).populate("userId", "nickname avatarUrl").lean(),
-    WorkModel.countDocuments(query)
+  const recoveredQuery: Record<string, unknown> = {
+    source: "recovered_history",
+    deletedAt: null,
+    "payload.galleryVisible": true,
+    "payload.galleryStatus": "published",
+    "payload.status": "success",
+    "payload.lockedUntilPurchase": { $ne: true }
+  };
+  if (req.query.toolKey) recoveredQuery["payload.toolKey"] = req.query.toolKey;
+  if (req.query.featured) recoveredQuery["payload.galleryFeatured"] = req.query.featured === "true";
+  const [works, liveTotal, recoveredRows] = await Promise.all([
+    WorkModel.find(query).sort({ galleryFeatured: -1, gallerySort: -1, galleryPublishedAt: -1 }).limit(skip + pageSize).populate("userId", "nickname avatarUrl").lean(),
+    WorkModel.countDocuments(query),
+    WorkShareSnapshotModel.find(recoveredQuery).lean()
   ]);
+  const recoveredIds = recoveredRows.map((row: any) => row.workId).filter((id: string) => Types.ObjectId.isValid(id));
+  const existingRecoveredIds = recoveredIds.length
+    ? await WorkModel.find({ _id: { $in: recoveredIds } }).select("_id").lean()
+    : [];
+  const existingSet = new Set(existingRecoveredIds.map((row: any) => String(row._id)));
+  const recoveredPayloads = recoveredRows
+    .filter((row: any) => !existingSet.has(row.workId))
+    .map(toStoredSharePayload);
   const favoriteSet = await favoriteWorkIdSet(req.auth?.objectId, works.map((work: any) => work._id));
-  const list = works.map((work: any) => toPublicGalleryWorkPayload(work, { favorited: favoriteSet.has(String(work._id)) }));
-  paged(res, list, page, pageSize, total);
+  const list = [
+    ...works.map((work: any) => toPublicGalleryWorkPayload(work, { favorited: favoriteSet.has(String(work._id)) })),
+    ...recoveredPayloads
+  ].sort((left: any, right: any) => {
+    const featured = Number(Boolean(right.galleryFeatured)) - Number(Boolean(left.galleryFeatured));
+    if (featured) return featured;
+    const sort = Number(right.gallerySort || 0) - Number(left.gallerySort || 0);
+    if (sort) return sort;
+    return new Date(right.galleryPublishedAt || right.createdAt || 0).getTime()
+      - new Date(left.galleryPublishedAt || left.createdAt || 0).getTime();
+  }).slice(skip, skip + pageSize);
+  paged(res, list, page, pageSize, liveTotal + recoveredPayloads.length);
 }));
 
 userRouter.get("/gallery/works/:id", optionalAuth, asyncHandler(async (req, res) => {
   await assertAppFeatureEnabled("gallery");
-  const work = assertFound(
-    await WorkModel.findOne({ _id: req.params.id, galleryVisible: true, galleryStatus: "published", lockedUntilPurchase: { $ne: true }, deletedAt: null })
-      .populate("userId", "nickname avatarUrl"),
-    "公开作品不存在"
-  ) as any;
+  const work: any = Types.ObjectId.isValid(req.params.id)
+    ? await WorkModel.findOne({ _id: req.params.id, galleryVisible: true, galleryStatus: "published", lockedUntilPurchase: { $ne: true }, deletedAt: null })
+      .populate("userId", "nickname avatarUrl")
+    : null;
+  if (!work) {
+    const snapshot: any = await findRecoveredWorkSnapshotById(req.params.id);
+    const payload: any = snapshot ? toStoredSharePayload(snapshot) : null;
+    if (!payload || !payload.galleryVisible || payload.galleryStatus !== "published" || payload.lockedUntilPurchase) {
+      throw new ApiError(404, "NOT_FOUND", "公开作品不存在");
+    }
+    if (shouldIncrementPublicWorkView(req, snapshot.workId, "gallery")) {
+      await WorkShareSnapshotModel.updateOne(
+        { _id: snapshot._id },
+        { $inc: { "payload.viewCount": 1 }, $set: { lastResolvedAt: new Date() } }
+      );
+      payload.viewCount = Number(payload.viewCount || 0) + 1;
+    }
+    ok(res, payload);
+    return;
+  }
   if (shouldIncrementPublicWorkView(req, work._id.toString(), "gallery")) {
     await WorkModel.updateOne({ _id: work._id }, { $inc: { viewCount: 1 } });
     work.viewCount = Number(work.viewCount || 0) + 1;
