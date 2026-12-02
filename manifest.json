@@ -1,0 +1,551 @@
+{
+  "scope": "seeFactory: docs, assets, skills-lock.json only",
+  "overall_status": "INCOMPLETE",
+  "scope_status": "VERIFIED",
+  "archive_sha256": "aaaf08c2c87925af49857f1bcd00912463120b2029d3810a78203bcf33bfbc1b",
+  "files": [
+    {
+      "path": "assets/brand/LGOO-icon-transparent.png",
+      "size": 201848,
+      "source_before_sha256": "0fe37f28fa0eda941d601bacaed75ff7cc1cd6d938585786b49f4095881ece2d",
+      "source_after_sha256": "0fe37f28fa0eda941d601bacaed75ff7cc1cd6d938585786b49f4095881ece2d",
+      "archive_member_sha256": "0fe37f28fa0eda941d601bacaed75ff7cc1cd6d938585786b49f4095881ece2d",
+      "matches": true
+    },
+    {
+      "path": "assets/brand/LGOO.png",
+      "size": 878592,
+      "source_before_sha256": "bec6faae39f338ed32b7db3948c6ad6812cff0d27670bf22168837989374e7c7",
+      "source_after_sha256": "bec6faae39f338ed32b7db3948c6ad6812cff0d27670bf22168837989374e7c7",
+      "archive_member_sha256": "bec6faae39f338ed32b7db3948c6ad6812cff0d27670bf22168837989374e7c7",
+      "matches": true
+    },
+    {
+      "path": "assets/brand/seeFactory-banner-640x360-v2.png",
+      "size": 1381298,
+      "source_before_sha256": "201a9729ab0bce810ad80b815fc5399c0a09e340077a1b411cc07083413fc3c0",
+      "source_after_sha256": "201a9729ab0bce810ad80b815fc5399c0a09e340077a1b411cc07083413fc3c0",
+      "archive_member_sha256": "201a9729ab0bce810ad80b815fc5399c0a09e340077a1b411cc07083413fc3c0",
+      "matches": true
+    },
+    {
+      "path": "assets/brand/seeFactory-banner-640x360.png",
+      "size": 282671,
+      "source_before_sha256": "d0d70fda66562fe168a46f74da3073cf4e25b03b906eccbf84f273287bba0219",
+      "source_after_sha256": "d0d70fda66562fe168a46f74da3073cf4e25b03b906eccbf84f273287bba0219",
+      "archive_member_sha256": "d0d70fda66562fe168a46f74da3073cf4e25b03b906eccbf84f273287bba0219",
+      "matches": true
+    },
+    {
+      "path": "assets/brand/seeFactory-banner-base.png",
+      "size": 1691864,
+      "source_before_sha256": "18cfeba58152a158255c8b775ed69d60fa1183ab426ab6c175f6aecfec0ece5a",
+      "source_after_sha256": "18cfeba58152a158255c8b775ed69d60fa1183ab426ab6c175f6aecfec0ece5a",
+      "archive_member_sha256": "18cfeba58152a158255c8b775ed69d60fa1183ab426ab6c175f6aecfec0ece5a",
+      "matches": true
+    },
+    {
+      "path": "assets/brand/seeFactory-poster-base.png",
+      "size": 1499647,
+      "source_before_sha256": "fda87f47c476d3f512ea44c7ab622e3777c9d2977f043ace2ebb5f99d1cb01d0",
+      "source_after_sha256": "fda87f47c476d3f512ea44c7ab622e3777c9d2977f043ace2ebb5f99d1cb01d0",
+      "archive_member_sha256": "fda87f47c476d3f512ea44c7ab622e3777c9d2977f043ace2ebb5f99d1cb01d0",
+      "matches": true
+    },
+    {
+      "path": "assets/brand/seeFactory-promo-banner.png",
+      "size": 1268556,
+      "source_before_sha256": "78b100fa8239239128ccb547e44dc8472ec815830ebed3a969e0390239317c77",
+      "source_after_sha256": "78b100fa8239239128ccb547e44dc8472ec815830ebed3a969e0390239317c77",
+      "archive_member_sha256": "78b100fa8239239128ccb547e44dc8472ec815830ebed3a969e0390239317c77",
+      "matches": true
+    },
+    {
+      "path": "assets/brand/seeFactory-promo-poster.png",
+      "size": 1773849,
+      "source_before_sha256": "ffe8b9d30da7e09ec6ceb4f6c061f6d5b7991df5f232aaf417efeb2967876639",
+      "source_after_sha256": "ffe8b9d30da7e09ec6ceb4f6c061f6d5b7991df5f232aaf417efeb2967876639",
+      "archive_member_sha256": "ffe8b9d30da7e09ec6ceb4f6c061f6d5b7991df5f232aaf417efeb2967876639",
+      "matches": true
+    },
+    {
+      "path": "docs/192.168.31.26部署记录.md",
+      "size": 52394,
+      "source_before_sha256": "cb689a9eff600dd889885d751c9278f6b761465079b792e1249321dc9035230f",
+      "source_after_sha256": "cb689a9eff600dd889885d751c9278f6b761465079b792e1249321dc9035230f",
+      "archive_member_sha256": "cb689a9eff600dd889885d751c9278f6b761465079b792e1249321dc9035230f",
+      "matches": true
+    },
+    {
+      "path": "docs/2026061701-系统业务问题界定梳理文档.md",
+      "size": 51497,
+      "source_before_sha256": "45d8138d137c1745b56b8d3650b4268e074932a4150c9f0900eb94d68bcf7464",
+      "source_after_sha256": "45d8138d137c1745b56b8d3650b4268e074932a4150c9f0900eb94d68bcf7464",
+      "archive_member_sha256": "45d8138d137c1745b56b8d3650b4268e074932a4150c9f0900eb94d68bcf7464",
+      "matches": true
+    },
+    {
+      "path": "docs/2026061702-系统改版方案.md",
+      "size": 64048,
+      "source_before_sha256": "d2daf840b3686e8131519e01577f5dd6959484b80175626481a05d3f6ac1a261",
+      "source_after_sha256": "d2daf840b3686e8131519e01577f5dd6959484b80175626481a05d3f6ac1a261",
+      "archive_member_sha256": "d2daf840b3686e8131519e01577f5dd6959484b80175626481a05d3f6ac1a261",
+      "matches": true
+    },
+    {
+      "path": "docs/2026061703-系统性修复实现记录.md",
+      "size": 14783,
+      "source_before_sha256": "d5335ea39d5c69c29d9528494c066ede509f70e05836ad592fde7a6a264d0057",
+      "source_after_sha256": "d5335ea39d5c69c29d9528494c066ede509f70e05836ad592fde7a6a264d0057",
+      "archive_member_sha256": "d5335ea39d5c69c29d9528494c066ede509f70e05836ad592fde7a6a264d0057",
+      "matches": true
+    },
+    {
+      "path": "docs/Mobile H5 验收报告2026061601.md",
+      "size": 5574,
+      "source_before_sha256": "4a16caa4537ca848b68afa64b002e19770fbb0b0a2147d5230f25cd5a9b435a3",
+      "source_after_sha256": "4a16caa4537ca848b68afa64b002e19770fbb0b0a2147d5230f25cd5a9b435a3",
+      "archive_member_sha256": "4a16caa4537ca848b68afa64b002e19770fbb0b0a2147d5230f25cd5a9b435a3",
+      "matches": true
+    },
+    {
+      "path": "docs/ai-media-workflow-platform-market-research.md",
+      "size": 26447,
+      "source_before_sha256": "83c8fb798eaeef9386a7767f733004bee4d4faf6301d65d803c1a1c3b8b98fa0",
+      "source_after_sha256": "83c8fb798eaeef9386a7767f733004bee4d4faf6301d65d803c1a1c3b8b98fa0",
+      "archive_member_sha256": "83c8fb798eaeef9386a7767f733004bee4d4faf6301d65d803c1a1c3b8b98fa0",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-2026061601/assets.png",
+      "size": 26752,
+      "source_before_sha256": "08d7303647aaafdc4b7994afcc21ac8314b4c2913c60b1fb11c7eec9827a878e",
+      "source_after_sha256": "08d7303647aaafdc4b7994afcc21ac8314b4c2913c60b1fb11c7eec9827a878e",
+      "archive_member_sha256": "08d7303647aaafdc4b7994afcc21ac8314b4c2913c60b1fb11c7eec9827a878e",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-2026061601/home.png",
+      "size": 34872,
+      "source_before_sha256": "45138978dadac045f28ff20617cf04e0d0b5d9128865ad23a044b5789da1e043",
+      "source_after_sha256": "45138978dadac045f28ff20617cf04e0d0b5d9128865ad23a044b5789da1e043",
+      "archive_member_sha256": "45138978dadac045f28ff20617cf04e0d0b5d9128865ad23a044b5789da1e043",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-2026061601/login.png",
+      "size": 17216,
+      "source_before_sha256": "d105ab316fd8128a95ca1beebde99801ffcad8a62087981875245f6fbec2c841",
+      "source_after_sha256": "d105ab316fd8128a95ca1beebde99801ffcad8a62087981875245f6fbec2c841",
+      "archive_member_sha256": "d105ab316fd8128a95ca1beebde99801ffcad8a62087981875245f6fbec2c841",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-2026061601/models.png",
+      "size": 41112,
+      "source_before_sha256": "670b96780513c749f097b036710dc9d7228d46db332ea20d2ce6720b09fdbff8",
+      "source_after_sha256": "670b96780513c749f097b036710dc9d7228d46db332ea20d2ce6720b09fdbff8",
+      "archive_member_sha256": "670b96780513c749f097b036710dc9d7228d46db332ea20d2ce6720b09fdbff8",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-2026061601/profile.png",
+      "size": 33371,
+      "source_before_sha256": "cfa7ee360157d1bbe660f508e327d5932e9e813ef9f3b9409ded695df4117fa2",
+      "source_after_sha256": "cfa7ee360157d1bbe660f508e327d5932e9e813ef9f3b9409ded695df4117fa2",
+      "archive_member_sha256": "cfa7ee360157d1bbe660f508e327d5932e9e813ef9f3b9409ded695df4117fa2",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-2026061601/tasks.png",
+      "size": 23566,
+      "source_before_sha256": "1d8544fe82caaf3e50f3cc72e794baba48f620f3f8041fe342ed10860d091902",
+      "source_after_sha256": "1d8544fe82caaf3e50f3cc72e794baba48f620f3f8041fe342ed10860d091902",
+      "archive_member_sha256": "1d8544fe82caaf3e50f3cc72e794baba48f620f3f8041fe342ed10860d091902",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-2026061601/wallet.png",
+      "size": 32878,
+      "source_before_sha256": "29fd775812e9fcdbe663890fb64796741962dc6ca95d8584471f780d2a79c903",
+      "source_after_sha256": "29fd775812e9fcdbe663890fb64796741962dc6ca95d8584471f780d2a79c903",
+      "archive_member_sha256": "29fd775812e9fcdbe663890fb64796741962dc6ca95d8584471f780d2a79c903",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-2026061601/workflows.png",
+      "size": 37412,
+      "source_before_sha256": "26d90aa9667df2dd552213422ff8fd67f05a4abb85ac42250b55d348af75a95f",
+      "source_after_sha256": "26d90aa9667df2dd552213422ff8fd67f05a4abb85ac42250b55d348af75a95f",
+      "archive_member_sha256": "26d90aa9667df2dd552213422ff8fd67f05a4abb85ac42250b55d348af75a95f",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-2026061601/workshop.png",
+      "size": 43524,
+      "source_before_sha256": "4017f60c988ec86551a5692e97f25a65aedddea1cab7414f1b80b5f308602a17",
+      "source_after_sha256": "4017f60c988ec86551a5692e97f25a65aedddea1cab7414f1b80b5f308602a17",
+      "archive_member_sha256": "4017f60c988ec86551a5692e97f25a65aedddea1cab7414f1b80b5f308602a17",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-alignment-2026061602-final/home-light.png",
+      "size": 278450,
+      "source_before_sha256": "0795f1cb9f922e2ed1be9b0849ebd829098b5c86f6634845e70f0f7af7874ed5",
+      "source_after_sha256": "0795f1cb9f922e2ed1be9b0849ebd829098b5c86f6634845e70f0f7af7874ed5",
+      "archive_member_sha256": "0795f1cb9f922e2ed1be9b0849ebd829098b5c86f6634845e70f0f7af7874ed5",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-alignment-2026061602-final/wallet-light.png",
+      "size": 262624,
+      "source_before_sha256": "09d3e909f9071d260c8f9cf63827e9a1b561706995155a035a1a5c6240266d4c",
+      "source_after_sha256": "09d3e909f9071d260c8f9cf63827e9a1b561706995155a035a1a5c6240266d4c",
+      "archive_member_sha256": "09d3e909f9071d260c8f9cf63827e9a1b561706995155a035a1a5c6240266d4c",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-alignment-2026061602-final/workflows-light.png",
+      "size": 296456,
+      "source_before_sha256": "1ec482f164f6ed8d9264e20d727a4fd6891da2b7c7f6e67cdeeb5a11dd32dfbc",
+      "source_after_sha256": "1ec482f164f6ed8d9264e20d727a4fd6891da2b7c7f6e67cdeeb5a11dd32dfbc",
+      "archive_member_sha256": "1ec482f164f6ed8d9264e20d727a4fd6891da2b7c7f6e67cdeeb5a11dd32dfbc",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-alignment-2026061602/home-light.png",
+      "size": 278450,
+      "source_before_sha256": "0795f1cb9f922e2ed1be9b0849ebd829098b5c86f6634845e70f0f7af7874ed5",
+      "source_after_sha256": "0795f1cb9f922e2ed1be9b0849ebd829098b5c86f6634845e70f0f7af7874ed5",
+      "archive_member_sha256": "0795f1cb9f922e2ed1be9b0849ebd829098b5c86f6634845e70f0f7af7874ed5",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-alignment-2026061602/wallet-light.png",
+      "size": 263153,
+      "source_before_sha256": "dbe84a953cfdb163c96362f25aa7f40e0c6a52fcd6b40e756063f7d020a9efd3",
+      "source_after_sha256": "dbe84a953cfdb163c96362f25aa7f40e0c6a52fcd6b40e756063f7d020a9efd3",
+      "archive_member_sha256": "dbe84a953cfdb163c96362f25aa7f40e0c6a52fcd6b40e756063f7d020a9efd3",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-alignment-2026061602/workflows-light.png",
+      "size": 296862,
+      "source_before_sha256": "c9d794fa284ad47666df2bac59a89dc7aedbaf04a6f346a317031d4d2594250c",
+      "source_after_sha256": "c9d794fa284ad47666df2bac59a89dc7aedbaf04a6f346a317031d4d2594250c",
+      "archive_member_sha256": "c9d794fa284ad47666df2bac59a89dc7aedbaf04a6f346a317031d4d2594250c",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-button-fix-2026061603-final/home-light.png",
+      "size": 76399,
+      "source_before_sha256": "dcf625fb00f8cf823882b1ca6363e338c578d73747f3a41fcd5016aca4306913",
+      "source_after_sha256": "dcf625fb00f8cf823882b1ca6363e338c578d73747f3a41fcd5016aca4306913",
+      "archive_member_sha256": "dcf625fb00f8cf823882b1ca6363e338c578d73747f3a41fcd5016aca4306913",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-button-fix-2026061603-final/wallet-light.png",
+      "size": 68455,
+      "source_before_sha256": "891462a57dd9161ac672b0fa1c2d1dc4d088dfdeaff3167dbfbf7dae08aeb9e1",
+      "source_after_sha256": "891462a57dd9161ac672b0fa1c2d1dc4d088dfdeaff3167dbfbf7dae08aeb9e1",
+      "archive_member_sha256": "891462a57dd9161ac672b0fa1c2d1dc4d088dfdeaff3167dbfbf7dae08aeb9e1",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-button-fix-2026061603/home-light.png",
+      "size": 76399,
+      "source_before_sha256": "dcf625fb00f8cf823882b1ca6363e338c578d73747f3a41fcd5016aca4306913",
+      "source_after_sha256": "dcf625fb00f8cf823882b1ca6363e338c578d73747f3a41fcd5016aca4306913",
+      "archive_member_sha256": "dcf625fb00f8cf823882b1ca6363e338c578d73747f3a41fcd5016aca4306913",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-button-fix-2026061603/wallet-light.png",
+      "size": 68712,
+      "source_before_sha256": "2c8bd9a3534f3e67965bfcbab86e8b2faac8d093151bb1f60ad0d1e165a88a8d",
+      "source_after_sha256": "2c8bd9a3534f3e67965bfcbab86e8b2faac8d093151bb1f60ad0d1e165a88a8d",
+      "archive_member_sha256": "2c8bd9a3534f3e67965bfcbab86e8b2faac8d093151bb1f60ad0d1e165a88a8d",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-button-fix-2026061604-final/home-light.png",
+      "size": 278046,
+      "source_before_sha256": "7725b159a31a9b5a0fecda5cf1922e2b968d50ec46b51aee98d1f751cf53fe14",
+      "source_after_sha256": "7725b159a31a9b5a0fecda5cf1922e2b968d50ec46b51aee98d1f751cf53fe14",
+      "archive_member_sha256": "7725b159a31a9b5a0fecda5cf1922e2b968d50ec46b51aee98d1f751cf53fe14",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-button-fix-2026061604-final/wallet-light.png",
+      "size": 263150,
+      "source_before_sha256": "5f7063bed61852bdaf52f6a23185e887f8e7a50b166975319ea4d304e3cc7936",
+      "source_after_sha256": "5f7063bed61852bdaf52f6a23185e887f8e7a50b166975319ea4d304e3cc7936",
+      "archive_member_sha256": "5f7063bed61852bdaf52f6a23185e887f8e7a50b166975319ea4d304e3cc7936",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-redesign-2026061602/assets-light.png",
+      "size": 67545,
+      "source_before_sha256": "d29264a15c9495ec28cdcc2524abe43403d78df7bc3abc849a5fc9b659816cd6",
+      "source_after_sha256": "d29264a15c9495ec28cdcc2524abe43403d78df7bc3abc849a5fc9b659816cd6",
+      "archive_member_sha256": "d29264a15c9495ec28cdcc2524abe43403d78df7bc3abc849a5fc9b659816cd6",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-redesign-2026061602/home-dark.png",
+      "size": 74997,
+      "source_before_sha256": "8f82c0de2e7bda9f6e50e6eaf40db217f2fbb2719e7ca2ec40947aea2dd168b1",
+      "source_after_sha256": "8f82c0de2e7bda9f6e50e6eaf40db217f2fbb2719e7ca2ec40947aea2dd168b1",
+      "archive_member_sha256": "8f82c0de2e7bda9f6e50e6eaf40db217f2fbb2719e7ca2ec40947aea2dd168b1",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-redesign-2026061602/home-light.png",
+      "size": 76516,
+      "source_before_sha256": "6ce27d850c0d9f6feb4db97daf3ebe0840fe3b684e4a0e020b8726da43af94e3",
+      "source_after_sha256": "6ce27d850c0d9f6feb4db97daf3ebe0840fe3b684e4a0e020b8726da43af94e3",
+      "archive_member_sha256": "6ce27d850c0d9f6feb4db97daf3ebe0840fe3b684e4a0e020b8726da43af94e3",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-redesign-2026061602/login-light.png",
+      "size": 48299,
+      "source_before_sha256": "ce0df151d2392b81adfcf2305e9f46d54b26636e7658e6b686ef50044dc5c1a9",
+      "source_after_sha256": "ce0df151d2392b81adfcf2305e9f46d54b26636e7658e6b686ef50044dc5c1a9",
+      "archive_member_sha256": "ce0df151d2392b81adfcf2305e9f46d54b26636e7658e6b686ef50044dc5c1a9",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-redesign-2026061602/models-light.png",
+      "size": 90372,
+      "source_before_sha256": "fef139bf102b464f1a69bb6ab374c7d92219d03dc2610d9c44926d7c83c1cc85",
+      "source_after_sha256": "fef139bf102b464f1a69bb6ab374c7d92219d03dc2610d9c44926d7c83c1cc85",
+      "archive_member_sha256": "fef139bf102b464f1a69bb6ab374c7d92219d03dc2610d9c44926d7c83c1cc85",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-redesign-2026061602/profile-dark.png",
+      "size": 66832,
+      "source_before_sha256": "98919c23f9f5796b72e3ba099d5d3fcc66f7192125f6cfc2d0547353bd95db10",
+      "source_after_sha256": "98919c23f9f5796b72e3ba099d5d3fcc66f7192125f6cfc2d0547353bd95db10",
+      "archive_member_sha256": "98919c23f9f5796b72e3ba099d5d3fcc66f7192125f6cfc2d0547353bd95db10",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-redesign-2026061602/profile-light.png",
+      "size": 66832,
+      "source_before_sha256": "98919c23f9f5796b72e3ba099d5d3fcc66f7192125f6cfc2d0547353bd95db10",
+      "source_after_sha256": "98919c23f9f5796b72e3ba099d5d3fcc66f7192125f6cfc2d0547353bd95db10",
+      "archive_member_sha256": "98919c23f9f5796b72e3ba099d5d3fcc66f7192125f6cfc2d0547353bd95db10",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-redesign-2026061602/tasks-light.png",
+      "size": 67016,
+      "source_before_sha256": "20bd6a7341c14612126736a59f6a2d127e11b5284e37968f48ff8b296a0a0f7c",
+      "source_after_sha256": "20bd6a7341c14612126736a59f6a2d127e11b5284e37968f48ff8b296a0a0f7c",
+      "archive_member_sha256": "20bd6a7341c14612126736a59f6a2d127e11b5284e37968f48ff8b296a0a0f7c",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-redesign-2026061602/wallet-light.png",
+      "size": 69480,
+      "source_before_sha256": "7cb0623802f8b0e08aaf46805be1e1d27441494951879c0140137bea58437459",
+      "source_after_sha256": "7cb0623802f8b0e08aaf46805be1e1d27441494951879c0140137bea58437459",
+      "archive_member_sha256": "7cb0623802f8b0e08aaf46805be1e1d27441494951879c0140137bea58437459",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-redesign-2026061602/workflows-light.png",
+      "size": 77126,
+      "source_before_sha256": "4ae7c4e57430ecaf1f9871b83b0e5b6ace57a549ee1884fc9a80cf09c90f0f9d",
+      "source_after_sha256": "4ae7c4e57430ecaf1f9871b83b0e5b6ace57a549ee1884fc9a80cf09c90f0f9d",
+      "archive_member_sha256": "4ae7c4e57430ecaf1f9871b83b0e5b6ace57a549ee1884fc9a80cf09c90f0f9d",
+      "matches": true
+    },
+    {
+      "path": "docs/assets/mobile-h5-redesign-2026061602/workshop-light.png",
+      "size": 84772,
+      "source_before_sha256": "1623f3d63a195705631464606f9f0cd3fd04ceefa1148b7eba42733091f60721",
+      "source_after_sha256": "1623f3d63a195705631464606f9f0cd3fd04ceefa1148b7eba42733091f60721",
+      "archive_member_sha256": "1623f3d63a195705631464606f9f0cd3fd04ceefa1148b7eba42733091f60721",
+      "matches": true
+    },
+    {
+      "path": "docs/no-code-ai-workflow-control-panel.md",
+      "size": 14093,
+      "source_before_sha256": "e307e538321d9fd78c72f9c2093a654c52a8ba108270f519ca583aacd267bffb",
+      "source_after_sha256": "e307e538321d9fd78c72f9c2093a654c52a8ba108270f519ca583aacd267bffb",
+      "archive_member_sha256": "e307e538321d9fd78c72f9c2093a654c52a8ba108270f519ca583aacd267bffb",
+      "matches": true
+    },
+    {
+      "path": "docs/qa/admin-dashboard-20260616/admin-auth.png",
+      "size": 32345,
+      "source_before_sha256": "b6e893be3f6a1b86c2068135fefe285423ac7fbd7c2c3ad940e4668dba7e7f36",
+      "source_after_sha256": "b6e893be3f6a1b86c2068135fefe285423ac7fbd7c2c3ad940e4668dba7e7f36",
+      "archive_member_sha256": "b6e893be3f6a1b86c2068135fefe285423ac7fbd7c2c3ad940e4668dba7e7f36",
+      "matches": true
+    },
+    {
+      "path": "docs/qa/admin-dashboard-20260616/admin-main.png",
+      "size": 67769,
+      "source_before_sha256": "174737088a8c0db7d135968d6ade1425241be53337d83126f525713b58d2005e",
+      "source_after_sha256": "174737088a8c0db7d135968d6ade1425241be53337d83126f525713b58d2005e",
+      "archive_member_sha256": "174737088a8c0db7d135968d6ade1425241be53337d83126f525713b58d2005e",
+      "matches": true
+    },
+    {
+      "path": "docs/qa/admin-dashboard-20260616/admin-settings.png",
+      "size": 89277,
+      "source_before_sha256": "ecfa34cbe6420663411fd738d3bbab447353804eeb2c69b182abbec16c7325c9",
+      "source_after_sha256": "ecfa34cbe6420663411fd738d3bbab447353804eeb2c69b182abbec16c7325c9",
+      "archive_member_sha256": "ecfa34cbe6420663411fd738d3bbab447353804eeb2c69b182abbec16c7325c9",
+      "matches": true
+    },
+    {
+      "path": "docs/qa/admin-dashboard-20260616/admin-users.png",
+      "size": 97618,
+      "source_before_sha256": "ad55b0ee65e9f8857871f240e94f37b09a78b74a5f6c8f092b757914634fe819",
+      "source_after_sha256": "ad55b0ee65e9f8857871f240e94f37b09a78b74a5f6c8f092b757914634fe819",
+      "archive_member_sha256": "ad55b0ee65e9f8857871f240e94f37b09a78b74a5f6c8f092b757914634fe819",
+      "matches": true
+    },
+    {
+      "path": "docs/qa/admin-dashboard-20260616/dashboard-auth.png",
+      "size": 66069,
+      "source_before_sha256": "7f7195e07db0fae0d973759b4cbd42073c2190eb102a51912c68218b06de6898",
+      "source_after_sha256": "7f7195e07db0fae0d973759b4cbd42073c2190eb102a51912c68218b06de6898",
+      "archive_member_sha256": "7f7195e07db0fae0d973759b4cbd42073c2190eb102a51912c68218b06de6898",
+      "matches": true
+    },
+    {
+      "path": "docs/qa/admin-dashboard-20260616/dashboard-billing.png",
+      "size": 131377,
+      "source_before_sha256": "ab9000c16eeedddae24e365d743fd16fdecbaf44148f3022b6711fb8277aa19d",
+      "source_after_sha256": "ab9000c16eeedddae24e365d743fd16fdecbaf44148f3022b6711fb8277aa19d",
+      "archive_member_sha256": "ab9000c16eeedddae24e365d743fd16fdecbaf44148f3022b6711fb8277aa19d",
+      "matches": true
+    },
+    {
+      "path": "docs/qa/admin-dashboard-20260616/dashboard-main.png",
+      "size": 126479,
+      "source_before_sha256": "c4d7eab476cdbd4277631dbc3f5e7c318601f8d42935e1c3b30da21b28d803c3",
+      "source_after_sha256": "c4d7eab476cdbd4277631dbc3f5e7c318601f8d42935e1c3b30da21b28d803c3",
+      "archive_member_sha256": "c4d7eab476cdbd4277631dbc3f5e7c318601f8d42935e1c3b30da21b28d803c3",
+      "matches": true
+    },
+    {
+      "path": "docs/qa/admin-dashboard-20260616/dashboard-profile.png",
+      "size": 120293,
+      "source_before_sha256": "071c6c60dee959b3677f4d6987853388afe1603a34676617f5d97f68ebb405de",
+      "source_after_sha256": "071c6c60dee959b3677f4d6987853388afe1603a34676617f5d97f68ebb405de",
+      "archive_member_sha256": "071c6c60dee959b3677f4d6987853388afe1603a34676617f5d97f68ebb405de",
+      "matches": true
+    },
+    {
+      "path": "docs/qa/admin-dashboard-20260616/dashboard-workflow.png",
+      "size": 116568,
+      "source_before_sha256": "22c75b3fde572933f5816caacf40a90c661f27d187bac3ef500b5ae7161f9ce6",
+      "source_after_sha256": "22c75b3fde572933f5816caacf40a90c661f27d187bac3ef500b5ae7161f9ce6",
+      "archive_member_sha256": "22c75b3fde572933f5816caacf40a90c661f27d187bac3ef500b5ae7161f9ce6",
+      "matches": true
+    },
+    {
+      "path": "docs/交付文档.md",
+      "size": 5527,
+      "source_before_sha256": "bce0b230e312bd7f36fadadd30d4fc59d2dbe7ddc1e8d7929ca312076c600ef2",
+      "source_after_sha256": "bce0b230e312bd7f36fadadd30d4fc59d2dbe7ddc1e8d7929ca312076c600ef2",
+      "archive_member_sha256": "bce0b230e312bd7f36fadadd30d4fc59d2dbe7ddc1e8d7929ca312076c600ef2",
+      "matches": true
+    },
+    {
+      "path": "docs/使用说明文档.md",
+      "size": 7000,
+      "source_before_sha256": "ecc3feb5977fbf8fbc62a1392be317a32c037bad8dac2c6a11bdd1796adcb612",
+      "source_after_sha256": "ecc3feb5977fbf8fbc62a1392be317a32c037bad8dac2c6a11bdd1796adcb612",
+      "archive_member_sha256": "ecc3feb5977fbf8fbc62a1392be317a32c037bad8dac2c6a11bdd1796adcb612",
+      "matches": true
+    },
+    {
+      "path": "docs/平台需求文档.md",
+      "size": 20670,
+      "source_before_sha256": "8feefde5bb7d48836ca224d77309d92613c478a25177acb698a2564da5e3ae09",
+      "source_after_sha256": "8feefde5bb7d48836ca224d77309d92613c478a25177acb698a2564da5e3ae09",
+      "archive_member_sha256": "8feefde5bb7d48836ca224d77309d92613c478a25177acb698a2564da5e3ae09",
+      "matches": true
+    },
+    {
+      "path": "docs/开发实现文档.md",
+      "size": 34306,
+      "source_before_sha256": "c12358d344b890b842d798f4cd42a565f029b75100643740bd9398f3eec9d9f7",
+      "source_after_sha256": "c12358d344b890b842d798f4cd42a565f029b75100643740bd9398f3eec9d9f7",
+      "archive_member_sha256": "c12358d344b890b842d798f4cd42a565f029b75100643740bd9398f3eec9d9f7",
+      "matches": true
+    },
+    {
+      "path": "docs/开发实现落地记录.md",
+      "size": 5765,
+      "source_before_sha256": "0c0ff15e98240c366042f00d121f4c5df58d811e199c1ca64bd6d36b08a7bc1d",
+      "source_after_sha256": "0c0ff15e98240c366042f00d121f4c5df58d811e199c1ca64bd6d36b08a7bc1d",
+      "archive_member_sha256": "0c0ff15e98240c366042f00d121f4c5df58d811e199c1ca64bd6d36b08a7bc1d",
+      "matches": true
+    },
+    {
+      "path": "docs/开源仓库参考表.md",
+      "size": 14014,
+      "source_before_sha256": "83a893151a7b11054daadbe3481c6b543d3032041ce40cb1f19209bce350a2fb",
+      "source_after_sha256": "83a893151a7b11054daadbe3481c6b543d3032041ce40cb1f19209bce350a2fb",
+      "archive_member_sha256": "83a893151a7b11054daadbe3481c6b543d3032041ce40cb1f19209bce350a2fb",
+      "matches": true
+    },
+    {
+      "path": "docs/技术架构文档.md",
+      "size": 41439,
+      "source_before_sha256": "180632a2219e87bc17bd1b4d81335bab601a5ffae280062b12e91642589693b7",
+      "source_after_sha256": "180632a2219e87bc17bd1b4d81335bab601a5ffae280062b12e91642589693b7",
+      "archive_member_sha256": "180632a2219e87bc17bd1b4d81335bab601a5ffae280062b12e91642589693b7",
+      "matches": true
+    },
+    {
+      "path": "docs/接口文档.md",
+      "size": 15999,
+      "source_before_sha256": "13079264985eb98aa08b0aa98b6e2f3ef46cf9a5b26e9432d4d5d303d5dfb6cc",
+      "source_after_sha256": "13079264985eb98aa08b0aa98b6e2f3ef46cf9a5b26e9432d4d5d303d5dfb6cc",
+      "archive_member_sha256": "13079264985eb98aa08b0aa98b6e2f3ef46cf9a5b26e9432d4d5d303d5dfb6cc",
+      "matches": true
+    },
+    {
+      "path": "docs/测试文档.md",
+      "size": 6220,
+      "source_before_sha256": "d3cf14643e1d1a7b951cde3b9fac95e95928b7dfa706e348746ecb09a18573eb",
+      "source_after_sha256": "d3cf14643e1d1a7b951cde3b9fac95e95928b7dfa706e348746ecb09a18573eb",
+      "archive_member_sha256": "d3cf14643e1d1a7b951cde3b9fac95e95928b7dfa706e348746ecb09a18573eb",
+      "matches": true
+    },
+    {
+      "path": "docs/部署文档.md",
+      "size": 2576,
+      "source_before_sha256": "68347ff8a7f4c55c9157f254404b281360604c91f30d9cfd261bd06d355e8667",
+      "source_after_sha256": "68347ff8a7f4c55c9157f254404b281360604c91f30d9cfd261bd06d355e8667",
+      "archive_member_sha256": "68347ff8a7f4c55c9157f254404b281360604c91f30d9cfd261bd06d355e8667",
+      "matches": true
+    },
+    {
+      "path": "skills-lock.json",
+      "size": 279,
+      "source_before_sha256": "29f86d5db53f7b39e2f5519b127b0f71212b440d9d6a2908a3ef31ecb2e78d2f",
+      "source_after_sha256": "29f86d5db53f7b39e2f5519b127b0f71212b440d9d6a2908a3ef31ecb2e78d2f",
+      "archive_member_sha256": "29f86d5db53f7b39e2f5519b127b0f71212b440d9d6a2908a3ef31ecb2e78d2f",
+      "matches": true
+    }
+  ],
+  "errors": [],
+  "inventory_changes": [],
+  "limitations": [
+    "Only specified paths; not entire project.",
+    "ZIP preserves file bytes and paths, not Windows ACLs, alternate streams, reparse data, or empty directories.",
+    "Before/after hashes do not establish atomic point-in-time consistency."
+  ]
+}
